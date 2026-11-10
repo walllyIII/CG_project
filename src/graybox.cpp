@@ -925,6 +925,33 @@ bool sceneBlocksRay(DivePoint origin,DivePoint direction,double distance){
     return false;
 }
 void drawArtifacts(const DiveGame& game){
+    if(game.chest==ChestState::Locked){
+        auto key=keySite();glPushMatrix();glTranslated(key.x,key.y,key.z);
+        glRotated(-24,0,1,0);glRotated(-75,1,0,0);
+        glTexCoord2f(.31f,.72f);glColor3f(.86f,.63f,.26f);
+        hoops({-.085,0,0},.054,.066,.013);
+        spar({-.034,0,0},{.15,0,0},.014,.014);
+        for(double x:{.09,.134})timber({x,-.022,0},.025,.054,.025);
+        glPopMatrix();
+    }
+    for(const auto& board:chestBoards(game.lidAngle)){
+        glPushMatrix();glTranslated(board.center.x,board.center.y,board.center.z);
+        glRotated(board.tilt*180/pi,1,0,0);
+        glTexCoord2f(.58f,0);glColor3f(.29f,.17f,.085f);
+        timber({0,0,0},2*board.half.x,2*board.half.y,2*board.half.z);glPopMatrix();
+    }
+    auto chest=chestSite();glPushMatrix();glTranslated(chest.x,chest.y,chest.z);
+    glTexCoord2f(.50f,.74f);glColor3f(.33f,.26f,.13f);
+    for(double x:{-.34,.34})timber({x,.25,.302},.047,.38,.014);
+    timber({0,.36,.306},.13,.13,.024);
+    glPushMatrix();glTranslated(0,.44,-.29);glRotated(-game.lidAngle*180/pi,1,0,0);
+    for(double x:{-.34,.34})timber({x,.083,.29},.047,.012,.61);
+    timber({0,.025,.603},.055,.092,.021);
+    glPopMatrix();glPopMatrix();
+    if((game.chest==ChestState::Opening || game.chest==ChestState::Opened) && !game.pearlRecovered){
+        auto pearl=pearlSite();glTexCoord4f(.20f,.34f,4,0);
+        glColor3f(.22f,.44f,.46f);ellipsoid({pearl.x,pearl.y-.015,pearl.z},{.094,.09,.091});
+    }
     for(const auto& item:artifacts()){
         if(game.collected[static_cast<int>(item.id)])continue;
         auto c=item.center;

@@ -8,11 +8,13 @@ A first-person night dive for CG 100433, Track 2. The dive starts in blue-black 
 
 ## Artifact recovery dive
 
-Start the program with no arguments to play. Follow the anchor chain toward the wreck, recover the brass compass, silver cup and captain's seal, then swim back to the entry point. Center the crosshair on an artifact within reach and press **E** when its name appears. The counter and objective update as you explore. An early find counts toward the total.
+Start the program with no arguments to play. Follow the anchor chain toward the wreck, recover the brass compass, silver cup, captain's seal and the black pearl, then swim back to the entry point. Center the crosshair on an artifact within reach and press **E** when its name appears. The counter and objective update as you explore. An early find counts toward the total.
 
 On completion, press **Enter** to start a fresh dive. During exploration, **R** and the numbered camera bookmarks reposition the camera. Swim across the wreck and return zones to advance the objective. The capture, route replay, review and film commands render the original scene without the recovery HUD or artifacts.
 
-[Watch a complete recovery dive](docs/stage-a/recovery-dive.mp4) | [Read the Stage A checks](docs/stage-a/acceptance.md)
+The brass key lies on the sand beside the exposed chain. The banded lockbox rests left of the spilled cargo when approaching the wreck. Press **E** on the lockbox to inspect it or unlock it with the key. Unlocking consumes the key. Give the hinged lid room to swing, then look through the open top and press **E** on the pearl. The pearl is the fourth artifact.
+
+[Watch the lockbox dive](docs/stage-b/lockbox-dive.mp4) | [See the puzzle checks](docs/stage-b/acceptance.md) | [Earlier three-artifact dive](docs/stage-a/recovery-dive.mp4)
 
 ## Try the interactive dive
 

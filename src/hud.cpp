@@ -55,14 +55,14 @@ void drawDiveHud(const DiveGame& game,int w,int h,double time){
     glMatrixMode(GL_TEXTURE);glPushMatrix();glLoadIdentity();
     float s=std::max(1.f,std::min(w/600.f,h/350.f));
     glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,font());
-    glColor4f(.82f,.94f,.90f,1);label("ARTIFACTS: "+std::to_string(game.count())+"/3",10*s,10*s,s);
+    glColor4f(.82f,.94f,.90f,1);label("ARTIFACTS: "+std::to_string(game.count())+"/4",10*s,10*s,s);
     label(game.objective(),10*s,22*s,s);
     if(game.status==DiveStatus::Completed)label("PRESS ENTER TO DIVE AGAIN",10*s,34*s,s);
     else{
-        if(time<game.feedbackUntil && game.lastFound>=0)
-            label(std::string("RECOVERED ")+artifacts()[game.lastFound].name,10*s,34*s,s);
+        if(time<game.feedbackUntil)
+            label(game.feedback,10*s,34*s,s);
         if(game.target>=0){
-            std::string prompt=std::string("PRESS E TO COLLECT ")+artifacts()[game.target].name;
+            std::string prompt=game.prompt();
             float left=w*.5f-3*s*prompt.size(),top=h*.5f+13*s;
             glDisable(GL_TEXTURE_2D);glColor4f(.012f,.035f,.043f,.79f);
             glRectf(left-3*s,top-3*s,w-left+3*s,top+10*s);

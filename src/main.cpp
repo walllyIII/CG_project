@@ -92,17 +92,21 @@ void look(GLFWwindow* w,double x,double y){
     }
     v.first=false;v.mx=x;v.my=y;
 }
-void swimStep(Camera& c,double dx,double dy,double dz){
+void swimStep(Camera& c,double dx,double dy,double dz,const DiveGame* game=nullptr){
     if(dx==0 && dy==0 && dz==0) return;
     const int steps=std::max(1,int(std::ceil(std::hypot(std::hypot(dx,dy),dz)/.065)));
     for(int i=0;i<steps;++i){
         double nx,ny,nz;
-        double overlap=diveOverlap(c.x,c.y,c.z,.35,nx,ny,nz);
+        auto penetration=[&](){
+            double scene=diveOverlap(c.x,c.y,c.z,.35,nx,ny,nz);
+            return game?std::max(scene,game->chestOverlap({c.x,c.y,c.z},.35)):scene;
+        };
+        double overlap=penetration();
         auto advance=[&](double& coordinate,double amount){
             if(amount==0) return;
             double previous=coordinate;
             coordinate+=amount;
-            double next=diveOverlap(c.x,c.y,c.z,.35,nx,ny,nz);
+            double next=penetration();
             if(next>.0001 && next>=overlap) coordinate=previous;
             else overlap=next;
         };
@@ -111,7 +115,7 @@ void swimStep(Camera& c,double dx,double dy,double dz){
         advance(c.z,dz/steps);
     }
 }
-TorchPose clearTorch(const Camera& c,TorchPose pose){
+TorchPose clearTorch(const Camera& c,TorchPose pose,const DiveGame* game=nullptr){
     // Cover the glove and lamp with overlapping spheres from grip to bezel.
     const double pitch=c.pitch*rad, yaw=c.yaw*rad;
     auto fits=[&](double tuck){
@@ -122,8 +126,8 @@ TorchPose clearTorch(const Camera& c,TorchPose pose){
             double dy=std::cos(pitch)*ey-std::sin(pitch)*ez;
             double dz=std::sin(pitch)*ey+std::cos(pitch)*ez;
             double nx,ny,nz;
-            if(diveOverlap(c.x+std::cos(yaw)*ex-std::sin(yaw)*dz,c.y+dy,
-                           c.z+std::sin(yaw)*ex+std::cos(yaw)*dz,.15,nx,ny,nz)>0) return false;
+            DivePoint probe{c.x+std::cos(yaw)*ex-std::sin(yaw)*dz,c.y+dy,c.z+std::sin(yaw)*ex+std::cos(yaw)*dz};
+            if(diveOverlap(probe.x,probe.y,probe.z,.15,nx,ny,nz)>0 || (game && game->chestOverlap(probe,.15)>0))return false;
         }
         return true;
     };
@@ -136,7 +140,7 @@ TorchPose clearTorch(const Camera& c,TorchPose pose){
     pose.x-=.23*high;pose.y+=.19*high;pose.z+=.49*high;
     return pose;
 }
-bool move(GLFWwindow* w,Camera &c,double dt){
+bool move(GLFWwindow* w,Camera &c,double dt,const DiveGame& game){
     auto key=[&](int k){return glfwGetKey(w,k)==GLFW_PRESS;};
     if(key(GLFW_KEY_7)){c=views[10];return false;}
     if(key(GLFW_KEY_0)){c=views[14];return false;}
@@ -151,7 +155,7 @@ bool move(GLFWwindow* w,Camera &c,double dt){
     double speed=3.2*dt/std::max(1.,std::hypot(f,s));
     swimStep(c,(std::sin(yaw)*f+std::cos(yaw)*s)*speed,
              (key(GLFW_KEY_SPACE)-key(GLFW_KEY_LEFT_CONTROL))*3.2*dt,
-             (-std::cos(yaw)*f+std::sin(yaw)*s)*speed);
+             (-std::cos(yaw)*f+std::sin(yaw)*s)*speed,&game);
     return true;
 }
 void toggle(GLFWwindow* w,int key,int,int action,int){
@@ -269,7 +273,7 @@ int main(int argc,char** argv){
             if(viewer.restart){
                 viewer=Viewer{};diver=DiverMotion{};lastFishTime=-1;
             }else if(viewer.game.status==DiveStatus::Playing){
-                swam=move(w,viewer.camera,std::min(now-last,.05));
+                swam=move(w,viewer.camera,std::min(now-last,.05),viewer.game);
             }
         }
         last=now;
@@ -277,7 +281,7 @@ int main(int argc,char** argv){
         if(width<1 || height<1){glfwWaitEventsTimeout(.05);continue;}
         double time=review?checks[frame].time:((route || film)?tick*.1:(snapshot?0.:now));
         TorchPose pose=diver.update(viewer.camera,time,double(width)/height,review || snapshot);
-        pose=clearTorch(viewer.camera,pose);
+        pose=clearTorch(viewer.camera,pose,argc==1?&viewer.game:nullptr);
         const Camera& c=viewer.camera;
         auto toWorld=[&](wildlife::Vec v){
             double pitch=c.pitch*rad,yaw=c.yaw*rad;
