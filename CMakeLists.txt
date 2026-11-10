@@ -31,3 +31,6 @@ if(BUILD_TESTING)
     add_test(NAME combat_rules COMMAND combat_rules)
     add_test(NAME recovery_rules COMMAND recovery_rules)
 endif()
+
+# Modern OpenGL 4.6 renderer (T-48 teaser). Separate target, legacy targets untouched.
+add_subdirectory(titanic)
