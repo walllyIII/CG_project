@@ -55,40 +55,61 @@ void drawDiveHud(const DiveGame& game,int w,int h,double time){
     glMatrixMode(GL_TEXTURE);glPushMatrix();glLoadIdentity();
     float s=std::max(1.f,std::min(w/600.f,h/350.f));
     glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,font());
-    glColor4f(.82f,.94f,.90f,1);label("ARTIFACTS: "+std::to_string(game.count())+"/4",10*s,10*s,s);
-    label(game.objective(),10*s,22*s,s);
-    if(game.oxygen.enabled){
-        int seconds=int(std::ceil(game.oxygen.remaining/OxygenTank::usePerSecond));
-        bool low=game.oxygen.remaining<=OxygenTank::lowLevel;
-        float left=10*s,top=h-20*s,right=left+110*s;
-        glDisable(GL_TEXTURE_2D);glColor4f(.03f,.08f,.10f,.90f);
-        glRectf(left-s,top-s,right+s,top+6*s);
-        if(low)glColor4f(1.f,.59f,.24f,1);else glColor4f(.46f,.86f,.84f,1);
-        glRectf(left,top,left+110*s*float(game.oxygen.remaining/OxygenTank::capacity),top+5*s);
-        glEnable(GL_TEXTURE_2D);
-        std::string timer=std::to_string(seconds/60)+":"+(seconds%60<10?"0":"")+std::to_string(seconds%60);
-        label((low?"LOW OXYGEN  ":"OXYGEN  ")+timer,left,top-12*s,s);
-    }else if(game.status==DiveStatus::Playing){
-        glColor4f(.60f,.76f,.76f,.85f);
-        label("O - OXYGEN CHALLENGE",10*s,h-18*s,s);
-    }
-    glColor4f(.82f,.94f,.90f,1);
-    if(game.paused)label("PAUSED - PRESS P TO RESUME",10*s,34*s,s);
-    else if(game.status!=DiveStatus::Playing)label("PRESS ENTER TO DIVE AGAIN",10*s,34*s,s);
-    else{
-        if(time<game.feedbackUntil)
-            label(game.feedback,10*s,34*s,s);
-        if(game.target>=0){
-            std::string prompt=game.prompt();
-            float left=w*.5f-3*s*prompt.size(),top=h*.5f+13*s;
-            glDisable(GL_TEXTURE_2D);glColor4f(.012f,.035f,.043f,.79f);
-            glRectf(left-3*s,top-3*s,w-left+3*s,top+10*s);
-            glEnable(GL_TEXTURE_2D);glColor4f(.88f,.97f,.95f,1);
-            label(prompt,left,top,s);
+    if(game.status==DiveStatus::Preparing){
+        float x=w*.5f-96*s,y=h*.46f;
+        glDisable(GL_TEXTURE_2D);glColor4f(.015f,.045f,.06f,.94f);
+        glRectf(x-12*s,y-14*s,x+202*s,y+66*s);
+        glEnable(GL_TEXTURE_2D);glColor4f(.85f,.96f,.94f,1);
+        label("CHOOSE YOUR DIVE",x,y,s*1.4f);
+        label("ENTER - FREE EXPLORATION",x,y+22*s,s);
+        label("O - OXYGEN CHALLENGE",x,y+35*s,s);
+        glColor4f(.55f,.76f,.76f,1);
+        label("3 MIN OF AIR / 1 SPARE AT ENTRY",x,y+51*s,s);
+    }else{
+        glColor4f(.82f,.94f,.90f,1);label("ARTIFACTS: "+std::to_string(game.count())+"/4",10*s,10*s,s);
+        label(game.objective(),10*s,22*s,s);
+        if(game.oxygen.enabled){
+            int seconds=int(std::ceil(game.oxygen.remaining/OxygenTank::usePerSecond));
+            bool low=game.oxygen.remaining<=OxygenTank::lowLevel;
+            float left=10*s,top=h-20*s,right=left+110*s;
+            glDisable(GL_TEXTURE_2D);glColor4f(.03f,.08f,.10f,.90f);
+            glRectf(left-s,top-s,right+s,top+6*s);
+            if(low)glColor4f(1.f,.59f,.24f,1);else glColor4f(.46f,.86f,.84f,1);
+            glRectf(left,top,left+110*s*float(game.oxygen.remaining/OxygenTank::capacity),top+5*s);
+            glEnable(GL_TEXTURE_2D);
+            std::string timer=std::to_string(seconds/60)+":"+(seconds%60<10?"0":"")+std::to_string(seconds%60);
+            label((low?"LOW OXYGEN  ":"OXYGEN  ")+timer,left,top-12*s,s);
+            if(game.oxygen.remaining<=0 && game.status==DiveStatus::Playing){
+                glColor4f(1.f,.44f,.27f,1);
+                label("OUT OF AIR - "+std::to_string(int(std::ceil(game.oxygen.grace)))+" SEC",left,top-25*s,s);
+            }else if(low && game.status==DiveStatus::Playing){
+                label(game.oxygen.spare?"SPARE AT ENTRY - FOLLOW THE CHAIN":"SPARE TANK USED",left,top-25*s,s);
+            }
         }
-        glDisable(GL_TEXTURE_2D);glColor4f(.80f,.96f,.9f,.84f);
-        glRectf(w*.5f-2*s,h*.5f-.5f*s,w*.5f+2*s,h*.5f+.5f*s);
-        glRectf(w*.5f-.5f*s,h*.5f-2*s,w*.5f+.5f*s,h*.5f+2*s);
+        glColor4f(.82f,.94f,.90f,1);
+        if(game.paused)label("PAUSED - PRESS P TO RESUME",10*s,34*s,s);
+        else if(game.status!=DiveStatus::Playing)label("ENTER - CHOOSE NEXT DIVE",10*s,34*s,s);
+        else{
+            if(time<game.feedbackUntil)
+                label(game.feedback,10*s,34*s,s);
+            if(game.target>=0){
+                std::string prompt=game.prompt();
+                float left=w*.5f-3*s*prompt.size(),top=h*.5f+13*s;
+                glDisable(GL_TEXTURE_2D);glColor4f(.012f,.035f,.043f,.79f);
+                glRectf(left-3*s,top-3*s,w-left+3*s,top+10*s);
+                glEnable(GL_TEXTURE_2D);glColor4f(.88f,.97f,.95f,1);
+                label(prompt,left,top,s);
+                if(game.oxygen.holdProgress>0){
+                    glDisable(GL_TEXTURE_2D);
+                    float fraction=float(game.oxygen.holdProgress/OxygenTank::swapSeconds);
+                    glRectf(left,top+11*s,left+(w-2*left)*fraction,top+13*s);
+                    glEnable(GL_TEXTURE_2D);
+                }
+            }
+            glDisable(GL_TEXTURE_2D);glColor4f(.80f,.96f,.9f,.84f);
+            glRectf(w*.5f-2*s,h*.5f-.5f*s,w*.5f+2*s,h*.5f+.5f*s);
+            glRectf(w*.5f-.5f*s,h*.5f-2*s,w*.5f+.5f*s,h*.5f+2*s);
+        }
     }
     glPopMatrix();glMatrixMode(GL_MODELVIEW);glPopMatrix();
     glMatrixMode(GL_PROJECTION);glPopMatrix();glPopAttrib();shader::bind(previousProgram);

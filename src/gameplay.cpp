@@ -15,6 +15,10 @@ DivePoint chestSite(){
     static const DivePoint site{-1.62,seabedHeight(-1.62,-3.10),-3.10};
     return site;
 }
+DivePoint supplySite(){
+    static const DivePoint site{-1.1,seabedHeight(-1.1,7.8),7.8};
+    return site;
+}
 DivePoint keySite(){
     static const DivePoint site{-.84,seabedHeight(-.84,1.8)+.09,1.8};
     return site;
@@ -55,6 +59,8 @@ std::array<ChestBoard,6> chestBoards(double angle){
              {hinge+tiltX({0,.04,.29},-angle),{.47,.04,.31},-angle}}};
 }
 double DiveGame::chestOverlap(DivePoint p,double r) const{
+    if(oxygen.enabled && (p-supplySite()).length()<1.5+r)
+        return overlap({supplySite()+DivePoint{0,.32,0},{.46,.34,.28},0},p,r);
     if((p-chestSite()).length()>1.6+r)return 0;
     double depth=0;
     for(auto board:chestBoards(lidAngle))depth=std::max(depth,overlap(board,p,r));
@@ -62,29 +68,25 @@ double DiveGame::chestOverlap(DivePoint p,double r) const{
 }
 int DiveGame::count() const {return int(std::count(collected.begin(),collected.end(),true))+int(pearlRecovered);}
 std::string DiveGame::prompt() const{
+    if(target==Supply)return oxygen.spare?"HOLD E TO CHANGE TANK":"SUPPLY CASE EMPTY";
     if(target==CabinKey)return "PRESS E TO TAKE THE BRASS KEY";
     if(target==Lockbox)return chest==ChestState::Locked?"PRESS E TO INSPECT LOCK":"PRESS E TO UNLOCK CHEST";
     if(target==Pearl)return "PRESS E TO TAKE THE BLACK PEARL";
     return target>=0?std::string("PRESS E TO COLLECT ")+artifacts()[target].name:"";
 }
 void DiveGame::restart(){
-    const bool challenge=oxygen.enabled;
     *this=DiveGame{};
-    oxygen.enabled=challenge;
 }
-void DiveGame::update(DivePoint eye,DivePoint forward,DivePoint previous,bool swam,bool pick,double time){
+void DiveGame::begin(bool challenge){
+    if(status!=DiveStatus::Preparing)return;
+    oxygen.enabled=challenge;
+    status=DiveStatus::Playing;
+}
+void DiveGame::update(DivePoint eye,DivePoint forward,DivePoint previous,bool swam,bool pick,double time,bool holding){
     target=-1;
     double elapsed=lastUpdate<0?0:std::max(0.,time-lastUpdate);
     lastUpdate=time;
     if(status!=DiveStatus::Playing || paused)return;
-    if(oxygen.enabled){
-        oxygen.remaining=std::max(0.,oxygen.remaining-elapsed*OxygenTank::usePerSecond);
-        if(oxygen.remaining<=1e-8){
-            oxygen.remaining=0;
-            status=DiveStatus::Failed;
-            return;
-        }
-    }
     // Only the moving lid needs a capped step for its collision sweep.
     double dt=std::min(elapsed,.10);
     if(chest==ChestState::Opening){
@@ -118,7 +120,33 @@ void DiveGame::update(DivePoint eye,DivePoint forward,DivePoint previous,bool sw
     }
     if(chest==ChestState::Locked)select(CabinKey,keySite(),.16);
     if(chest==ChestState::Opened && !pearlRecovered)select(Pearl,pearlSite(),.09);
-    if(pick && target>=0){
+    if(oxygen.enabled){
+        const double station=boardHit({supplySite()+DivePoint{0,.32,0},{.46,.34,.28},0},eye,forward);
+        if(station<=nearest && !sceneBlocksRay(eye,forward,station))target=Supply;
+        const double untilFailure=oxygen.remaining/OxygenTank::usePerSecond+oxygen.grace;
+        if(target==Supply && holding && oxygen.spare && oxygen.remaining<OxygenTank::capacity){
+            if(oxygen.holdStart<0)oxygen.holdStart=time;
+            oxygen.holdProgress=std::max(0.,time-oxygen.holdStart);
+        }else oxygen.cancelSwap();
+
+        // Resolve both deadlines on the active clock, even across a slow frame.
+        double drainTime=elapsed;
+        if(oxygen.holdProgress>=OxygenTank::swapSeconds){
+            double afterSwap=oxygen.holdProgress-OxygenTank::swapSeconds;
+            if(elapsed-afterSwap<untilFailure){
+                oxygen.remaining=OxygenTank::capacity;oxygen.grace=OxygenTank::graceSeconds;
+                oxygen.spare=false;oxygen.cancelSwap();drainTime=afterSwap;
+                feedback="FRESH TANK FITTED";feedbackUntil=time+2.8;
+            }
+        }
+        double airSeconds=oxygen.remaining/OxygenTank::usePerSecond;
+        oxygen.remaining=std::max(0.,(airSeconds-drainTime)*OxygenTank::usePerSecond);
+        oxygen.grace=std::max(0.,oxygen.grace-std::max(0.,drainTime-airSeconds));
+        if(oxygen.grace<=1e-8){
+            oxygen.grace=0;oxygen.cancelSwap();status=DiveStatus::Failed;target=-1;return;
+        }
+    }
+    if(pick && target>=0 && target!=Supply){
         if(target==CabinKey){
             chest=ChestState::Unlockable;feedback="BRASS KEY RECOVERED";
         }else if(target==Lockbox){

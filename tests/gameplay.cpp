@@ -9,28 +9,39 @@ double seabedHeight(double,double){return 0;}
 int main(){
     for(int fps:{12,30,60,120}){
         DiveGame dive;
-        auto tick=[&](double time){dive.update({}, {0,0,-1},{},false,false,time);};
-        tick(0);tick(500);
-        assert(!dive.oxygen.enabled && dive.oxygen.remaining==OxygenTank::capacity);
-        dive.oxygen.enabled=true;
-        for(int frame=1;frame<=fps*10;++frame)tick(500.+double(frame)/fps);
-        assert(std::abs(dive.oxygen.remaining-170.)<1e-7);
-        dive.paused=true;tick(620);
-        assert(std::abs(dive.oxygen.remaining-170.)<1e-7);
-        dive.paused=false;dive.oxygen.enabled=false;tick(800);
-        dive.oxygen.enabled=true;tick(925);
-        assert(std::abs(dive.oxygen.remaining-OxygenTank::lowLevel)<1e-7);
-        dive.reachedWreck=true;dive.collected.fill(true);dive.pearlRecovered=true;
-        dive.update({-1.5,2.8,10},{0,0,-1},{-1.5,2.8,5},true,true,970.);
-        assert(dive.status==DiveStatus::Failed && dive.oxygen.remaining==0 && dive.target==-1);
-        tick(999);assert(dive.status==DiveStatus::Failed);
-        dive.restart();
-        assert(dive.count()==0 && dive.chest==ChestState::Locked && !dive.reachedWreck &&
-               dive.status==DiveStatus::Playing && dive.oxygen.enabled && dive.oxygen.remaining==OxygenTank::capacity);
+        auto tick=[&](double t){dive.update({}, {0,0,-1},{},false,false,t);};
+        tick(0);tick(500);assert(dive.status==DiveStatus::Preparing);
+        dive.begin(false);tick(501);tick(800);dive.begin(true);
+        assert(!dive.oxygen.enabled && dive.oxygen.remaining==180);
+        dive.restart();dive.begin(true);tick(0);
+        for(int frame=1;frame<=fps*10;++frame)tick(double(frame)/fps);
+        assert(std::abs(dive.oxygen.remaining-170)<1e-7);
+        dive.paused=true;tick(100);dive.paused=false;tick(270);
+        assert(dive.status==DiveStatus::Playing && dive.oxygen.remaining<1e-8);
+        tick(275);assert(std::abs(dive.oxygen.grace-5)<1e-7);
+        tick(280);assert(dive.status==DiveStatus::Failed);
+        dive.restart();assert(dive.status==DiveStatus::Preparing && dive.oxygen.spare);
+    }
+    for(bool inTime:{true,false}){
+        DiveGame dive;dive.begin(true);dive.collected[0]=true;
+        DivePoint eye=supplySite()+DivePoint{0,.40,1.1};
+        auto use=[&](double t,bool hold,bool aimed=true){
+            dive.update(eye,{0,0,aimed?-1.:1.},eye,false,hold,t,hold);
+        };
+        use(0,false);use(178,true);use(179,false);assert(dive.oxygen.holdProgress==0);
+        use(180,true);use(181,true,false);assert(dive.oxygen.holdStart<0);
+        use(182,true);blocked=true;use(183,true);blocked=false;
+        assert(dive.oxygen.holdStart<0 && dive.status==DiveStatus::Playing);
+        // One frame spans both deadlines. The exchange must finish strictly before failure.
+        use(inTime?187.5:188.,true);use(190.5,true);
+        if(inTime){
+            assert(!dive.oxygen.spare && dive.oxygen.grace==10 && dive.oxygen.remaining==179);
+            use(192.5,true);assert(dive.oxygen.remaining==177 && dive.count()==1);
+        }else assert(dive.status==DiveStatus::Failed && dive.oxygen.spare);
     }
     DiveGame game;
     for(int run=0;run<3;++run){
-        game=DiveGame{};
+        game=DiveGame{};game.begin(false);
         assert(game.count()==0 && !game.reachedWreck);
         for(auto a:artifacts()){
             DivePoint eye=a.center+DivePoint{0,0,1};

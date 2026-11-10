@@ -183,6 +183,7 @@ void main(){
         }
         color+=vec3(.90,.97,1.)*light*response;
     }
+    if(surface.z>5.5)color+=vec3(.031,.14,.094); // Entry beacon, attenuated by the water.
     if(water) color=mix(waterColor,color,exp(-dist*vec3(.172,.090,.063)));
     color+=waterScatter(eye);
     color=color/(1.+color);

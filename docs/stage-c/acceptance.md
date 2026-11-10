@@ -1,5 +1,7 @@
 # Stage C oxygen challenge
 
+The table below records the first version. The current return and spare-tank rules are documented in the [play guide](../../README.md#optional-oxygen-challenge). The updated regression checks cover interrupted holds, the one-use spare, oxygen depletion across frame rates, and the ordering of refill and failure deadlines.
+
 **Balance.** A scripted swim on the normal collision route took 42 seconds of active simulation time from entry to a successful return. The run found the key first, opened the chest, collected all four artifacts and crossed the return boundary. The measurement stops at the gameplay transition to Completed. The initial tank holds 180 units and consumes one unit per active second, leaving 138 seconds beyond that direct route for searching and inspection. The amber reserve begins at 45 units.
 
 | Check | Result |

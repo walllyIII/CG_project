@@ -8,9 +8,9 @@ A first-person night dive for CG 100433, Track 2. The dive starts in blue-black 
 
 ## Artifact recovery dive
 
-Start the program with no arguments to play. Follow the anchor chain toward the wreck, recover the brass compass, silver cup, captain's seal and the black pearl, then swim back to the entry point. Center the crosshair on an artifact within reach and press **E** when its name appears. The counter and objective update as you explore. An early find counts toward the total.
+Start the program with no arguments and choose a dive mode. Follow the anchor chain toward the wreck, recover the brass compass, silver cup, captain's seal and the black pearl, then swim back to the entry point. Center the crosshair on an artifact within reach and press **E** when its name appears. The counter and objective update as you explore. An early find counts toward the total.
 
-On completion, press **Enter** to start a fresh dive. During exploration, **R** and the numbered camera bookmarks reposition the camera. Swim across the wreck and return zones to advance the objective. The capture, route replay, review and film commands render the original scene without the recovery HUD or artifacts.
+After a dive ends, press **Enter** to return to mode selection. During free exploration, **R** and the numbered camera bookmarks reposition the camera. Swim across the wreck and return zones to advance the objective. The capture, route replay, review and film commands render the original scene without the recovery HUD or artifacts.
 
 The brass key lies on the sand beside the exposed chain. The banded lockbox rests left of the spilled cargo when approaching the wreck. Press **E** on the lockbox to inspect it or unlock it with the key. Unlocking consumes the key. Give the hinged lid room to swing, then look through the open top and press **E** on the pearl. The pearl is the fourth artifact.
 
@@ -18,11 +18,13 @@ The brass key lies on the sand beside the exposed chain. The banded lockbox rest
 
 ## Optional oxygen challenge
 
-Free exploration starts with oxygen disabled. Press **O** during a dive to enable the three-minute tank. The lower-left gauge shows the remaining time and turns amber with a **LOW OXYGEN** warning at 45 seconds. Press **O** again to suspend the challenge. Switching it back on resumes the same tank and keeps your finds.
+Before descending, press **Enter** for free exploration or **O** for the oxygen challenge. Challenge dives begin facing the supply case at the entry point. The small green locator stays visible in the dark. Follow the anchor chain back to it when you need air. During a challenge all travel, including the return, uses swimming controls. **P** pauses the whole dive and losing focus suspends the clock.
 
-Press **P** to pause or resume. Switching away from the window also suspends consumption. Recover all four artifacts and swim home with oxygen remaining to complete the challenge. At zero the dive ends, including when the tank empties on the return frame. Press **Enter** after success or failure to restart at the entry point with a full tank, fresh artifacts and the same mode.
+One tank holds three minutes of air. At 45 seconds the gauge turns amber. Aim at the case within reach and **hold E for two seconds** to fit its single spare. Releasing E or looking away cancels the exchange. A successful swap refills the tank and preserves artifacts, the key and lockbox progress. The cylinder disappears and the empty case stays in place.
 
-[View the oxygen HUD and failure screen](docs/stage-c/oxygen-hud.png) | [See the challenge checks](docs/stage-c/acceptance.md)
+At zero air, a **ten-second countdown** begins. You can still swim, finish a swap, or return home with all four artifacts before the countdown expires. An exchange has to finish before the deadline. After failure or completion, **Enter** returns to mode selection with a fresh dive and spare.
+
+[See the entry station and emergency exchange](docs/stage-c/resupply.png)
 
 ## Try the interactive dive
 

@@ -142,13 +142,14 @@ TorchPose clearTorch(const Camera& c,TorchPose pose,const DiveGame* game=nullptr
 }
 bool move(GLFWwindow* w,Camera &c,double dt,const DiveGame& game){
     auto key=[&](int k){return glfwGetKey(w,k)==GLFW_PRESS;};
-    if(key(GLFW_KEY_7)){c=views[10];return false;}
-    if(key(GLFW_KEY_0)){c=views[14];return false;}
-    if(key(GLFW_KEY_9)){c=views[12];return false;}
-    if(key(GLFW_KEY_8)){c=views[11];return false;}
-    if(key(GLFW_KEY_ESCAPE)) glfwSetWindowShouldClose(w,true);
-    for(int i=0;i<6;++i){
-        if(key(GLFW_KEY_1+i) || (i==0 && key(GLFW_KEY_R))){c=views[i];return false;}
+    if(!game.oxygen.enabled){
+        if(key(GLFW_KEY_7)){c=views[10];return false;}
+        if(key(GLFW_KEY_0)){c=views[14];return false;}
+        if(key(GLFW_KEY_9)){c=views[12];return false;}
+        if(key(GLFW_KEY_8)){c=views[11];return false;}
+        for(int i=0;i<6;++i){
+            if(key(GLFW_KEY_1+i) || (i==0 && key(GLFW_KEY_R))){c=views[i];return false;}
+        }
     }
     double yaw=c.yaw*rad;
     double f=key(GLFW_KEY_W)-key(GLFW_KEY_S), s=key(GLFW_KEY_D)-key(GLFW_KEY_A);
@@ -159,18 +160,23 @@ bool move(GLFWwindow* w,Camera &c,double dt,const DiveGame& game){
     return true;
 }
 void toggle(GLFWwindow* w,int key,int,int action,int){
-    if(action!=GLFW_PRESS) return;
     auto& viewer=*static_cast<Viewer*>(glfwGetWindowUserPointer(w));
+    if(key==GLFW_KEY_E && action==GLFW_RELEASE)viewer.game.oxygen.cancelSwap();
+    if(action!=GLFW_PRESS)return;
     if(key==GLFW_KEY_ESCAPE)glfwSetWindowShouldClose(w,true);
+    if(viewer.game.status==DiveStatus::Preparing){
+        if(key==GLFW_KEY_ENTER || key==GLFW_KEY_O){
+            bool challenge=key==GLFW_KEY_O;
+            viewer.game.begin(challenge);viewer.resetClock=true;viewer.first=true;
+            if(challenge){viewer.camera.yaw=10;viewer.camera.pitch=-46;}
+        }
+        return;
+    }
     if(key==GLFW_KEY_P && viewer.game.status==DiveStatus::Playing){
-        viewer.game.paused=!viewer.game.paused;
+        viewer.game.paused=!viewer.game.paused;viewer.game.oxygen.cancelSwap();
         viewer.pick=false;viewer.first=true;viewer.resetClock=true;
     }
     if(viewer.game.paused)return;
-    if(key==GLFW_KEY_O && viewer.game.status==DiveStatus::Playing){
-        viewer.game.oxygen.enabled=!viewer.game.oxygen.enabled;
-        viewer.game.lastUpdate=-1;
-    }
     if(key==GLFW_KEY_E)viewer.pick=true;
     if(key==GLFW_KEY_ENTER && viewer.game.status!=DiveStatus::Playing)viewer.restart=true;
     auto &e=viewer.effects;
@@ -240,7 +246,7 @@ int main(int argc,char** argv){
     if(!film && !snapshot && !route && !review){glfwSetInputMode(w,GLFW_CURSOR,GLFW_CURSOR_DISABLED);glfwSetCursorPosCallback(w,look);}
     if(argc==1)glfwSetWindowFocusCallback(w,[](GLFWwindow* window,int){
         auto& v=*static_cast<Viewer*>(glfwGetWindowUserPointer(window));
-        v.resetClock=true;v.pick=false;v.first=true;
+        v.resetClock=true;v.pick=false;v.first=true;v.game.oxygen.cancelSwap();
     });
     double diveTime=0;
     double last=glfwGetTime();bool ok=true;int frame=0;
@@ -322,7 +328,7 @@ int main(int argc,char** argv){
         lastFishTime=time;
         const bool playingMode=argc==1;
         if(playingMode){
-            viewer.game.update(eye,toWorld({0,0,-1}),{previous.x,previous.y,previous.z},swam,viewer.pick,time);
+            viewer.game.update(eye,toWorld({0,0,-1}),{previous.x,previous.y,previous.z},swam,viewer.pick,time,glfwGetKey(w,GLFW_KEY_E)==GLFW_PRESS);
             viewer.pick=false;
         }
         render(viewer.camera,width,height,viewer.effects,time,pose,diver.bubbles,playingMode?&viewer.game:nullptr);
