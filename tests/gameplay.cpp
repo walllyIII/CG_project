@@ -7,6 +7,27 @@ static bool blocked;
 bool sceneBlocksRay(DivePoint,DivePoint,double){return blocked;}
 double seabedHeight(double,double){return 0;}
 int main(){
+    for(int fps:{12,30,60,120}){
+        DiveGame dive;
+        auto tick=[&](double time){dive.update({}, {0,0,-1},{},false,false,time);};
+        tick(0);tick(500);
+        assert(!dive.oxygen.enabled && dive.oxygen.remaining==OxygenTank::capacity);
+        dive.oxygen.enabled=true;
+        for(int frame=1;frame<=fps*10;++frame)tick(500.+double(frame)/fps);
+        assert(std::abs(dive.oxygen.remaining-170.)<1e-7);
+        dive.paused=true;tick(620);
+        assert(std::abs(dive.oxygen.remaining-170.)<1e-7);
+        dive.paused=false;dive.oxygen.enabled=false;tick(800);
+        dive.oxygen.enabled=true;tick(925);
+        assert(std::abs(dive.oxygen.remaining-OxygenTank::lowLevel)<1e-7);
+        dive.reachedWreck=true;dive.collected.fill(true);dive.pearlRecovered=true;
+        dive.update({-1.5,2.8,10},{0,0,-1},{-1.5,2.8,5},true,true,970.);
+        assert(dive.status==DiveStatus::Failed && dive.oxygen.remaining==0 && dive.target==-1);
+        tick(999);assert(dive.status==DiveStatus::Failed);
+        dive.restart();
+        assert(dive.count()==0 && dive.chest==ChestState::Locked && !dive.reachedWreck &&
+               dive.status==DiveStatus::Playing && dive.oxygen.enabled && dive.oxygen.remaining==OxygenTank::capacity);
+    }
     DiveGame game;
     for(int run=0;run<3;++run){
         game=DiveGame{};

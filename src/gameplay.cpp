@@ -67,11 +67,26 @@ std::string DiveGame::prompt() const{
     if(target==Pearl)return "PRESS E TO TAKE THE BLACK PEARL";
     return target>=0?std::string("PRESS E TO COLLECT ")+artifacts()[target].name:"";
 }
+void DiveGame::restart(){
+    const bool challenge=oxygen.enabled;
+    *this=DiveGame{};
+    oxygen.enabled=challenge;
+}
 void DiveGame::update(DivePoint eye,DivePoint forward,DivePoint previous,bool swam,bool pick,double time){
     target=-1;
-    double dt=lastUpdate<0?0:std::clamp(time-lastUpdate,0.,.10);
+    double elapsed=lastUpdate<0?0:std::max(0.,time-lastUpdate);
     lastUpdate=time;
-    if(status!=DiveStatus::Playing)return;
+    if(status!=DiveStatus::Playing || paused)return;
+    if(oxygen.enabled){
+        oxygen.remaining=std::max(0.,oxygen.remaining-elapsed*OxygenTank::usePerSecond);
+        if(oxygen.remaining<=1e-8){
+            oxygen.remaining=0;
+            status=DiveStatus::Failed;
+            return;
+        }
+    }
+    // Only the moving lid needs a capped step for its collision sweep.
+    double dt=std::min(elapsed,.10);
     if(chest==ChestState::Opening){
         constexpr double openAngle=1.82;
         double next=std::min(openAngle,lidAngle+dt*1.46);
@@ -125,6 +140,7 @@ void DiveGame::update(DivePoint eye,DivePoint forward,DivePoint previous,bool sw
     if(reachedWreck && count()==4 && entered({-1.5,2.8,10},2.2))status=DiveStatus::Completed;
 }
 const char* DiveGame::objective() const{
+    if(status==DiveStatus::Failed)return "OUT OF OXYGEN - DIVE ENDED";
     if(status==DiveStatus::Completed)return "DIVE COMPLETE";
     if(inspectedLock && chest==ChestState::Locked)return "FIND THE KEY ON THE SAND BESIDE THE CHAIN";
     if(chest==ChestState::Unlockable)return "OPEN THE CHEST LEFT OF THE CARGO";

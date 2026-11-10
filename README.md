@@ -16,6 +16,14 @@ The brass key lies on the sand beside the exposed chain. The banded lockbox rest
 
 [Watch the lockbox dive](docs/stage-b/lockbox-dive.mp4) | [See the puzzle checks](docs/stage-b/acceptance.md) | [Earlier three-artifact dive](docs/stage-a/recovery-dive.mp4)
 
+## Optional oxygen challenge
+
+Free exploration starts with oxygen disabled. Press **O** during a dive to enable the three-minute tank. The lower-left gauge shows the remaining time and turns amber with a **LOW OXYGEN** warning at 45 seconds. Press **O** again to suspend the challenge. Switching it back on resumes the same tank and keeps your finds.
+
+Press **P** to pause or resume. Switching away from the window also suspends consumption. Recover all four artifacts and swim home with oxygen remaining to complete the challenge. At zero the dive ends, including when the tank empties on the return frame. Press **Enter** after success or failure to restart at the entry point with a full tank, fresh artifacts and the same mode.
+
+[View the oxygen HUD and failure screen](docs/stage-c/oxygen-hud.png) | [See the challenge checks](docs/stage-c/acceptance.md)
+
 ## Try the interactive dive
 
 Press **2** for the approach view and hold still. Three jellyfish pulse at different rates and drift on separate paths. The tentacle tips trail each stroke. Sweep the torch across a bell to catch the thin rim, then press **F** to see it fade.

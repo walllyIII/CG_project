@@ -14,7 +14,17 @@ DivePoint keySite();
 DivePoint pearlSite();
 std::array<ChestBoard,6> chestBoards(double lidAngle);
 enum class DiveStatus { Playing, Completed, Failed };
+struct OxygenTank {
+    static constexpr double capacity=180.;
+    static constexpr double usePerSecond=1.;
+    static constexpr double lowLevel=.25*capacity;
+    bool enabled=false;
+    double remaining=capacity;
+};
 struct DiveGame {
+    OxygenTank oxygen;
+    bool paused=false;
+    void restart();
     std::array<bool,3> collected{};
     DiveStatus status=DiveStatus::Playing;
     bool reachedWreck=false;
