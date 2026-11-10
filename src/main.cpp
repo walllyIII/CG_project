@@ -224,7 +224,9 @@ bool capture(const char* path,int w,int h){
     file.close();return file.good() && glGetError()==GL_NO_ERROR;
 }
 }
+int runCombat();
 int main(int argc,char** argv){
+    if(argc==2 && std::string(argv[1])=="--combat")return runCombat();
     bool film=argc==2 && std::string(argv[1])=="--film";
 #ifdef _WIN32
     if(film) _setmode(_fileno(stdout),_O_BINARY);
@@ -233,7 +235,7 @@ int main(int argc,char** argv){
     bool route=argc==3 && std::string(argv[1])=="--route";
     bool review=argc==3 && std::string(argv[1])=="--review";
     if(route || review) std::filesystem::create_directories(argv[2]);
-    if(argc!=1 && !film && !snapshot && !route && !review){std::cerr<<"Usage: wrecklight [--capture image.ppm | --route output_directory | --review output_directory | --film]\n";return 2;}
+    if(argc!=1 && !film && !snapshot && !route && !review){std::cerr<<"Usage: wrecklight [--capture image.ppm | --route output_directory | --review output_directory | --film | --combat]\n";return 2;}
     glfwSetErrorCallback([](int,const char* msg){std::cerr<<msg<<'\n';});
     if(!glfwInit()) return 1;
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR,2);glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR,1);

@@ -1,3 +1,4 @@
+#include "combat.h"
 #include "gameplay.h"
 #include "shoal.h"
 #include <GLFW/glfw3.h>
@@ -997,4 +998,74 @@ void drawArtifacts(const DiveGame& game){
         }
         glPopMatrix();
     }
+}
+
+// Sand shelf used only by the combat prototype. The single block is also
+// the obstruction tested by the spear and by the predator's bite.
+void drawCombatArena(const encounter::Fight& f){
+    glColor3f(.31f,.35f,.31f);
+    auto sand=[](int x,int z){return Point{double(x),-.23+.07*std::sin(2.3*z+.41*x),double(z)};};
+    for(int z=-16;z<15;++z)for(int x=-15;x<15;++x){
+        face({sand(x,z+1),sand(x+1,z+1),sand(x+1,z),sand(x,z)});
+    }
+    auto b=encounter::cover,h=encounter::halfCover;
+    glColor3f(.23f,.17f,.12f);timber({b.x,b.y,b.z},2*h.x,2*h.y,2*h.z);
+    glColor3f(.21f,.24f,.22f);
+    for(double x:{b.x-.59,b.x+.59})timber({x,b.y,b.z},.085,2*h.y+.012,2*h.z+.014);
+    // Beyond the swim boundary, rock spurs enclose the test shelf.
+    for(int i=0;i<16;++i){
+        double a=i*2*pi/16.;glColor3f(.16f,.24f,.23f);
+        ellipsoid({13.5*std::cos(a),-.36,15*std::sin(a)},{1.4,.8+.4*std::cos(i),1.65});
+    }
+    glPushMatrix();glTranslated(f.enemy.x,f.enemy.y,f.enemy.z);
+    glRotated(-std::atan2(f.heading.z,f.heading.x)*180/pi,0,1,0);
+    glRotated(std::asin(std::clamp(f.heading.y,-1.,1.))*180/pi,0,0,1);
+    if(!f.enemyHealth)glRotated(100,1,0,0);
+    const bool struck=f.shot==encounter::Shot::Hit && f.flash>.12;
+    glColor3d(struck?.74:.22,struck?.46:.43,.44);
+    ellipsoid({-.13,.02,0},{.66,.242,.206});
+    glColor3f(.45f,.54f,.49f);
+    // A split, tapered snout opens during the windup. The light catches the
+    // tooth tips while the mouth interior stays dark.
+    ellipsoid({.44,.045,0},{.45,.082,.15});
+    double gape=f.state==encounter::State::Attack?.13:.046;
+    glPushMatrix();glTranslated(.31,-.041,0);
+    glRotated(-gape*105,0,0,1);ellipsoid({.25,0,0},{.32,.048,.126});glPopMatrix();
+    glColor3f(.09f,.052f,.056f);
+    ellipsoid({.42,-.033,0},{.19,.046,.112});
+    glColor3f(.79f,.79f,.63f);
+    for(int k:{-1,1})for(int tooth=0;tooth<5;++tooth){
+        double x=.52+.066*tooth,z=k*(.12-.013*tooth);
+        spar({x,.016,z},{x-.012,-.057+.004*tooth,z},.012,.002,true,6);
+    }
+    glColor3f(.12f,.27f,.29f);
+    face({{-.28,.19,0},{-.40,.46,0},{-.49,.17,0}});
+    for(int side:{-1,1}){
+        face({{.12,-.03,side*.2},{-.26,-.22,side*.39},{-.12,-.08,side*.19}});
+        glColor3f(.87f,.69f,.30f);ellipsoid({.40,.099,side*.137},{.030,.030,.024});
+        glColor3f(.035f,.052f,.048f);ellipsoid({.409,.10,side*.154},{.019,.022,.014});
+        bool warning=f.state==encounter::State::Attack || f.state==encounter::State::Alert;
+        glColor3d(warning?.95:.22,warning?.31:.35,.25);
+        for(int j=0;j<3;++j)spar({.33-.046*j,.10,side*.18},{.29-.046*j,-.08,side*.21},.016,.01,false,6);
+    }
+    glTranslated(-.62,0,0);glRotated(21*std::sin(f.clock*(f.state==encounter::State::Chase?8.:4.)),0,1,0);
+    glColor3f(.24f,.38f,.37f);
+    for(int k:{-1,1})face({{.04,0,0},{-.54,.32*k,.01},{-.37,.06*k,0}});
+    glPopMatrix();
+    glDisable(GL_LIGHTING);glPointSize(2);glColor3f(.23f,.33f,.33f);glBegin(GL_POINTS);
+    for(int i=0;i<220;++i)glVertex3d(9.5*std::sin(i*1.31)+.34*std::sin(f.clock*.35+i),.5+4*(.5+.5*std::sin(i*4.1)),11*std::cos(i*5.07));
+    glEnd();glEnable(GL_LIGHTING);
+}
+void drawSpeargun(const encounter::Fight& f){
+    glPushMatrix();glLoadIdentity();glTranslated(.245,-.215,-.43+.055*f.reload/.82);
+    glRotated(13,0,1,0);glRotated(-10,1,0,0);
+    glColor3f(.30f,.23f,.15f);timber({0,0,-.32},.075,.068,.68);
+    glColor3f(.11f,.16f,.17f);timber({0,-.061,-.04},.064,.14,.09);
+    glColor3f(.54f,.64f,.61f);spar({0,.043,.02},{0,.043,-.67},.013,.013,true,10);
+    if(f.reload<.20){
+        spar({0,.043,-.67},{0,.043,-.84},.016,0,true,10);
+        glColor3f(.12f,.17f,.16f);
+        for(int k:{-1,1})spar({k*.048,.022,-.61},{0,.052,-.12},.01,.009,true,8);
+    }
+    glPopMatrix();
 }

@@ -1,3 +1,4 @@
+#include "combat.h"
 #include "gameplay.h"
 #include "shader.h"
 #include <GLFW/glfw3.h>
@@ -137,4 +138,34 @@ void drawDiveHud(const DiveGame& game,int w,int h,double time,bool hasSlot,const
     }
     glPopMatrix();glMatrixMode(GL_MODELVIEW);glPopMatrix();
     glMatrixMode(GL_PROJECTION);glPopMatrix();glPopAttrib();shader::bind(previousProgram);
+}
+void drawFightHud(const encounter::Fight& f,int w,int h){
+    glMatrixMode(GL_PROJECTION);glPushMatrix();glLoadIdentity();glOrtho(0,w,h,0,-1,1);
+    glMatrixMode(GL_MODELVIEW);glPushMatrix();glLoadIdentity();
+    glPushAttrib(GL_ENABLE_BIT|GL_COLOR_BUFFER_BIT|GL_CURRENT_BIT|GL_TEXTURE_BIT);
+    glDisable(GL_LIGHTING);glDisable(GL_FOG);glDisable(GL_DEPTH_TEST);
+    glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+    float s=std::max(1.f,std::min(w/640.f,h/360.f));
+    glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,font());
+    glColor3f(.83f,.93f,.88f);
+    label("DIVER  "+std::to_string(f.health)+"/3",12*s,12*s,s);
+    label("BARRACUDA  "+std::to_string(f.enemyHealth)+"/3",12*s,24*s,s);
+    if(f.over()){
+        label(f.health?"ENCOUNTER CLEARED":"DIVER DOWN",w*.5f-63*s,h*.44f,1.5*s);
+        label("ENTER - RETRY   ESC - EXIT",w*.5f-78*s,h*.5f,s);
+    }else{
+        const char* cue=nullptr;
+        if(f.hurt>0)cue="BITTEN - SWIM CLEAR";
+        else if(f.state==encounter::State::Attack)cue="BITE INCOMING - BACK AWAY";
+        else if(f.state==encounter::State::Alert)cue="PREDATOR ALERT";
+        if(cue){glColor3f(1,.57f,.35f);label(cue,12*s,38*s,s);}
+        glColor3f(.83f,.93f,.88f);
+        label(f.reload>0?"RELOADING":"SPEARGUN READY",12*s,h-29*s,s);
+        label("LEFT CLICK - FIRE   WASD - SWIM   SPACE / CTRL - DEPTH",12*s,h-17*s,s);
+        if(f.flash>0)label(f.shot==encounter::Shot::Hit?"HIT":(f.shot==encounter::Shot::Cover?"BLOCKED":"MISS"),w*.5f-14*s,h*.5f+12*s,s);
+        glDisable(GL_TEXTURE_2D);
+        glRectf(w*.5f-3*s,h*.5f-s*.45,w*.5f+3*s,h*.5f+s*.45);
+        glRectf(w*.5f-.45*s,h*.5f-3*s,w*.5f+.45*s,h*.5f+3*s);
+    }
+    glPopAttrib();glPopMatrix();glMatrixMode(GL_PROJECTION);glPopMatrix();glMatrixMode(GL_MODELVIEW);
 }

@@ -16,6 +16,14 @@ The brass key lies on the sand beside the exposed chain. The banded lockbox rest
 
 [Watch the lockbox dive](docs/stage-b/lockbox-dive.mp4) | [See the puzzle checks](docs/stage-b/acceptance.md) | [Earlier three-artifact dive](docs/stage-a/recovery-dive.mp4)
 
+## Standalone combat prototype
+
+After building, run `./build/wrecklight.exe --combat` or double-click **Start-Combat.cmd** on Windows. This encounter takes place on a separate sand shelf. Start the executable without arguments for the recovery dive.
+
+Approach the patrolling barracuda or tag it with the speargun to draw its attention. Move with **WASD**, change depth with **Space / Left Ctrl**, aim with the **mouse**, and **left-click** to fire. Each hit removes one of the barracuda's three health points. The gun needs 0.82 seconds between shots. When the gills flush and the bite warning appears, back away or move behind the cargo block. Three bites end the encounter. Press **Enter** after victory or defeat to retry, or **Esc** to exit.
+
+[Watch a defeat, restart and victory](docs/stage-e/encounter.mp4) | [Prototype evaluation](docs/stage-e/acceptance.md)
+
 ## Quest log and saved dives
 
 Press **J** to open the recovery log. Locate the wreck, recover the three loose artifacts, unlock the chest and take the pearl, then swim home to earn the recovery manifest. The log credits earlier finds, including a pearl recovered before the other artifacts. An optional swim through the near seagrass bed records a field note.
