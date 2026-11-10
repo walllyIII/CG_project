@@ -26,7 +26,7 @@ private:
 
     void applyEnvOverrides();
     void drawFrame(const Camera& camera, float time, float dt, bool withOverlay);
-    void fillOsd(OsdData& data, const Camera& camera, float nearDistanceMeters) const;
+    void fillOsd(OsdData& data, const Camera& camera, float nearDistanceMeters, float timeSeconds) const;
     void applyView(int index);
     void handleHotkeys();
     void drawUi();

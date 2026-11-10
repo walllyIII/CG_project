@@ -46,12 +46,10 @@ std::string joinPath(const std::string& a, const std::string& b) {
     return paths::join(a, b);
 }
 
-double currentUtcSecondsOfDay() {
-    std::time_t now = std::time(nullptr);
-    std::tm utc{};
-    gmtime_s(&utc, &now);
-    return (double)utc.tm_hour * 3600.0 + (double)utc.tm_min * 60.0 + (double)utc.tm_sec;
-}
+// Simulated mission clock: the OSD date (2026-11-12, proposal day) is fixed and the
+// time-of-day advances with simulation time, so a 25 s clip shows a 25 s clock. The
+// spec's sample OSD line (2026-11-12 04:17:33 UTC) is the epoch.
+constexpr double kMissionEpochSeconds = 4.0 * 3600.0 + 17.0 * 60.0 + 33.0;
 
 double percentile(const std::vector<double>& sorted, double p) {
     if (sorted.empty()) return 0.0;
@@ -188,7 +186,7 @@ void App::drawFrame(const Camera& camera, float time, float dt, bool withOverlay
         float nearDistance = m_params.laserOn ? m_renderer.readCenterDepthMeters() : 0.0f;
         m_renderer.beginOverlay();
         OsdData data;
-        fillOsd(data, camera, nearDistance);
+        fillOsd(data, camera, nearDistance, time);
         m_osd.render(data);
         if (m_imguiVisible && m_imgui) {
             drawUi();
@@ -198,7 +196,7 @@ void App::drawFrame(const Camera& camera, float time, float dt, bool withOverlay
     }
 }
 
-void App::fillOsd(OsdData& data, const Camera& camera, float nearDistanceMeters) const {
+void App::fillOsd(OsdData& data, const Camera& camera, float nearDistanceMeters, float timeSeconds) const {
     data.depthMeters = m_seaLevelY - camera.position.y;
     data.altitudeMeters = std::max(0.0f, camera.position.y - noise::seabedHeight(camera.position.x, camera.position.z));
     data.headingDeg = std::fmod(camera.yaw * kRadToDeg + 360.0f, 360.0f);
@@ -206,7 +204,7 @@ void App::fillOsd(OsdData& data, const Camera& camera, float nearDistanceMeters)
     data.rollDeg = camera.roll * kRadToDeg;
     data.lightsOn = m_params.lightsOn ? 2 : 0;
     data.lightPercent = 85.0f;
-    data.secondsOfDayUtc = currentUtcSecondsOfDay();
+    data.secondsOfDayUtc = kMissionEpochSeconds + (double)timeSeconds;
     data.depthHold = m_rov.state().depthHold;
     data.headingHold = m_rov.state().headingHold;
     data.speedMetersPerSecond = m_rov.speed();
@@ -217,7 +215,7 @@ void App::fillOsd(OsdData& data, const Camera& camera, float nearDistanceMeters)
     data.cameraRight = camera.right();
     data.screenWidth = m_renderer.width();
     data.screenHeight = m_renderer.height();
-    data.timeSeconds = m_time;
+    data.timeSeconds = timeSeconds;
     data.thrustPercent = (int)std::min(100.0f, m_rov.speed() / 2.5f * 100.0f);
 }
 
@@ -389,8 +387,9 @@ int App::runCapture() {
     Camera camera = m_rov.camera();
 
     // Two warm-up frames so every pipeline has been exercised before the readback.
+    // Simulation time 0 => OSD mission clock reads 2026-11-12 04:17:33 UTC.
     for (int i = 0; i < 2; ++i) {
-        drawFrame(camera, 8.0f + 0.016f * (float)i, 0.016f, true);
+        drawFrame(camera, 0.016f * (float)i, 0.016f, true);
     }
     std::vector<uint8_t> pixels;
     m_renderer.captureRGBA8(pixels);

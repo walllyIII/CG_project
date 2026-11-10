@@ -29,7 +29,7 @@
 | 5 | 近处海雪背散射明显；按 B 拉开灯距后肉眼可见减少 | **通过** | view1 vs view3（唯一变量 lightSeparation 0.45→1.20 m，同机位同曝光）2560×1440：上部水体 G sRGB 0.199→0.038（0.19×），左水体 0.232→0.067（0.29×），全帧 0.275→0.134（0.49×） |
 | 6 | 同一块锈蚀钢板 1 m / 5 m / 15 m：红色分量递减、整体偏蓝 | **通过（物理计算+近景可见）** | 默认 σt=(0.345, 0.070, 0.023) m⁻¹ → 逐通道 T(1 m)=R 0.708 / B 0.977，T(5 m)=R 0.178 / B 0.891，T(15 m)=R 0.006 / B 0.708；view2 近景钢板呈暖锈色、退向远处迅速转青蓝（截图可见） |
 | 7 | 按 L 关灯 → 画面几乎全黑（不是灰雾） | **通过** | 关灯帧均值 RGB=(3.3,3.3,3.4)/255，93.4% 像素 < 8/255（证据 build/evidence/v1_lights_on.png vs v1_lights_off.png） |
-| 8 | 2560×1440、VSync off、平均 ≥60 FPS（墙钟） | **通过** | 224.48 FPS（600 帧 / 总墙钟秒），mean 4.454 ms，p50 4.425，p95 5.188，p99 5.827，max 11.336；CSV build/benchmark_2560x1440.csv |
+| 8 | 2560×1440、VSync off、平均 ≥60 FPS（墙钟） | **通过** | 225.00 FPS（600 帧 / 总墙钟秒），mean 4.444 ms，p50 4.335，p95 5.415，p99 5.919，max 24.152（一次调度尖峰，p99 仍 <6 ms）；CSV build/benchmark_2560x1440.csv |
 | 9 | 4 张 PNG + 20–30 s 录像 | **通过** | build/captures/view{0..3}_*.png（均 2560×1440）+ build/record/titanic_teaser.mp4（25.00 s，1920×1080，60 fps，H.264，32.9 MB） |
 | 10 | Shader 热重载可用（改一行 frag 按 R 生效） | **通过** | 注入 WM_KEYDOWN 'R' 到真实窗口后日志：hot reload: recompiling all shaders + 全部 shader 重新 link + post: shaders reloaded (ready=1)，渲染不中断（旧程序保留至新程序 link 成功）；F1/B/L/1-4/Esc 也一并注入验证 |
 
@@ -84,6 +84,7 @@
 - build/record/titanic_teaser.mp4 — **25.00 s，1920×1080，60 fps，H.264 High，32.9 MB**（ffprobe 确认）
 - PNG 序列：build/record/frame_00000.png … frame_01499.png（1500 帧，共 5.7 GB；保留供再剪辑）
 - 相机路径：45 m 黑暗 →（smoothstep+Catmull-Rom，距离加权关键帧）→ 28 m → 18 m → 4 m 艏柱贴面；曝光/灯距沿路径插值，无跳变。
+- OSD 任务钟随仿真时间推进：片头 2026-11-12 04:17:33 UTC → 片尾 04:17:58 UTC（25 s 视频里正好走 25 s，截图与规格示例时钟完全一致）。
 
 ---
 
@@ -91,7 +92,7 @@
 
 - 文件：build/benchmark_2560x1440.csv（frame,ms 600 行 + 统计注释）
 - 条件：2560×1440，view1，600 帧（warmup 120），VSync off，每帧 glFinish，墙钟计时；完整管线（558k 三角形 + 2×2048² 阴影 + 半分辨率体积雾 + 合成 + 40k 海雪 + Bloom/ACES/暗角/颗粒）。
-- 统计：**average 224.48 FPS**（总帧数/总墙钟秒），mean 4.454 ms，p50 4.425，p95 5.188，p99 5.827，max 11.336 ms。
+- 统计：**average 225.00 FPS**（总帧数/总墙钟秒），mean 4.444 ms，p50 4.335，p95 5.415，p99 5.919，max 24.152 ms（max 为一次 OS 调度尖峰，p99 仍 <6 ms）。
 - 后处理链单独增量约 0.6 ms（~13%）；fog+snow 也在预算内（开发期各 agent 的独立测量一致：整帧 ~4.5–5.3 ms）。
 
 ---
@@ -109,7 +110,7 @@
 9. **录像是脚本相机路径**，不是 ROV 实时操控（符合 teaser 用途）；交互模式才有 6-DOF 飞行模型（Z 定深、X 定向、自稳、1.0/2.5 m/s、质量/惯性/二次水阻，headless 数值自测 0 失败）。
 10. **PNG 序列 5.7 GB**：录像先写 PNG 再 ffmpeg 编码（规格要求）；如需省盘可删中间序列，只留 mp4。
 11. **场景 558k 三角形 > "整体 30 万"**：船体部分只有 33,920（hull 17,472 + railings 12,136 + anchors 4,312）；海床按规格 512×512 网格即 524k，单此一项超预算。若正式版卡预算，把海床降到 256×256（=131k）即可全场景 ≤300k（W1 决定）。
-12. **OSD 日期**：固定任务纪元 2026-11-12（Proposal 当天），时分秒取自系统 UTC 实时钟；这是演示用"任务时间"，不是真实遥测。
+12. **OSD 任务钟**：日期固定为 2026-11-12（Proposal 当天），时分秒 = 04:17:33 + 仿真时间推进（截图恰好是规格示例的 04:17:33；25 s 录像中钟走 25 s）；这是演示用"任务时间"，不是真实遥测。
 13. **ImGui 面板**：默认隐藏（F1），内容为参数调试面板（曝光/雾/相位/灯/视角/热重载），不参与截图/录像；W1 可扩展为性能 HUD。
 14. NVIDIA 驱动的 "Program/shader state performance warning / Pixel-path performance warning" 被降级为 INFO；不是 GL 错误（glGetError 全程为 0）。热重载会触发一次 shader state 重编译提示，正常。
 15. 旧版 wrecklight 的 src/、tests/、docs/、根 CMake 老 target 逻辑零改动；新代码全部在 titanic/ + 根 CMake 尾部一行 add_subdirectory(titanic)。
