@@ -6,6 +6,14 @@ A first-person night dive for CG 100433, Track 2. The dive starts in blue-black 
 
 [Build and run](#run-the-underwater-scene) | [Watch the earlier two-minute dive](docs/diver-motion/dive.mp4)
 
+## Artifact recovery dive
+
+Start the program with no arguments to play. Follow the anchor chain toward the wreck, recover the brass compass, silver cup and captain's seal, then swim back to the entry point. Center the crosshair on an artifact within reach and press **E** when its name appears. The counter and objective update as you explore. An early find counts toward the total.
+
+On completion, press **Enter** to start a fresh dive. During exploration, **R** and the numbered camera bookmarks reposition the camera. Swim across the wreck and return zones to advance the objective. The capture, route replay, review and film commands render the original scene without the recovery HUD or artifacts.
+
+[Watch a complete recovery dive](docs/stage-a/recovery-dive.mp4) | [Read the Stage A checks](docs/stage-a/acceptance.md)
+
 ## Try the interactive dive
 
 Press **2** for the approach view and hold still. Three jellyfish pulse at different rates and drift on separate paths. The tentacle tips trail each stroke. Sweep the torch across a bell to catch the thin rim, then press **F** to see it fade.

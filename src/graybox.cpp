@@ -1,3 +1,4 @@
+#include "gameplay.h"
 #include "shoal.h"
 #include <GLFW/glfw3.h>
 #include <cmath>
@@ -896,4 +897,56 @@ void drawHandLight(bool on,const TorchPose& pose){
     ellipsoid({.04,-.045,.11},{.073,.065,.13});
     for(int i=0;i<3;++i) ellipsoid({-.015,-.025,.025+i*.045},{.046,.035,.025});
     glPopMatrix();
+}
+
+bool sceneBlocksRay(DivePoint origin,DivePoint direction,double distance){
+    Point p{origin.x,origin.y,origin.z}, d{direction.x,direction.y,direction.z};
+    Point end=p+d*distance;
+    for(int x=int(std::floor(std::min(p.x,end.x)));x<=std::floor(std::max(p.x,end.x));++x){
+        for(int z=int(std::floor(std::min(p.z,end.z)));z<=std::floor(std::max(p.z,end.z));++z){
+            auto cell=solids.find({x,z});
+            if(cell==solids.end())continue;
+            for(const Triangle& t:cell->second){
+                double denom=dot(d,t.normal);
+                if(std::abs(denom)<1e-9)continue;
+                double hit=dot(t.a-p,t.normal)/denom;
+                if(hit<=0 || hit>=distance)continue;
+                Point q=p+d*hit;
+                if(dot(cross(t.b-t.a,q-t.a),t.normal)>=-1e-9 &&
+                   dot(cross(t.c-t.b,q-t.b),t.normal)>=-1e-9 &&
+                   dot(cross(t.a-t.c,q-t.c),t.normal)>=-1e-9)return true;
+            }
+        }
+    }
+    for(double t=0;t<=distance;t+=.04){
+        Point q=p+d*t;
+        if(q.y<bed(q.x,q.z))return true;
+    }
+    return false;
+}
+void drawArtifacts(const DiveGame& game){
+    for(const auto& item:artifacts()){
+        if(game.collected[static_cast<int>(item.id)])continue;
+        auto c=item.center;
+        glPushMatrix();glTranslated(c.x,c.y,c.z);
+        glTexCoord2f(.32f,.74f);glColor3f(.76f,.54f,.23f);
+        if(item.id==Relic::Compass){
+            spar({0,-.05,0},{0,0,0},.154,.161,true,32);
+            glColor3f(.13f,.23f,.25f);
+            spar({0,.001,0},{0,.005,0},.138,.138,true,32);
+            glColor3f(.87f,.73f,.42f);
+            face({{-.025,.009,0},{.025,.009,0},{.055,.009,-.12}});
+            glColor3f(.62f,.27f,.14f);
+            face({{-.025,.009,0},{.025,.009,0},{-.055,.009,.12}});
+        }else if(item.id==Relic::Cup){
+            glColor3f(.72f,.74f,.70f);
+            spar({0,-.095,0},{0,.096,0},.059,.097,false,24);
+            hoops({.099,.012,0},.045,.052,.012);
+        }else{
+            spar({0,-.093,0},{0,-.05,0},.115,.12,true,8);
+            spar({0,-.05,0},{0,.07,0},.039,.05,true,12);
+            ellipsoid({0,.075,0},{.073,.036,.045});
+        }
+        glPopMatrix();
+    }
 }

@@ -1,6 +1,7 @@
 #include "shoal.h"
 #include <GLFW/glfw3.h>
 #include "effects.h"
+#include "gameplay.h"
 #ifdef _WIN32
 #include <io.h>
 #include <fcntl.h>
@@ -38,7 +39,7 @@ Camera routePose(double frame){
     auto mix=[&](double x,double y){return x+(y-x)*t;};
     return {mix(a.x,b.x),mix(a.y,b.y),mix(a.z,b.z),mix(a.yaw,b.yaw),mix(a.pitch,b.pitch)};
 }
-struct Viewer {Camera camera;Effects effects;double mx=0,my=0;bool first=true;};
+struct Viewer {Camera camera;Effects effects;double mx=0,my=0;bool first=true;DiveGame game;bool pick=false,restart=false;};
 struct DiverMotion {
     double swim=0, lastTime=-1;
     Camera lastCamera;
@@ -84,6 +85,7 @@ struct DiverMotion {
 };
 void look(GLFWwindow* w,double x,double y){
     auto &v=*static_cast<Viewer*>(glfwGetWindowUserPointer(w));
+    if(v.game.status!=DiveStatus::Playing)return;
     if(!v.first){
         v.camera.yaw+=(x-v.mx)*.11;
         v.camera.pitch=std::clamp(v.camera.pitch-(y-v.my)*.11,-85.,85.);
@@ -134,15 +136,15 @@ TorchPose clearTorch(const Camera& c,TorchPose pose){
     pose.x-=.23*high;pose.y+=.19*high;pose.z+=.49*high;
     return pose;
 }
-void move(GLFWwindow* w,Camera &c,double dt){
+bool move(GLFWwindow* w,Camera &c,double dt){
     auto key=[&](int k){return glfwGetKey(w,k)==GLFW_PRESS;};
-    if(key(GLFW_KEY_7)){c=views[10];return;}
-    if(key(GLFW_KEY_0)){c=views[14];return;}
-    if(key(GLFW_KEY_9)){c=views[12];return;}
-    if(key(GLFW_KEY_8)){c=views[11];return;}
+    if(key(GLFW_KEY_7)){c=views[10];return false;}
+    if(key(GLFW_KEY_0)){c=views[14];return false;}
+    if(key(GLFW_KEY_9)){c=views[12];return false;}
+    if(key(GLFW_KEY_8)){c=views[11];return false;}
     if(key(GLFW_KEY_ESCAPE)) glfwSetWindowShouldClose(w,true);
     for(int i=0;i<6;++i){
-        if(key(GLFW_KEY_1+i) || (i==0 && key(GLFW_KEY_R))){c=views[i];return;}
+        if(key(GLFW_KEY_1+i) || (i==0 && key(GLFW_KEY_R))){c=views[i];return false;}
     }
     double yaw=c.yaw*rad;
     double f=key(GLFW_KEY_W)-key(GLFW_KEY_S), s=key(GLFW_KEY_D)-key(GLFW_KEY_A);
@@ -150,16 +152,21 @@ void move(GLFWwindow* w,Camera &c,double dt){
     swimStep(c,(std::sin(yaw)*f+std::cos(yaw)*s)*speed,
              (key(GLFW_KEY_SPACE)-key(GLFW_KEY_LEFT_CONTROL))*3.2*dt,
              (-std::cos(yaw)*f+std::sin(yaw)*s)*speed);
+    return true;
 }
 void toggle(GLFWwindow* w,int key,int,int action,int){
     if(action!=GLFW_PRESS) return;
-    auto &e=static_cast<Viewer*>(glfwGetWindowUserPointer(w))->effects;
+    auto& viewer=*static_cast<Viewer*>(glfwGetWindowUserPointer(w));
+    if(key==GLFW_KEY_ESCAPE)glfwSetWindowShouldClose(w,true);
+    if(key==GLFW_KEY_E)viewer.pick=true;
+    if(key==GLFW_KEY_ENTER && viewer.game.status!=DiveStatus::Playing)viewer.restart=true;
+    auto &e=viewer.effects;
     if(key==GLFW_KEY_F) e.lamp=!e.lamp;
     if(key==GLFW_KEY_C) e.caustics=!e.caustics;
     if(key==GLFW_KEY_V) e.water=!e.water;
     if(key==GLFW_KEY_H) e.shadows=!e.shadows;
 }
-void render(const Camera &c,int w,int h,const Effects& effects,double time,const TorchPose& pose,const BreathCloud& bubbles){
+void render(const Camera &c,int w,int h,const Effects& effects,double time,const TorchPose& pose,const BreathCloud& bubbles,const DiveGame* game=nullptr){
     const GLfloat water[]={.033f,.055f,.068f,1};
     glClearColor(water[0],water[1],water[2],1);
     glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
@@ -169,13 +176,14 @@ void render(const Camera &c,int w,int h,const Effects& effects,double time,const
     glFrustum(-right,right,-top,top,.1,110);
     glMatrixMode(GL_MODELVIEW);glLoadIdentity();
     glRotated(-c.pitch,1,0,0);glRotated(c.yaw,0,1,0);glTranslated(-c.x,-c.y,-c.z);
-    bindEffects(effects,time,c.x,c.y,c.z,c.yaw,c.pitch,pose);
+    bindEffects(effects,time,c.x,c.y,c.z,c.yaw,c.pitch,pose,game);
     // A distant eye-space surface lets open water receive scattering even
     // when the torch points above every piece of scene geometry.
     glPushMatrix();glLoadIdentity();glTexCoord2f(-1,0);glBegin(GL_QUADS);
     glVertex3d(-200,-80,-85);glVertex3d(200,-80,-85);glVertex3d(200,80,-85);glVertex3d(-200,80,-85);
     glEnd();glPopMatrix();
     drawGraybox(time);
+    if(game)drawArtifacts(*game);
     drawShoal();
     drawJellies(time);
     finishDiveView(effects.lamp,time,pose,bubbles);
@@ -234,8 +242,15 @@ int main(int argc,char** argv){
     constexpr int filmFrames=24*120;
     std::vector<char> filmPixels;
     while(!glfwWindowShouldClose(w)){
-        glfwPollEvents();double now=glfwGetTime();
+        glfwPollEvents();
+        if(argc==1 && !glfwGetWindowAttrib(w,GLFW_FOCUSED)){
+            viewer.pick=false;viewer.first=true;
+            glfwWaitEventsTimeout(.1);last=glfwGetTime();
+            continue;
+        }
+        double now=glfwGetTime();
         const double tick=film?1200.*frame/(filmFrames-1):frame;
+        bool swam=false;Camera previous=viewer.camera;
         if(review){
             viewer.camera=views[checks[frame].view];
             viewer.effects=checks[frame].effects;
@@ -250,7 +265,13 @@ int main(int argc,char** argv){
         }else if(route || film){
             viewer.camera=routePose(tick);viewer.effects.lamp=true;
         }
-        else if(!snapshot) move(w,viewer.camera,std::min(now-last,.05));
+        else if(!snapshot){
+            if(viewer.restart){
+                viewer=Viewer{};diver=DiverMotion{};lastFishTime=-1;
+            }else if(viewer.game.status==DiveStatus::Playing){
+                swam=move(w,viewer.camera,std::min(now-last,.05));
+            }
+        }
         last=now;
         int width,height;glfwGetFramebufferSize(w,&width,&height);
         if(width<1 || height<1){glfwWaitEventsTimeout(.05);continue;}
@@ -269,7 +290,13 @@ int main(int argc,char** argv){
         auto beam=toWorld({0,std::sin(pose.pitch*rad),-std::cos(pose.pitch*rad)});
         wildlife::update(time,(review || lastFishTime<0)?0:time-lastFishTime,eye,lamp,beam,viewer.effects.lamp);
         lastFishTime=time;
-        render(viewer.camera,width,height,viewer.effects,time,pose,diver.bubbles);
+        const bool playingMode=argc==1;
+        if(playingMode){
+            viewer.game.update(eye,toWorld({0,0,-1}),{previous.x,previous.y,previous.z},swam,viewer.pick,time);
+            viewer.pick=false;
+        }
+        render(viewer.camera,width,height,viewer.effects,time,pose,diver.bubbles,playingMode?&viewer.game:nullptr);
+        if(playingMode)drawDiveHud(viewer.game,width,height,time);
         if(review){
             auto path=std::filesystem::path(argv[2])/(std::string(checks[frame].name)+".ppm");
             ok=capture(path.string().c_str(),width,height);

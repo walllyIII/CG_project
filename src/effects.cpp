@@ -1,4 +1,5 @@
 #include "effects.h"
+#include "gameplay.h"
 #include "current.h"
 #include "shader.h"
 #include "target.h"
@@ -240,7 +241,7 @@ static void eyeToTorch(const TorchPose& pose){
     glRotated(-pose.pitch,1,0,0);
     glTranslated(-pose.x,-pose.y,-pose.z);
 }
-void bindEffects(const Effects& e,double time,double x,double y,double z,double yaw,double pitch,const TorchPose& pose){
+void bindEffects(const Effects& e,double time,double x,double y,double z,double yaw,double pitch,const TorchPose& pose,const DiveGame* game){
     if(e.lamp){
         GLint viewport[4]; glGetIntegerv(GL_VIEWPORT,viewport);
         shader::bind(0);torch.bind();glClear(GL_DEPTH_BUFFER_BIT);
@@ -249,7 +250,7 @@ void bindEffects(const Effects& e,double time,double x,double y,double z,double 
         glMatrixMode(GL_MODELVIEW);glPushMatrix();glLoadIdentity();
         eyeToTorch(pose);glRotated(-pitch,1,0,0);glRotated(yaw,0,1,0);glTranslated(-x,-y,-z);
         glEnable(GL_POLYGON_OFFSET_FILL);glPolygonOffset(2.5f,3.f);
-        drawGraybox(time);drawShoal();glDisable(GL_POLYGON_OFFSET_FILL);glPopMatrix();glMatrixMode(GL_PROJECTION);glPopMatrix();
+        drawGraybox(time);drawShoal();if(game) drawArtifacts(*game);glDisable(GL_POLYGON_OFFSET_FILL);glPopMatrix();glMatrixMode(GL_PROJECTION);glPopMatrix();
         bindScreen(viewport[2],viewport[3]);shader::bind(program);
     }
     activeTexture(GL_TEXTURE2);glBindTexture(GL_TEXTURE_2D,torch.depth);
