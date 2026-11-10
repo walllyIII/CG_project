@@ -1,4 +1,7 @@
-#include "../src/gameplay.h"
+#include "../src/savegame.h"
+#include <fstream>
+#include <iterator>
+#include <chrono>
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -6,7 +9,48 @@
 static bool blocked;
 bool sceneBlocksRay(DivePoint,DivePoint,double){return blocked;}
 double seabedHeight(double,double){return 0;}
+void saveChecks(){
+    namespace fs=std::filesystem;
+    auto directory=fs::temp_directory_path()/("wrecklight-test-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    auto path=directory/"dive.sav";
+    DiveSnapshot src,dst;src.game.begin(true);
+    assert(readDive(path,dst)==ReadResult::Missing);
+    assert(writeDive(path,src) && readDive(path,dst)==ReadResult::Loaded && dst.game.count()==0);
+    src.camera={2.12,2.43,-5.6,123.75,-31.2};
+    src.effects.lamp=false;src.game.collected[2]=true;src.game.reachedWreck=true;
+    src.game.chest=ChestState::Opening;src.game.lidAngle=.82375;
+    src.game.oxygen.remaining=67.125;src.game.oxygen.spare=false;
+    assert(writeDive(path,src) && readDive(path,dst)==ReadResult::Loaded);
+    assert(dst.camera.x==src.camera.x && dst.camera.y==src.camera.y && dst.camera.z==src.camera.z &&
+           dst.camera.yaw==src.camera.yaw && dst.camera.pitch==src.camera.pitch && !dst.effects.lamp);
+    assert(dst.game.paused && dst.game.chest==src.game.chest && dst.game.lidAngle==src.game.lidAngle &&
+           dst.game.oxygen.remaining==67.125 && !dst.game.oxygen.spare && dst.game.count()==1);
+    src.game.oxygen.remaining=0;src.game.oxygen.grace=4.125;
+    src.game.chest=ChestState::Opened;src.game.lidAngle=1.82;src.game.pearlRecovered=true;
+    assert(writeDive(path,src) && readDive(path,dst)==ReadResult::Loaded);
+    assert(dst.game.paused && dst.game.oxygen.grace==4.125 && !dst.game.oxygen.spare && dst.game.pearlRecovered);
+    src.game.collected.fill(true);
+    DivePoint survey{-2.48,1.07,-1.6};
+    src.game.update(survey,{0,0,-1},survey+DivePoint{2,0,0},true,false,0);
+    assert(src.game.surveyNote);
+    src.game.update({-1.5,2.8,10},{0,0,-1},survey,true,false,.15);
+    assert(src.game.manifest && writeDive(path,src) && readDive(path,dst)==ReadResult::Loaded);
+    assert(dst.game.status==DiveStatus::Completed && dst.game.manifest && dst.game.surveyNote && dst.game.count()==4);
+    src.camera.y=1e8;assert(!writeDive(path,src) && readDive(path,dst)==ReadResult::Loaded);
+    std::ifstream input(path);
+    std::string good{std::istreambuf_iterator<char>(input),{}};input.close();
+    auto invalid=[&](std::string contents,ReadResult result){
+        std::ofstream(path)<<contents;
+        assert(readDive(path,dst)==result && dst.game.manifest && dst.game.surveyNote);
+    };
+    auto bad=good;bad.replace(bad.find("compass"),7,"unknown");invalid(bad,ReadResult::Invalid);
+    invalid(good.substr(0,good.size()/2),ReadResult::Invalid);
+    bad=good;bad.replace(bad.find("LIGHT 1"),7,"LIGHT 9");invalid(bad,ReadResult::Unsupported);
+    bad=good;bad.replace(bad.find("2.12"),4,"nan");invalid(bad,ReadResult::Invalid);
+    fs::remove(path);fs::remove(directory);
+}
 int main(){
+    saveChecks();
     for(int fps:{12,30,60,120}){
         DiveGame dive;
         auto tick=[&](double t){dive.update({}, {0,0,-1},{},false,false,t);};

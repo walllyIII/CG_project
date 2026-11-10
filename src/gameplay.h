@@ -32,7 +32,10 @@ struct DiveGame {
     void begin(bool challenge);
     std::array<bool,3> collected{};
     DiveStatus status=DiveStatus::Preparing;
-    bool reachedWreck=false;
+    bool reachedWreck=false,manifest=false,surveyNote=false;
+    void advanceQuest(DivePoint previous,DivePoint eye,bool swam,double time);
+    int questStep() const;
+    bool journalOpen=false;
     int target=-1;
     ChestState chest=ChestState::Locked;
     bool pearlRecovered=false,inspectedLock=false;
@@ -47,4 +50,4 @@ struct DiveGame {
 const std::array<Artifact,3>& artifacts();
 bool sceneBlocksRay(DivePoint origin,DivePoint direction,double distance);
 void drawArtifacts(const DiveGame& game);
-void drawDiveHud(const DiveGame& game,int width,int height,double time);
+void drawDiveHud(const DiveGame& game,int width,int height,double time,bool hasSlot=false,const std::string& notice="");

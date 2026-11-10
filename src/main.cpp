@@ -2,6 +2,8 @@
 #include <GLFW/glfw3.h>
 #include "effects.h"
 #include "gameplay.h"
+#include "savegame.h"
+#include <tuple>
 #ifdef _WIN32
 #include <io.h>
 #include <fcntl.h>
@@ -21,7 +23,6 @@ double diveOverlap(double x,double y,double z,double radius,double& nx,double& n
 
 namespace {
 constexpr double rad=3.141592653589793/180;
-struct Camera {double x=-1.5,y=2.8,z=10,yaw=29,pitch=34;};
 constexpr Camera views[]={{}, {-1.35,2.45,2.5,12,-9}, {2.15,3.45,-5.65,-22,-20},{1.3101,3.4835,-7.5140,30.1826,-29.5680},{0.4927,3.4423,-7.7811,-3.8180,-36.5875},{0.6520,3.3110,-7.7215,-0.6869,-9.4501},{-1.5,2.8,10,-12,-34},{-2.4,1.7,5.4,18,-24},{-1.8,2.35,-1.45,24,-22},{2.15,3.45,-5.65,32,43},{2.0107,3.2636,-5.5925,11.7315,-28.8653},{0.7984,2.7285,-6.8128,61.0290,-17.7588},{2.9504,2.4184,-8.3554,-26.0711,-28.3130},{0.5549,3.0400,-7.7785,29.2334,-36.4856},{-2.48,1.07,-1.60,-35,-14},{-5.47,.95,-1.94,39,-13}};
 constexpr const char* names[]={"discovery","approach","inspection"};
 
@@ -39,7 +40,7 @@ Camera routePose(double frame){
     auto mix=[&](double x,double y){return x+(y-x)*t;};
     return {mix(a.x,b.x),mix(a.y,b.y),mix(a.z,b.z),mix(a.yaw,b.yaw),mix(a.pitch,b.pitch)};
 }
-struct Viewer {Camera camera;Effects effects;double mx=0,my=0;bool first=true;DiveGame game;bool pick=false,restart=false,resetClock=false;};
+struct Viewer {Camera camera;Effects effects;double mx=0,my=0;bool first=true;DiveGame game;bool pick=false,restart=false,resetClock=false,save=false,load=false;};
 struct DiverMotion {
     double swim=0, lastTime=-1;
     Camera lastCamera;
@@ -164,10 +165,15 @@ void toggle(GLFWwindow* w,int key,int,int action,int){
     if(key==GLFW_KEY_E && action==GLFW_RELEASE)viewer.game.oxygen.cancelSwap();
     if(action!=GLFW_PRESS)return;
     if(key==GLFW_KEY_ESCAPE)glfwSetWindowShouldClose(w,true);
+    if(key==GLFW_KEY_F9){viewer.load=true;return;}
+    if(key==GLFW_KEY_F5){viewer.save=true;return;}
+    if(key==GLFW_KEY_J && viewer.game.status!=DiveStatus::Preparing){
+        viewer.game.journalOpen=!viewer.game.journalOpen;return;
+    }
     if(viewer.game.status==DiveStatus::Preparing){
         if(key==GLFW_KEY_ENTER || key==GLFW_KEY_O){
             bool challenge=key==GLFW_KEY_O;
-            viewer.game.begin(challenge);viewer.resetClock=true;viewer.first=true;
+            viewer.game.begin(challenge);viewer.save=true;viewer.resetClock=true;viewer.first=true;
             if(challenge){viewer.camera.yaw=10;viewer.camera.pitch=-46;}
         }
         return;
@@ -248,6 +254,22 @@ int main(int argc,char** argv){
         auto& v=*static_cast<Viewer*>(glfwGetWindowUserPointer(window));
         v.resetClock=true;v.pick=false;v.first=true;v.game.oxygen.cancelSwap();
     });
+    const auto slot=diveSavePath();
+    std::error_code fileError;
+    bool hasSlot=argc==1 && std::filesystem::exists(slot,fileError);
+    std::string saveNotice;
+    double noticeUntil=0,nextSave=15;
+    auto notice=[&](const char* message){saveNotice=message;noticeUntil=glfwGetTime()+5;};
+    auto saveDive=[&](bool manual){
+        if(viewer.game.status!=DiveStatus::Playing && viewer.game.status!=DiveStatus::Completed)return;
+        if(writeDive(slot,{viewer.game,viewer.camera,viewer.effects})){
+            hasSlot=true;if(manual)notice("DIVE SAVED");
+        }else{notice("SAVE FAILED - CHECK SAVE FOLDER");std::cerr<<"Cannot save dive to "<<slot<<'\n';}
+    };
+    auto milestones=[&](){
+        const auto& g=viewer.game;
+        return std::make_tuple(g.count(),g.chest,g.reachedWreck,g.manifest,g.surveyNote,g.oxygen.spare);
+    };
     double diveTime=0;
     double last=glfwGetTime();bool ok=true;int frame=0;
     struct Comparison {const char* name; int view; Effects effects; double time;};
@@ -279,6 +301,24 @@ int main(int argc,char** argv){
             continue;
         }
         double now=glfwGetTime();
+        if(argc==1 && viewer.load){
+            viewer.load=false;
+            DiveSnapshot snap;
+            switch(readDive(slot,snap)){
+            case ReadResult::Loaded:
+                viewer.game=snap.game;viewer.camera=snap.camera;viewer.effects=snap.effects;
+                viewer.pick=false;viewer.save=false;viewer.restart=false;
+                viewer.first=true;viewer.resetClock=true;hasSlot=true;
+                diver=DiverMotion{};pose=clearTorch(viewer.camera,TorchPose{},&viewer.game);
+                lastFishTime=-1;diveTime=0;nextSave=15;
+                notice("DIVE LOADED");break;
+            case ReadResult::Missing:hasSlot=false;notice("NO SAVED DIVE");break;
+            case ReadResult::Unsupported:notice("UNSUPPORTED SAVE VERSION");break;
+            case ReadResult::Invalid:notice("DAMAGED SAVE - START A NEW DIVE");break;
+            case ReadResult::Unavailable:notice("CANNOT READ SAVE FILE");break;
+            }
+        }
+        const auto beforeUpdate=milestones();
         const double frameSeconds=viewer.resetClock?0.:std::max(0.,now-last);
         viewer.resetClock=false;
         const double tick=film?1200.*frame/(filmFrames-1):frame;
@@ -301,7 +341,7 @@ int main(int argc,char** argv){
             if(viewer.restart){
                 viewer.game.restart();viewer.camera=views[0];viewer.effects=Effects{};
                 viewer.pick=false;viewer.restart=false;viewer.first=true;
-                diver=DiverMotion{};lastFishTime=-1;diveTime=0;
+                diver=DiverMotion{};lastFishTime=-1;diveTime=0;nextSave=15;
             }else if(viewer.game.status==DiveStatus::Playing && !viewer.game.paused){
                 diveTime+=frameSeconds;
                 swam=move(w,viewer.camera,std::min(frameSeconds,.05),viewer.game);
@@ -324,7 +364,7 @@ int main(int argc,char** argv){
         wildlife::Vec eye{c.x,c.y,c.z};
         auto lamp=eye+toWorld({pose.x,pose.y,pose.z});
         auto beam=toWorld({0,std::sin(pose.pitch*rad),-std::cos(pose.pitch*rad)});
-        if(animate)wildlife::update(time,(review || lastFishTime<0)?0:time-lastFishTime,eye,lamp,beam,viewer.effects.lamp);
+        if(animate || lastFishTime<0)wildlife::update(time,(review || lastFishTime<0)?0:time-lastFishTime,eye,lamp,beam,viewer.effects.lamp);
         lastFishTime=time;
         const bool playingMode=argc==1;
         if(playingMode){
@@ -332,7 +372,13 @@ int main(int argc,char** argv){
             viewer.pick=false;
         }
         render(viewer.camera,width,height,viewer.effects,time,pose,diver.bubbles,playingMode?&viewer.game:nullptr);
-        if(playingMode)drawDiveHud(viewer.game,width,height,time);
+        if(playingMode){
+            const bool due=viewer.game.status==DiveStatus::Playing && diveTime>=nextSave;
+            if(viewer.save || beforeUpdate!=milestones() || due){
+                saveDive(viewer.save);viewer.save=false;nextSave=diveTime+15;
+            }
+            drawDiveHud(viewer.game,width,height,time,hasSlot,now<noticeUntil?saveNotice:"");
+        }
         if(review){
             auto path=std::filesystem::path(argv[2])/(std::string(checks[frame].name)+".ppm");
             ok=capture(path.string().c_str(),width,height);
@@ -360,5 +406,6 @@ int main(int argc,char** argv){
         glfwSwapBuffers(w);
         ++frame;
     }
+    if(argc==1)saveDive(false);
     releaseEffects();glfwDestroyWindow(w);glfwTerminate();return ok?0:1;
 }

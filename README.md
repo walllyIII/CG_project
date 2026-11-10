@@ -16,6 +16,16 @@ The brass key lies on the sand beside the exposed chain. The banded lockbox rest
 
 [Watch the lockbox dive](docs/stage-b/lockbox-dive.mp4) | [See the puzzle checks](docs/stage-b/acceptance.md) | [Earlier three-artifact dive](docs/stage-a/recovery-dive.mp4)
 
+## Quest log and saved dives
+
+Press **J** to open the recovery log. Locate the wreck, recover the three loose artifacts, unlock the chest and take the pearl, then swim home to earn the recovery manifest. The log credits earlier finds, including a pearl recovered before the other artifacts. An optional swim through the near seagrass bed records a field note.
+
+**F5** saves the current dive. **F9** continues the saved dive from the title screen or reloads it during play. On return, your position, viewing direction, light settings, artifacts, key, chest and quest records are restored. The tank, remaining out-of-air time and single spare are restored as well. Press **P** when ready to resume a loaded dive. Time spent outside the game costs no air.
+
+One local slot is shared by manual and automatic saves. Starting a new dive replaces it. Progress is saved after discoveries, at least every 15 active seconds, on completion and on normal exit from a live dive. A failed dive leaves the last saved checkpoint available. An interrupted tank exchange must be started again. On Windows the file is `%LOCALAPPDATA%\Wrecklight\dive.sav`.
+
+[View the restored quest log](docs/stage-d/continued-dive.png) | [Save format and verification](docs/stage-d/acceptance.md)
+
 ## Optional oxygen challenge
 
 Before descending, press **Enter** for free exploration or **O** for the oxygen challenge. Challenge dives begin facing the supply case at the entry point. The small green locator stays visible in the dark. Follow the anchor chain back to it when you need air. During a challenge all travel, including the return, uses swimming controls. **P** pauses the whole dive and losing focus suspends the clock.

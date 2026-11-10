@@ -44,7 +44,7 @@ void label(const std::string& str,float x,float y,float size){
     glEnd();
 }
 }
-void drawDiveHud(const DiveGame& game,int w,int h,double time){
+void drawDiveHud(const DiveGame& game,int w,int h,double time,bool hasSlot,const std::string& notice){
     GLint previousProgram=0;glGetIntegerv(0x8B8D,&previousProgram); // GL_CURRENT_PROGRAM
     shader::bind(0);
     glPushAttrib(GL_ENABLE_BIT|GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT|GL_TEXTURE_BIT|GL_CURRENT_BIT|GL_TRANSFORM_BIT);
@@ -58,16 +58,36 @@ void drawDiveHud(const DiveGame& game,int w,int h,double time){
     if(game.status==DiveStatus::Preparing){
         float x=w*.5f-96*s,y=h*.46f;
         glDisable(GL_TEXTURE_2D);glColor4f(.015f,.045f,.06f,.94f);
-        glRectf(x-12*s,y-14*s,x+202*s,y+66*s);
+        glRectf(x-12*s,y-14*s,x+240*s,y+86*s);
         glEnable(GL_TEXTURE_2D);glColor4f(.85f,.96f,.94f,1);
         label("CHOOSE YOUR DIVE",x,y,s*1.4f);
         label("ENTER - FREE EXPLORATION",x,y+22*s,s);
         label("O - OXYGEN CHALLENGE",x,y+35*s,s);
         glColor4f(.55f,.76f,.76f,1);
-        label("3 MIN OF AIR / 1 SPARE AT ENTRY",x,y+51*s,s);
+        if(hasSlot){
+            label("F9 - CONTINUE SAVED DIVE",x,y+50*s,s);
+            label("NEW DIVES REPLACE THE SAVE",x,y+67*s,s);
+        }else label("3 MIN OF AIR / 1 SPARE AT ENTRY",x,y+51*s,s);
     }else{
         glColor4f(.82f,.94f,.90f,1);label("ARTIFACTS: "+std::to_string(game.count())+"/4",10*s,10*s,s);
         label(game.objective(),10*s,22*s,s);
+        label("RECOVERY "+std::to_string(game.questStep())+"/4   J - LOG",w-156*s,10*s,s);
+        if(game.journalOpen){
+            float x=w-204*s,y=24*s;
+            glDisable(GL_TEXTURE_2D);glColor4f(.012f,.035f,.043f,.92f);
+            glRectf(x-4*s,y-3*s,w-5*s,y+80*s);
+            glEnable(GL_TEXTURE_2D);
+            auto row=[&](const char* title,bool done,int line){
+                glColor4f(.75f,.90f,.86f,1);
+                label(std::string(done?"OK  ":"-   ")+title,x,y+line*12*s,s);
+            };
+            row("LOCATE THE WRECK",game.reachedWreck,0);
+            row("RECOVER THREE LOOSE RELICS",game.collected[0]&&game.collected[1]&&game.collected[2],1);
+            row("OPEN CHEST AND RECOVER PEARL",game.pearlRecovered,2);
+            row("RETURN - RECOVERY MANIFEST",game.manifest,3);
+            row("OPTIONAL - VISIT SEAGRASS BED",game.surveyNote,4);
+            label("F5 SAVE   F9 LOAD",x,y+65*s,s);
+        }
         if(game.oxygen.enabled){
             int seconds=int(std::ceil(game.oxygen.remaining/OxygenTank::usePerSecond));
             bool low=game.oxygen.remaining<=OxygenTank::lowLevel;
@@ -88,7 +108,7 @@ void drawDiveHud(const DiveGame& game,int w,int h,double time){
         }
         glColor4f(.82f,.94f,.90f,1);
         if(game.paused)label("PAUSED - PRESS P TO RESUME",10*s,34*s,s);
-        else if(game.status!=DiveStatus::Playing)label("ENTER - CHOOSE NEXT DIVE",10*s,34*s,s);
+        else if(game.status!=DiveStatus::Playing)label(game.manifest?"MANIFEST RECORDED - ENTER FOR MENU":"ENTER - CHOOSE NEXT DIVE",10*s,34*s,s);
         else{
             if(time<game.feedbackUntil)
                 label(game.feedback,10*s,34*s,s);
@@ -110,6 +130,10 @@ void drawDiveHud(const DiveGame& game,int w,int h,double time){
             glRectf(w*.5f-2*s,h*.5f-.5f*s,w*.5f+2*s,h*.5f+.5f*s);
             glRectf(w*.5f-.5f*s,h*.5f-2*s,w*.5f+.5f*s,h*.5f+2*s);
         }
+    }
+    if(!notice.empty()){
+        glEnable(GL_TEXTURE_2D);glColor4f(.96f,.84f,.56f,1);
+        label(notice,10*s,h-64*s,s);
     }
     glPopMatrix();glMatrixMode(GL_MODELVIEW);glPopMatrix();
     glMatrixMode(GL_PROJECTION);glPopMatrix();glPopAttrib();shader::bind(previousProgram);
