@@ -23,8 +23,13 @@ private:
 
     void createTargets(int width, int height);
     void destroyTargets();
+    bool loadAllShaders();
+    bool allShadersValid() const;
+    void bindTarget(GLuint fbo, int width, int height);
 
     int m_width = 0, m_height = 0;
+    int m_mipWidth[kBloomLevels] = {};
+    int m_mipHeight[kBloomLevels] = {};
     GLuint m_bloomMips[kBloomLevels] = {};
     Framebuffer m_bloomFbos[kBloomLevels];
 
@@ -33,5 +38,8 @@ private:
     Shader m_upShader;
     Shader m_tonemapShader;
     FullscreenTriangle m_fullscreen;
+
+    unsigned int m_frameCounter = 0;   // frame-varying grain seed
+    float m_exposureCalibration = 0.0f; // set in init(): documented constant or TITANIC_POST_K
     bool m_ready = false;
 };

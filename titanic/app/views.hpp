@@ -7,6 +7,10 @@ struct ViewPose {
     float yawDeg = 180.0f;
     float pitchDeg = 0.0f;
     float lightSeparation = 0.45f;
+    // Optional per-view exposure compensation in EV (0 = teaser calibration).
+    // The App may apply this to RenderParams::exposureEV when a view is selected;
+    // far views need more gain than the lit close-ups.
+    float exposureEV = 0.0f;
     const char* name = "";
 };
 

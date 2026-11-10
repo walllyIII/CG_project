@@ -103,7 +103,7 @@ bool parseOptions(int argc, char** argv, Options& out, std::string& error) {
         return false;
     }
     if (out.help) return true;
-    if (out.outputPath.empty()) {
+    if (out.mode != Options::Mode::Interactive && out.outputPath.empty()) {
         error = "output path must not be empty";
         return false;
     }

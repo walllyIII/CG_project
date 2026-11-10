@@ -18,6 +18,24 @@ void Scene::build() {
     m_anchors.upload(anchorData.vertices, anchorData.indices);
     m_seabed.upload(seabedData.vertices, seabedData.indices);
 
+    auto logBounds = [](const MeshData& data, const char* name) {
+        if (data.vertices.empty()) {
+            logger::info("  bounds %-8s: (empty)", name);
+            return;
+        }
+        glm::vec3 mn(1e30f), mx(-1e30f);
+        for (const Vertex& v : data.vertices) {
+            mn = glm::min(mn, v.position);
+            mx = glm::max(mx, v.position);
+        }
+        logger::info("  bounds %-8s: min=(%.1f %.1f %.1f) max=(%.1f %.1f %.1f)", name,
+                     mn.x, mn.y, mn.z, mx.x, mx.y, mx.z);
+    };
+    logBounds(hullData, "hull");
+    logBounds(railingData, "railings");
+    logBounds(anchorData, "anchors");
+    logBounds(seabedData, "seabed");
+
     m_opaque.clear();
     auto add = [&](const Mesh* mesh, int material, bool castShadow) {
         if (mesh->valid()) m_opaque.push_back(DrawItem{mesh, glm::mat4(1.0f), material, castShadow});

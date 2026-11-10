@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <fstream>
 #include <string>
@@ -81,7 +82,10 @@ bool App::init() {
     WindowConfig cfg;
     cfg.width = m_options.width;
     cfg.height = m_options.height;
-    cfg.visible = (m_options.mode == Options::Mode::Interactive);
+    // TITANIC_HIDDEN=1 runs the interactive loop with a hidden window (dev smoke test).
+    const char* hiddenEnv = std::getenv("TITANIC_HIDDEN");
+    bool forceHidden = hiddenEnv != nullptr && std::string(hiddenEnv) == "1";
+    cfg.visible = (m_options.mode == Options::Mode::Interactive) && !forceHidden;
     cfg.vsync = (m_options.mode == Options::Mode::Interactive) ? (m_options.vsync != 0) : false;
 
     m_window = std::make_unique<Window>();
@@ -112,6 +116,8 @@ bool App::init() {
     m_rov.init(start.position, start.yawDeg * kDegToRad, start.pitchDeg * kDegToRad);
     m_lightSepTarget = start.lightSeparation;
     m_params.lightSeparation = start.lightSeparation;
+    m_params.exposureEV = start.exposureEV;
+    m_params.laserOn = true;
 
     if (m_options.mode == Options::Mode::Interactive) {
         m_imgui = std::make_unique<ImGuiLayer>();
@@ -119,9 +125,12 @@ bool App::init() {
             logger::warn("ImGui unavailable; continuing without debug panel");
             m_imgui.reset();
         }
-        m_imguiVisible = false;
-        Input::instance().setCursorCaptured(true);
+        // TITANIC_UI=1 starts with the debug panel open (dev smoke test).
+        const char* uiEnv = std::getenv("TITANIC_UI");
+        m_imguiVisible = uiEnv != nullptr && std::string(uiEnv) == "1";
+        Input::instance().setCursorCaptured(!m_imguiVisible);
     }
+    applyEnvOverrides();
     logger::info("app initialised: mode=%d view=%d render=%dx%d",
               (int)m_options.mode, m_options.view, renderWidth, renderHeight);
     return true;
@@ -138,6 +147,29 @@ void App::shutdown() {
     Input::instance().detach();
     if (m_window) m_window->shutdown();
     m_window.reset();
+}
+
+// Dev-only diagnostics: TITANIC_FOG=0, TITANIC_SNOW=0, TITANIC_SHADOWS=0, TITANIC_LIGHTS=0,
+// TITANIC_EV=<float>, TITANIC_LIGHTI=<float>, TITANIC_TURB=<float>. Applied after every
+// view-pose assignment so captures can be inspected with individual passes disabled.
+void App::applyEnvOverrides() {
+    auto flag = [](const char* name, bool& target) {
+        const char* value = std::getenv(name);
+        if (value) target = std::string(value) != "0";
+    };
+    auto number = [](const char* name, float& target) {
+        const char* value = std::getenv(name);
+        if (value) target = std::strtof(value, nullptr);
+    };
+    flag("TITANIC_FOG", m_params.fogOn);
+    flag("TITANIC_SNOW", m_params.snowOn);
+    flag("TITANIC_SHADOWS", m_params.shadowsOn);
+    flag("TITANIC_LIGHTS", m_params.lightsOn);
+    flag("TITANIC_BLOOM", m_params.bloomOn);
+    number("TITANIC_EV", m_params.exposureEV);
+    number("TITANIC_LIGHTI", m_params.lightIntensity);
+    number("TITANIC_TURB", m_params.turbidity);
+    number("TITANIC_SEP", m_params.lightSeparation);
 }
 
 void App::drawFrame(const Camera& camera, float time, float dt, bool withOverlay) {
@@ -195,10 +227,12 @@ void App::applyView(int index) {
     m_rov.setPose(pose.position, pose.yawDeg, pose.pitchDeg);
     m_params.lightSeparation = pose.lightSeparation;
     m_lightSepTarget = pose.lightSeparation;
+    m_params.exposureEV = pose.exposureEV;
     m_viewIndex = index;
-    logger::info("view %d (%s): pos=(%.1f %.1f %.1f) yaw=%.1f pitch=%.1f lightSep=%.2f",
+    applyEnvOverrides();
+    logger::info("view %d (%s): pos=(%.1f %.1f %.1f) yaw=%.1f pitch=%.1f lightSep=%.2f ev=%.2f",
               index, pose.name, pose.position.x, pose.position.y, pose.position.z,
-              pose.yawDeg, pose.pitchDeg, pose.lightSeparation);
+              pose.yawDeg, pose.pitchDeg, pose.lightSeparation, pose.exposureEV);
 }
 
 void App::handleHotkeys() {
@@ -290,8 +324,10 @@ void App::runInteractive() {
     int fbh = m_window->framebufferHeight();
 
     while (!m_window->shouldClose()) {
-        m_window->pollEvents();
+        // Clear the edge-triggered key flags BEFORE polling: pollEvents dispatch fills
+        // pressed/released, which handleHotkeys() then consumes this same frame.
         input.newFrame();
+        m_window->pollEvents();
         double now = m_window->time();
         float dt = (float)std::min(now - last, 0.1);
         last = now;
@@ -337,7 +373,19 @@ int App::runCapture() {
     ViewPose pose = fixedView(m_options.view);
     m_rov.setPose(pose.position, pose.yawDeg, pose.pitchDeg);
     m_params.lightSeparation = pose.lightSeparation;
+    m_params.exposureEV = pose.exposureEV;
     m_params.laserOn = true;
+    applyEnvOverrides();
+
+    // Dev-only: TITANIC_CAM="x,y,z,yawDeg,pitchDeg" overrides the fixed view for diagnostics.
+    const char* camEnv = std::getenv("TITANIC_CAM");
+    if (camEnv) {
+        float x = 0.0f, y = 0.0f, z = 0.0f, yaw = 0.0f, pitch = 0.0f;
+        if (std::sscanf(camEnv, "%f,%f,%f,%f,%f", &x, &y, &z, &yaw, &pitch) == 5) {
+            m_rov.setPose(glm::vec3(x, y, z), yaw, pitch);
+            logger::info("TITANIC_CAM override: pos=(%.1f %.1f %.1f) yaw=%.1f pitch=%.1f", x, y, z, yaw, pitch);
+        }
+    }
     Camera camera = m_rov.camera();
 
     // Two warm-up frames so every pipeline has been exercised before the readback.
@@ -376,6 +424,8 @@ int App::runRecord() {
         ViewPose pose = recordPathPose(u, t);
         m_rov.setPose(pose.position, pose.yawDeg, pose.pitchDeg);
         m_params.lightSeparation = pose.lightSeparation;
+        m_params.exposureEV = pose.exposureEV;
+        applyEnvOverrides();
         Camera camera = m_rov.camera();
         drawFrame(camera, t, 1.0f / (float)m_options.fps, true);
         m_renderer.captureRGBA8(pixels);
@@ -410,7 +460,9 @@ int App::runBenchmark() {
     ViewPose pose = fixedView(m_options.view);
     m_rov.setPose(pose.position, pose.yawDeg, pose.pitchDeg);
     m_params.lightSeparation = pose.lightSeparation;
+    m_params.exposureEV = pose.exposureEV;
     m_params.laserOn = false; // avoid a per-frame depth readback in the benchmark
+    applyEnvOverrides();
     Camera camera = m_rov.camera();
     m_window->setVsync(false);
 

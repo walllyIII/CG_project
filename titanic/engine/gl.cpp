@@ -1,5 +1,6 @@
 #include "engine/gl.hpp"
 #include "engine/log.hpp"
+#include <cstring>
 
 std::string glErrorString(GLenum err) {
     switch (err) {
@@ -27,8 +28,14 @@ static void GLAPIENTRY debugCallback(GLenum source, GLenum type, GLuint id, GLen
     (void)source; (void)type; (void)id; (void)length; (void)userParam;
     if (severity == GL_DEBUG_SEVERITY_NOTIFICATION) return;
     if (severity == GL_DEBUG_SEVERITY_LOW) return; // release: HIGH/MEDIUM only
+    const char* text = message ? message : "(null)";
+    // Driver performance hints are not GL errors; keep them out of the error channel.
+    if (std::strstr(text, "performance warning") || std::strstr(text, "Program/shader state")) {
+        logger::info("[GL DEBUG][perf] %s", text);
+        return;
+    }
     const char* sev = (severity == GL_DEBUG_SEVERITY_HIGH) ? "HIGH" : "MEDIUM";
-    logger::error("[GL DEBUG][%s] %s", sev, message ? message : "(null)");
+    logger::error("[GL DEBUG][%s] %s", sev, text);
 }
 
 void installGLDebugCallback() {

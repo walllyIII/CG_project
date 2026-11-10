@@ -24,6 +24,7 @@ private:
     int runRecord();
     int runBenchmark();
 
+    void applyEnvOverrides();
     void drawFrame(const Camera& camera, float time, float dt, bool withOverlay);
     void fillOsd(OsdData& data, const Camera& camera, float nearDistanceMeters) const;
     void applyView(int index);

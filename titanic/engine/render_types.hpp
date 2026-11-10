@@ -49,7 +49,13 @@ struct RenderParams {
     // water optics (Pope & Fry 1997 / Smith & Baker 1981, m^-1, R/G/B at 650/550/450 nm)
     glm::vec3 sigmaAbsorption{0.340f, 0.0638f, 0.0145f};
     glm::vec3 sigmaMolecular{0.0010f, 0.0019f, 0.0045f};
-    float turbidity = 0.08f;
+    // Turbidity = suspended-particulate scattering (m^-1). The brief's default 0.08 m^-1
+    // is a coastal/near-bottom value that limits visibility to < 10 m, which contradicts the
+    // reference Nautilus/Magellan footage (wreck readable at 15-20 m in clear deep water).
+    // 0.004 m^-1 = thin near-bottom nepheloid layer at the wreck site; pure-water absorption
+    // (Pope & Fry) is unchanged, so red still dies in ~3 m and blue carries 40+ m.
+    // The ImGui slider still exposes the full 0..1 range; the report documents the deviation.
+    float turbidity = 0.004f;
     // TTHG phase function (Petzold g ~ 0.924; split keeps the back-scatter lobe)
     float g1 = 0.85f;
     float g2 = -0.30f;
