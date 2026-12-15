@@ -1,12 +1,13 @@
 #pragma once
+#include "app/ads.hpp"
 #include "app/cli.hpp"
+#include "app/gameplay.hpp"
 #include "app/rov.hpp"
 #include "app/osd.hpp"
 #include "app/views.hpp"
 #include "engine/renderer.hpp"
 #include "engine/window.hpp"
 #include "engine/imgui_layer.hpp"
-#include "engine/timer.hpp"
 #include "scene/scene.hpp"
 
 #include <memory>
@@ -25,11 +26,24 @@ private:
     int runBenchmark();
 
     void applyEnvOverrides();
-    void drawFrame(const Camera& camera, float time, float dt, bool withOverlay);
-    void fillOsd(OsdData& data, const Camera& camera, float nearDistanceMeters, float timeSeconds) const;
     void applyView(int index);
-    void handleHotkeys();
-    void drawUi();
+    void updateArgus(float dt, bool snap);
+    float probeRange(float maxRange) const;
+    void renderFrame(float time, float dt, bool cameraCut, bool still, bool overlay);
+    void fillOsd(OsdData& data, float time) const;
+
+    // interactive
+    PilotInput readPilot(bool keyboard);
+    AdsInput readAds(bool keyboard);
+    Camera activeCamera() const;
+    void setActivePose(const glm::vec3& position, float yawDegrees, float pitchDegrees);
+    void syncControllers(bool toFreecam);
+    void handleHotkeys(bool keyboard);
+    void setCaptured(bool captured);
+    void toast(const char* fmt, ...);
+    void drawUi(float dt);
+    void drawPanel();
+    void saveScreenshot();
 
     Options m_options;
     std::unique_ptr<Window> m_window;
@@ -37,15 +51,32 @@ private:
     Renderer m_renderer;
     Scene m_scene;
     Rov m_rov;
+    Ads m_ads;
+    Gameplay m_gameplay;
+    std::string m_lastGameplayMessage;
+    bool m_freecam = false;          // F8: ROV free flight (does not affect gameplay state)
+    bool m_gearVisible = true;       // first-person rig; off by default in capture/record
     Osd m_osd;
     RenderParams m_params;
-    Timer::Accumulator m_accum;
 
-    bool m_imguiVisible = false;
-    bool m_paused = false;
+    // Argus, the tow sled that hovers above and behind Hercules with the big lights.
+    glm::vec3 m_argusPosition{0.0f, 20.0f, 0.0f};
+    glm::vec3 m_argusTarget{0.0f};
+    float m_subjectRange = 8.0f;     // smoothed range to whatever Hercules is looking at (m)
+
+    bool m_panelVisible = false;
+    bool m_helpVisible = true;
+    float m_helpTimer = 16.0f;       // the start-up help card hides itself
+    bool m_timeFrozen = false;
+    bool m_cameraCut = true;
     float m_time = 0.0f;
-    float m_lightSepTarget = 0.45f;
+    float m_lightSepTarget = 0.85f;
     float m_fps = 0.0f;
     int m_viewIndex = 1;
-    float m_seaLevelY = 3804.6f;
+    float m_renderScale = 1.0f;
+    float m_mouseSensitivity = 0.0019f;   // radians per pixel of mouse travel
+    bool m_invertY = false;
+    std::string m_toast;
+    float m_toastTimer = 0.0f;
+    std::string m_hint;
 };

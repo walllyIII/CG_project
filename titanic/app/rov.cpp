@@ -2,71 +2,53 @@
 
 #include "engine/log.hpp"
 #include "engine/noise.hpp"
+#include "scene/hull.hpp"
 
 #include <cmath>
 
 // -----------------------------------------------------------------------------
-// Work-class ROV flight model (Hercules-class). The numbers are chosen for *feel*:
-// a 1.8 t vehicle with roughly 1.5x added mass per axis, two thruster groups and a
-// lot of water to push around. Integrated with semi-implicit Euler at the fixed
-// 1/120 s step used by the App accumulator.
+// Work-class ROV flight model. Semi-implicit Euler, sub-stepped at <= 1/120 s.
 // -----------------------------------------------------------------------------
 namespace {
 
 constexpr float kSeaLevelY = 3804.6f;   // world Y of the sea surface
+constexpr float kMaxSubstep = 1.0f / 120.0f;
 
-// --- hull + water ------------------------------------------------------------
-// Effective mass (kg) per local axis: dry 1800 kg + added mass, surge 1.5x,
-// sway 1.78x, heave 1.39x. Lateral motion is the heaviest axis for a boxy ROV.
-constexpr glm::vec3 kEffectiveMass{2700.0f, 3200.0f, 2500.0f};
-// Linear + quadratic drag per local axis (N per (m/s) and N per (m/s)^2). The
-// linear term dominates at ROV speeds, which is why the vehicle glides to a stop.
-constexpr glm::vec3 kLinearDrag{1200.0f, 1500.0f, 1100.0f};
-constexpr glm::vec3 kQuadraticDrag{80.0f, 110.0f, 90.0f};
+// --- translation ---------------------------------------------------------------
+// Thrust is expressed as the acceleration it gives the (dry + added) mass, so the
+// numbers read directly as "feel": 1.5 m/s^2 gets the vehicle to cruise speed in
+// about a second. Drag = v * (kLinearDrag + kQuadDrag * |v|): the linear term
+// dominates at ROV speeds, which is what makes it glide to a stop instead of
+// stopping dead. Terminal speeds: gear 1 -> 1.15 m/s, Shift -> 2.5 m/s,
+// top gear + Shift -> ~5 m/s (enough to cross the 140 m bow section in half a minute).
+constexpr float kThrustAccelHorizontal = 1.50f;   // m/s^2 at gear 1
+constexpr float kThrustAccelVertical = 1.25f;     // m/s^2 at gear 1
+constexpr float kBoostFactor = 3.0f;              // Shift
+constexpr float kPrecisionFactor = 0.25f;         // Alt
+constexpr float kLinearDrag = 0.90f;              // 1/s
+constexpr float kQuadDrag = 0.35f;                // 1/m
+constexpr float kGearMin = 0.25f;
+constexpr float kGearMax = 4.0f;
+constexpr float kGearStep = 1.25f;                // one wheel notch
 
-constexpr float kThrustHorizontal = 1400.0f;  // N, fore/aft + lateral thruster group
-constexpr float kThrustVertical = 1350.0f;    // N, vertical thruster group
-constexpr float kBoostThrust = 2.7f;          // Shift: thruster overdrive
+// --- camera head ---------------------------------------------------------------
+constexpr float kLookResponse = 22.0f;            // 1/s servo bandwidth (~45 ms lag)
+constexpr float kArrowYawRate = 0.90f;            // rad/s while an arrow key is held
+constexpr float kArrowPitchRate = 0.70f;
+constexpr float kPitchLimit = 85.0f * kDegToRad;
+constexpr float kFovWide = 55.0f * kDegToRad;
+constexpr float kFovZoom = 24.0f * kDegToRad;     // RMB: ~2.4x optical zoom
+constexpr float kZoomResponse = 6.0f;             // 1/s
 
-// --- pilot speed governor ("real ROVs have a selectable speed limit") --------
-constexpr float kMaxSpeed = 1.0f;             // m/s
-constexpr float kBoostSpeed = 2.5f;           // m/s with Shift
-constexpr float kGovernorResponse = 16.0f;    // 1/s, soft pull-back at the limit
+// --- autopilot -----------------------------------------------------------------
+constexpr float kDepthHoldGain = 1.6f;            // 1/s, depth error -> climb rate
+constexpr float kDepthHoldVyMax = 0.6f;           // m/s
 
-// --- yaw (slow, heavy, water-damped) ----------------------------------------
-constexpr float kYawRateMax = 0.45f;          // rad/s (~26 deg/s)
-constexpr float kYawPerPixel = 0.0032f;       // rad of commanded heading per mouse px
-constexpr float kYawArrowRate = 0.10f;        // rad/s while an arrow key is held
-constexpr float kYawGainManual = 2.6f;        // 1/s: heading error -> yaw rate
-constexpr float kYawGainHold = 3.6f;          // autopilot is stiffer while holding
-constexpr float kYawResponse = 1.9f;          // 1/s angular inertia
-constexpr float kYawQuadDrag = 0.55f;         // rotational water drag
-constexpr float kYawSettleDeadband = 0.0026f; // rad (~0.15 deg)
-
-// --- pitch (slower than yaw, self-levelling) --------------------------------
-constexpr float kPitchRateMax = 0.24f;        // rad/s (~14 deg/s)
-constexpr float kPitchPerPixel = 0.0022f;     // rad of aim per mouse px
-constexpr float kPitchArrowRate = 0.07f;      // rad/s while an arrow key is held
-constexpr float kPitchAimGain = 4.0f;         // 1/s: aim error -> pitch rate
-constexpr float kPitchResponse = 2.4f;        // 1/s
-constexpr float kPitchAimDecay = 1.7f;        // 1/s, CG/CB pendulum self-levelling
-constexpr float kPitchLimit = 30.0f * kDegToRad;
-
-// --- roll (passive self-righting, CG below CB) ------------------------------
-constexpr float kRollRighting = 2.4f;         // rad/s^2 per rad
-constexpr float kRollDamping = 2.2f;          // 1/s
-constexpr float kRollCoupling = 0.035f;       // roll reaction to lateral thrust
-constexpr float kRollLimit = 25.0f * kDegToRad;
-
-// --- autopilots --------------------------------------------------------------
-constexpr float kDepthHoldGain = 0.55f;       // 1/s, depth error -> climb rate
-constexpr float kDepthHoldVyMax = 0.45f;      // m/s
-constexpr float kDepthHoldResponse = 3.8f;    // normalized thrust per (m/s) rate error
-
-// --- world limits ------------------------------------------------------------
-constexpr float kSeabedClearance = 1.8f;      // m between camera and sediment
-constexpr float kSurfaceClearance = 2.5f;     // m below the sea surface
-constexpr float kWorldLimit = 185.0f;         // stay over the 400 x 400 m patch
+// --- world limits --------------------------------------------------------------
+constexpr float kSeabedClearance = 0.85f;         // m between camera and sediment
+constexpr float kSurfaceClearance = 2.5f;         // m below the sea surface
+constexpr float kWorldLimit = 185.0f;             // stay over the 400 x 400 m patch
+constexpr float kHullMargin = 0.70f;              // vehicle half-size around the camera
 
 float wrapAngle(float a) {
     while (a > kPi) a -= 2.0f * kPi;
@@ -76,6 +58,39 @@ float wrapAngle(float a) {
 
 bool finite(float v) { return std::isfinite(v); }
 
+// Is the point inside the wreck solid, inflated by the vehicle margin?
+bool insideHull(const glm::vec3& p) {
+    return hull::shape::insideSolid(p, kHullMargin);
+}
+
+// Push a penetrating point out along the cheapest axis and return the outward
+// direction (zero vector when the point was not inside).
+glm::vec3 resolveHull(glm::vec3& p) {
+    if (!insideHull(p)) return glm::vec3(0.0f);
+    const glm::vec3 dirs[5] = {
+        glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(-1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f),
+        glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f, 0.0f, -1.0f)};
+    float bestT = 1e9f;
+    glm::vec3 bestDir(0.0f, 1.0f, 0.0f);
+    for (const glm::vec3& d : dirs) {
+        // march out until free, then bisect the exit point
+        float lo = 0.0f, hi = -1.0f;
+        for (float t = 0.12f; t <= 6.0f; t += 0.12f) {
+            if (!insideHull(p + d * t)) { hi = t; break; }
+            lo = t;
+        }
+        if (hi < 0.0f) continue;
+        for (int i = 0; i < 10; ++i) {
+            const float mid = 0.5f * (lo + hi);
+            if (insideHull(p + d * mid)) lo = mid; else hi = mid;
+        }
+        if (hi < bestT) { bestT = hi; bestDir = d; }
+    }
+    if (bestT > 1e8f) bestT = 0.5f;   // deep inside (teleported): float up and out
+    p += bestDir * (bestT + 1e-3f);
+    return bestDir;
+}
+
 }  // namespace
 
 void Rov::init(const glm::vec3& position, float yawRadians, float pitchRadians) {
@@ -84,23 +99,20 @@ void Rov::init(const glm::vec3& position, float yawRadians, float pitchRadians) 
     m_state.yaw = wrapAngle(yawRadians);
     m_state.pitch = clampf(pitchRadians, -kPitchLimit, kPitchLimit);
     m_state.depthHoldTarget = kSeaLevelY - position.y;
-    m_state.headingHoldTarget = m_state.yaw;
     m_yawTarget = m_state.yaw;
-    m_pitchTarget = 0.0f;
+    m_pitchTarget = m_state.pitch;
+    m_fovTarget = kFovWide;
+    m_thrustFraction = 0.0f;
     m_previousState = m_state;
 }
 
 void Rov::setPose(const glm::vec3& position, float yawDegrees, float pitchDegrees) {
-    m_state = RovState{};
-    m_state.position = position;
-    m_state.yaw = wrapAngle(yawDegrees * kDegToRad);
-    m_state.pitch = clampf(pitchDegrees * kDegToRad, -kPitchLimit, kPitchLimit);
-    m_state.roll = 0.0f;
-    m_state.depthHoldTarget = kSeaLevelY - position.y;
-    m_state.headingHoldTarget = m_state.yaw;
-    m_yawTarget = m_state.yaw;
-    m_pitchTarget = 0.0f;
-    m_previousState = m_state;
+    const float gear = m_state.gear;
+    const bool depthHold = m_state.depthHold;
+    init(position, yawDegrees * kDegToRad, pitchDegrees * kDegToRad);
+    m_state.gear = gear;
+    m_state.depthHold = depthHold;
+    m_state.depthHoldTarget = kSeaLevelY - position.y;   // the autopilot holds the new depth
 }
 
 void Rov::toggleDepthHold() {
@@ -108,173 +120,102 @@ void Rov::toggleDepthHold() {
     m_state.depthHoldTarget = kSeaLevelY - m_state.position.y;
 }
 
-void Rov::toggleHeadingHold() {
-    m_state.headingHold = !m_state.headingHold;
-    m_state.headingHoldTarget = wrapAngle(m_state.yaw);
-    m_yawTarget = wrapAngle(m_state.yaw);
+void Rov::levelCamera() {
+    m_pitchTarget = 0.0f;
 }
 
-void Rov::update(float dt, const Input& input) {
+void Rov::adjustGear(float notches) {
+    if (notches == 0.0f) return;
+    m_state.gear = clampf(m_state.gear * std::pow(kGearStep, notches), kGearMin, kGearMax);
+}
+
+void Rov::update(float dt, const PilotInput& pilot) {
     if (!(dt > 0.0f)) return;
-    dt = clampf(dt, 1.0f / 1000.0f, 1.0f / 30.0f);
+    dt = std::min(dt, 0.25f);   // a debugger pause / window drag must not launch the vehicle
 
-    // Mouse look. GLFW deltas accumulate until consumed; consume them on the first
-    // fixed substep of the frame so an 8-step catch-up cannot multiply the input.
-    Input& mutableInput = const_cast<Input&>(input);
-    const float mouseDX = mutableInput.mouseDeltaX();
-    const float mouseDY = mutableInput.mouseDeltaY();
-    mutableInput.consumeMouseDelta();
+    // The mouse is an angular *position* command: apply it once, whole, before the
+    // sub-steps. Zoomed in, the same hand motion turns the head proportionally less.
+    const float zoomScale = m_state.fovY / kFovWide;
+    m_yawTarget = wrapAngle(m_yawTarget + pilot.lookYaw * zoomScale);
+    m_pitchTarget = clampf(m_pitchTarget + pilot.lookPitch * zoomScale, -kPitchLimit, kPitchLimit);
+    m_fovTarget = pilot.zoom ? kFovZoom : kFovWide;
 
-    const bool boost = input.down(GLFW_KEY_LEFT_SHIFT) || input.down(GLFW_KEY_RIGHT_SHIFT);
-    const float thrustScale = boost ? kBoostThrust : 1.0f;
-    const float speedLimit = boost ? kBoostSpeed : kMaxSpeed;
+    const int steps = std::max(1, (int)std::ceil(dt / kMaxSubstep));
+    const float h = dt / (float)steps;
+    for (int i = 0; i < steps; ++i) step(h, pilot);
 
-    // Pilot stick: WASD is in the camera frame, Space/LeftCtrl is pure heave.
-    float fwdStick = (input.down(GLFW_KEY_W) ? 1.0f : 0.0f) - (input.down(GLFW_KEY_S) ? 1.0f : 0.0f);
-    float rightStick = (input.down(GLFW_KEY_D) ? 1.0f : 0.0f) - (input.down(GLFW_KEY_A) ? 1.0f : 0.0f);
-    float upStick = (input.down(GLFW_KEY_SPACE) ? 1.0f : 0.0f) -
-                    (input.down(GLFW_KEY_LEFT_CONTROL) ? 1.0f : 0.0f);
-    const float stickMagnitude = std::sqrt(fwdStick * fwdStick + rightStick * rightStick);
-    if (stickMagnitude > 1.0f) {
-        fwdStick /= stickMagnitude;
-        rightStick /= stickMagnitude;
-    }
-
-    const glm::vec3 fwd = forward();
-    const glm::vec3 rgt = right();
-
-    // Depth hold: heave autopilot. Pressing Space/LeftCtrl jogs the setpoint and the
-    // vehicle then holds wherever the pilot releases it (real ROV depth-hold habit).
-    float verticalThrustScale = thrustScale;
-    if (m_state.depthHold) {
-        if (std::abs(upStick) > 0.01f) {
-            m_state.depthHoldTarget = kSeaLevelY - m_state.position.y;
-        } else {
-            const float clampedTarget = clampf(m_state.depthHoldTarget, 0.0f, kSeaLevelY - 4.0f);
-            const float targetY = kSeaLevelY - clampedTarget;
-            const float errY = targetY - m_state.position.y;
-            const float desiredVy = clampf(errY * kDepthHoldGain, -kDepthHoldVyMax, kDepthHoldVyMax);
-            const float vyErr = desiredVy - m_state.velocity.y;
-            upStick = clampf(vyErr * kDepthHoldResponse, -1.0f, 1.0f);
-            m_depthHoldVy = desiredVy;
-            verticalThrustScale = 1.0f;   // no overdrive on the autopilot
-        }
-    }
-
-    // Anisotropic drag in the vehicle frame, then thrust, then effective mass.
-    const glm::vec3 velocityLocal(glm::dot(m_state.velocity, fwd),
-                                  glm::dot(m_state.velocity, rgt),
-                                  m_state.velocity.y);
-    glm::vec3 thrustLocal(0.0f);
-    thrustLocal.x = fwdStick * kThrustHorizontal * thrustScale;
-    thrustLocal.y = rightStick * kThrustHorizontal * thrustScale;
-    thrustLocal.z = upStick * kThrustVertical * verticalThrustScale;
-
-    glm::vec3 accelLocal(0.0f);
-    for (int i = 0; i < 3; ++i) {
-        const float v = velocityLocal[i];
-        const float drag = -(kLinearDrag[i] * v + kQuadraticDrag[i] * v * std::abs(v));
-        accelLocal[i] = (thrustLocal[i] + drag) / kEffectiveMass[i];
-    }
-
-    const glm::vec3 accelWorld = fwd * accelLocal.x + rgt * accelLocal.y +
-                                 glm::vec3(0.0f, 1.0f, 0.0f) * accelLocal.z;
-    m_state.velocity += accelWorld * dt;
-
-    // Pilot speed governor: the vehicle keeps accelerating until its speed limit and
-    // is then softly held there (never a hard "invisible wall").
-    float speed = glm::length(m_state.velocity);
-    if (speed > speedLimit && speed > 1e-6f) {
-        const float blend = 1.0f - std::exp(-dt * kGovernorResponse);
-        const float governed = speed + (speedLimit - speed) * blend;
-        m_state.velocity *= governed / speed;
-    }
-    m_state.position += m_state.velocity * dt;
-
-    const float arrowYaw = (input.down(GLFW_KEY_RIGHT) ? 1.0f : 0.0f) -
-                           (input.down(GLFW_KEY_LEFT) ? 1.0f : 0.0f);
-    const float arrowPitch = (input.down(GLFW_KEY_UP) ? 1.0f : 0.0f) -
-                             (input.down(GLFW_KEY_DOWN) ? 1.0f : 0.0f);
-    updateAttitude(dt, mouseDX, mouseDY, arrowYaw, arrowPitch, accelLocal.y);
-
-    applyWorldLimits();
     guardFiniteState();
     if (finite(m_state.position.x) && finite(m_state.position.y) && finite(m_state.position.z)) {
         m_previousState = m_state;   // last known good pose for the NaN guard
     }
 }
 
-void Rov::updateAttitude(float dt, float mouseDX, float mouseDY, float arrowYaw, float arrowPitch,
-                         float lateralAccelLocal) {
-    // --- yaw: the mouse is an angular *position* command, the hull slews into it ---
-    const float yawPilotCommand = mouseDX * kYawPerPixel + arrowYaw * kYawArrowRate * dt;
-    if (m_state.headingHold) {
-        // Compass autopilot: the commanded heading is latched and actively held.
-        m_state.headingHoldTarget = wrapAngle(m_state.headingHoldTarget + yawPilotCommand);
-        m_yawTarget = m_state.headingHoldTarget;
-        const float err = wrapAngle(m_state.headingHoldTarget - m_state.yaw);
-        const float yawRateTarget = clampf(err * kYawGainHold, -kYawRateMax, kYawRateMax);
-        float yawAccel = (yawRateTarget - m_state.yawRate) * kYawResponse;
-        yawAccel -= kYawQuadDrag * m_state.yawRate * std::abs(m_state.yawRate);
-        m_state.yawRate = clampf(m_state.yawRate + yawAccel * dt,
-                                 -kYawRateMax * 1.5f, kYawRateMax * 1.5f);
-        m_state.yaw = wrapAngle(m_state.yaw + m_state.yawRate * dt);
-    } else {
-        // Manual flight: aim where the mouse says; once the hull has settled on the
-        // aim the target is released so the pilot feels the water, not a servo.
-        m_yawTarget = wrapAngle(m_yawTarget + yawPilotCommand);
-        const float err = wrapAngle(m_yawTarget - m_state.yaw);
-        const float yawRateTarget = clampf(err * kYawGainManual, -kYawRateMax, kYawRateMax);
-        float yawAccel = (yawRateTarget - m_state.yawRate) * kYawResponse;
-        yawAccel -= kYawQuadDrag * m_state.yawRate * std::abs(m_state.yawRate);
-        m_state.yawRate = clampf(m_state.yawRate + yawAccel * dt,
-                                 -kYawRateMax * 1.5f, kYawRateMax * 1.5f);
-        m_state.yaw = wrapAngle(m_state.yaw + m_state.yawRate * dt);
-        if (std::abs(wrapAngle(m_yawTarget - m_state.yaw)) < kYawSettleDeadband &&
-            std::abs(m_state.yawRate) < 0.02f) {
-            m_yawTarget = m_state.yaw;
+void Rov::step(float dt, const PilotInput& pilot) {
+    // --- camera head -----------------------------------------------------------
+    const float zoomScale = m_state.fovY / kFovWide;
+    m_yawTarget = wrapAngle(m_yawTarget + pilot.yawKeys * kArrowYawRate * zoomScale * dt);
+    m_pitchTarget = clampf(m_pitchTarget + pilot.pitchKeys * kArrowPitchRate * zoomScale * dt,
+                           -kPitchLimit, kPitchLimit);
+    const float follow = 1.0f - std::exp(-kLookResponse * dt);
+    m_state.yaw = wrapAngle(m_state.yaw + wrapAngle(m_yawTarget - m_state.yaw) * follow);
+    m_state.pitch += (m_pitchTarget - m_state.pitch) * follow;
+    m_state.roll = 0.0f;
+    m_state.fovY += (m_fovTarget - m_state.fovY) * (1.0f - std::exp(-kZoomResponse * dt));
+
+    // --- thrust ----------------------------------------------------------------
+    float surge = clampf(pilot.surge, -1.0f, 1.0f);
+    float sway = clampf(pilot.sway, -1.0f, 1.0f);
+    float heave = clampf(pilot.heave, -1.0f, 1.0f);
+    const float planar = std::sqrt(surge * surge + sway * sway);
+    if (planar > 1.0f) { surge /= planar; sway /= planar; }
+
+    float gain = m_state.gear;
+    if (pilot.boost) gain *= kBoostFactor;
+    if (pilot.precision) gain *= kPrecisionFactor;
+
+    const glm::vec3 viewFwd = forward();
+    const glm::vec3 levelFwd(std::sin(m_state.yaw), 0.0f, -std::cos(m_state.yaw));
+    const glm::vec3 levelRight(std::cos(m_state.yaw), 0.0f, std::sin(m_state.yaw));
+    const glm::vec3 worldUp(0.0f, 1.0f, 0.0f);
+
+    // Free flight: W/S along the view axis. Depth hold: W/S along the level heading.
+    const glm::vec3 surgeAxis = m_state.depthHold ? levelFwd : viewFwd;
+    glm::vec3 accel = (surgeAxis * surge + levelRight * sway) * (kThrustAccelHorizontal * gain) +
+                      worldUp * (heave * kThrustAccelVertical * gain);
+
+    if (m_state.depthHold) {
+        if (std::abs(heave) > 0.01f) {
+            m_state.depthHoldTarget = kSeaLevelY - m_state.position.y;   // jog, then hold
+        } else {
+            const float targetY = kSeaLevelY - m_state.depthHoldTarget;
+            const float wantVy = clampf((targetY - m_state.position.y) * kDepthHoldGain,
+                                        -kDepthHoldVyMax, kDepthHoldVyMax);
+            accel.y += clampf((wantVy - m_state.velocity.y) * 4.0f,
+                              -kThrustAccelVertical, kThrustAccelVertical);
         }
     }
+    m_thrustFraction = clampf(glm::length(glm::vec3(surge, sway, heave)) * gain / kGearMax, 0.0f, 1.0f);
 
-    // --- pitch: slower than yaw, and self-levelling (CG below CB) ---------------
-    m_pitchTarget += -mouseDY * kPitchPerPixel + arrowPitch * kPitchArrowRate * dt;
-    m_pitchTarget = clampf(m_pitchTarget, -kPitchLimit, kPitchLimit);
-    const bool pitchPilotActive = std::abs(mouseDY) > 0.01f || std::abs(arrowPitch) > 0.01f;
-    if (!pitchPilotActive) {
-        // The pendulum pulls the camera aim back to level as soon as the mouse stops.
-        m_pitchTarget *= std::exp(-dt * kPitchAimDecay);
-        if (std::abs(m_pitchTarget) < 1e-4f) m_pitchTarget = 0.0f;
+    // --- water drag + integration (semi-implicit: drag uses the pre-step speed) --
+    const float speed = glm::length(m_state.velocity);
+    const float dragRate = kLinearDrag + kQuadDrag * speed;
+    m_state.velocity += accel * dt;
+    m_state.velocity /= (1.0f + dragRate * dt);
+    if (planar < 0.01f && std::abs(heave) < 0.01f && glm::length(m_state.velocity) < 0.004f) {
+        m_state.velocity = glm::vec3(0.0f);   // station keeping: no endless creep
     }
-    const float pitchRateTarget = clampf((m_pitchTarget - m_state.pitch) * kPitchAimGain,
-                                         -kPitchRateMax, kPitchRateMax);
-    float pitchAccel = (pitchRateTarget - m_state.pitchRate) * kPitchResponse;
-    m_state.pitchRate = clampf(m_state.pitchRate + pitchAccel * dt,
-                               -kPitchRateMax * 1.6f, kPitchRateMax * 1.6f);
-    m_state.pitch += m_state.pitchRate * dt;
-    if (std::abs(m_state.pitch) > kPitchLimit) {
-        m_state.pitch = clampf(m_state.pitch, -kPitchLimit, kPitchLimit);
-        m_state.pitchRate = 0.0f;
-    }
+    m_state.position += m_state.velocity * dt;
 
-    // --- roll: passive self-righting plus a small sway-thrust reaction ---------
-    const float rollAccel = -kRollRighting * m_state.roll - kRollDamping * m_state.rollRate -
-                            kRollCoupling * lateralAccelLocal;
-    m_state.rollRate = clampf(m_state.rollRate + rollAccel * dt, -1.5f, 1.5f);
-    m_state.roll += m_state.rollRate * dt;
-    if (std::abs(m_state.roll) > kRollLimit) {
-        m_state.roll = clampf(m_state.roll, -kRollLimit, kRollLimit);
-        m_state.rollRate = 0.0f;
-    }
+    applyWorldLimits();
 }
 
 void Rov::applyWorldLimits() {
-    // Sediment: keep the camera (and the laser plane) clear of the seafloor.
+    // Sediment: keep the camera (and the lamps) clear of the seafloor.
     const float ground = noise::seabedHeight(m_state.position.x, m_state.position.z) +
                          kSeabedClearance;
     if (m_state.position.y < ground) {
         m_state.position.y = ground;
         if (m_state.velocity.y < 0.0f) m_state.velocity.y = 0.0f;
-        m_state.velocity.y = std::max(m_state.velocity.y, 0.05f);
     }
     // Sea surface: do not breach.
     const float ceiling = kSeaLevelY - kSurfaceClearance;
@@ -297,24 +238,32 @@ void Rov::applyWorldLimits() {
         m_state.position.z = -kWorldLimit;
         m_state.velocity.z = std::max(m_state.velocity.z, 0.0f);
     }
+    // The wreck is solid: slide along the plating instead of flying through it.
+    const glm::vec3 pushDir = resolveHull(m_state.position);
+    m_state.touchingHull = glm::dot(pushDir, pushDir) > 0.0f;
+    if (m_state.touchingHull) {
+        const float into = glm::dot(m_state.velocity, pushDir);
+        if (into < 0.0f) m_state.velocity -= pushDir * into;   // kill the inward component
+        if (m_state.depthHold) m_state.depthHoldTarget = kSeaLevelY - m_state.position.y;
+    }
 }
 
 void Rov::guardFiniteState() {
     const bool bad = !finite(m_state.position.x) || !finite(m_state.position.y) ||
                      !finite(m_state.position.z) || !finite(m_state.velocity.x) ||
                      !finite(m_state.velocity.y) || !finite(m_state.velocity.z) ||
-                     !finite(m_state.yaw) || !finite(m_state.pitch) || !finite(m_state.roll) ||
-                     !finite(m_state.yawRate) || !finite(m_state.pitchRate) ||
-                     !finite(m_state.rollRate) || !finite(m_state.depthHoldTarget) ||
-                     !finite(m_state.headingHoldTarget) || !finite(m_yawTarget) ||
+                     !finite(m_state.yaw) || !finite(m_state.pitch) || !finite(m_state.fovY) ||
+                     !finite(m_state.depthHoldTarget) || !finite(m_yawTarget) ||
                      !finite(m_pitchTarget);
     if (!bad) return;
     logger::warn("ROV: non-finite state detected, restoring last known-good pose");
+    const float gear = m_state.gear;
     m_state = m_previousState;
+    m_state.gear = finite(gear) ? gear : 1.0f;
     m_state.velocity = glm::vec3(0.0f);
-    m_state.yawRate = m_state.pitchRate = m_state.rollRate = 0.0f;
     m_yawTarget = m_state.yaw;
-    m_pitchTarget = 0.0f;
+    m_pitchTarget = m_state.pitch;
+    m_fovTarget = kFovWide;
 }
 
 Camera Rov::camera() const {
@@ -323,6 +272,7 @@ Camera Rov::camera() const {
     cam.yaw = m_state.yaw;
     cam.pitch = m_state.pitch;
     cam.roll = m_state.roll;
+    cam.fovY = m_state.fovY;
     return cam;
 }
 
@@ -334,19 +284,9 @@ glm::vec3 Rov::forward() const {
 }
 
 glm::vec3 Rov::right() const {
-    const glm::vec3 f = forward();
-    const glm::vec3 baseRight = glm::normalize(glm::cross(f, glm::vec3(0.0f, 1.0f, 0.0f)));
-    const glm::vec3 baseUp = glm::normalize(glm::cross(baseRight, f));
-    const float c = std::cos(m_state.roll);
-    const float s = std::sin(m_state.roll);
-    return glm::normalize(baseRight * c + baseUp * s);
+    return glm::normalize(glm::cross(forward(), glm::vec3(0.0f, 1.0f, 0.0f)));
 }
 
 glm::vec3 Rov::up() const {
-    const glm::vec3 f = forward();
-    const glm::vec3 baseRight = glm::normalize(glm::cross(f, glm::vec3(0.0f, 1.0f, 0.0f)));
-    const glm::vec3 baseUp = glm::normalize(glm::cross(baseRight, f));
-    const float c = std::cos(m_state.roll);
-    const float s = std::sin(m_state.roll);
-    return glm::normalize(-baseRight * s + baseUp * c);
+    return glm::normalize(glm::cross(right(), forward()));
 }

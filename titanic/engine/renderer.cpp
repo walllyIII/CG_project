@@ -1,16 +1,37 @@
 #include "engine/renderer.hpp"
 #include "engine/log.hpp"
+#include "engine/particles.hpp"
+#include "engine/probes.hpp"
+#include "scene/deformation.hpp"
 #include "engine/texture.hpp"
 
-#include <cstring>
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 
 namespace {
 
-constexpr int kShadowSize = 2048;
+// Multiply-scattered / inter-reflected light, as a fraction of the direct
+// irradiance arriving at a point. Deep-water footage has almost black shadows;
+// this only keeps them from being a mathematically perfect zero.
+constexpr float kFill = 0.035f;
+constexpr float kWhiteBalanceReference = 3.0f;   // only for the start-up log; the live gains follow RenderParams
 
-glm::vec3 kelvinToLinearRGB(float kelvin) {
-    float t = std::max(10.0f, kelvin) / 100.0f;
+float halton(int index, int base) {
+    float f = 1.0f;
+    float r = 0.0f;
+    while (index > 0) {
+        f /= (float)base;
+        r += f * (float)(index % base);
+        index /= base;
+    }
+    return r;
+}
+
+// Builds the shadow frustum of a spot light (square, symmetric).
+// Approximate blackbody RGB (Tanner Helland), normalised so the brightest channel is 1.
+glm::vec3 kelvinRgb(float kelvin) {
+    const float t = clampf(kelvin, 1000.0f, 12000.0f) / 100.0f;
     float r, g, b;
     if (t <= 66.0f) {
         r = 255.0f;
@@ -22,23 +43,26 @@ glm::vec3 kelvinToLinearRGB(float kelvin) {
     if (t >= 66.0f) b = 255.0f;
     else if (t <= 19.0f) b = 0.0f;
     else b = 138.5177312231f * std::log(t - 10.0f) - 305.0447927307f;
-    glm::vec3 srgb(clampf(r, 0.0f, 255.0f) / 255.0f,
-                   clampf(g, 0.0f, 255.0f) / 255.0f,
-                   clampf(b, 0.0f, 255.0f) / 255.0f);
-    return glm::pow(srgb, glm::vec3(2.2f));
+    r = clampf(r, 0.0f, 255.0f) / 255.0f;
+    g = clampf(g, 0.0f, 255.0f) / 255.0f;
+    b = clampf(b, 0.0f, 255.0f) / 255.0f;
+    const float m = std::max(1e-3f, std::max(r, std::max(g, b)));
+    return glm::vec3(r / m, g / m, b / m);
 }
 
-glm::mat4 lightViewProjection(const SpotLight& light) {
-    glm::vec3 up(0.0f, 1.0f, 0.0f);
-    if (std::abs(glm::dot(light.direction, up)) > 0.98f) up = glm::vec3(0.0f, 0.0f, 1.0f);
-    glm::mat4 view = glm::lookAt(light.position, light.position + light.direction, up);
-    float outerAngle = std::acos(clampf(light.cosOuter, -1.0f, 1.0f));
-    float fov = std::min(outerAngle * 2.0f * 1.02f, 170.0f * kDegToRad);
-    glm::mat4 proj = glm::perspective(fov, 1.0f, 0.05f, light.range);
-    return proj * view;
+void finishLight(SpotLight& light, const glm::vec3& upHint) {
+    glm::vec3 hint = upHint;
+    if (std::abs(glm::dot(light.direction, hint)) > 0.97f) {
+        hint = std::abs(light.direction.y) < 0.9f ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(0.0f, 0.0f, 1.0f);
+    }
+    light.right = glm::normalize(glm::cross(light.direction, hint));
+    light.up = glm::cross(light.right, light.direction);
+    const glm::mat4 view = glm::lookAt(light.position, light.position + light.direction, light.up);
+    const glm::mat4 proj = glm::perspective(2.0f * std::atan(light.tanHalfFov), 1.0f, light.nearZ, light.farZ);
+    light.viewProj = proj * view;
 }
 
-}
+}  // namespace
 
 bool Renderer::init(int width, int height) {
     m_width = width;
@@ -47,32 +71,69 @@ bool Renderer::init(int width, int height) {
 
     if (!m_shadowShader.load("shadow.vert", "shadow.frag")) return false;
     if (!m_surfaceShader.load("surface.vert", "surface.frag")) return false;
-    if (!m_copyShader.load("fullscreen.vert", "copy.frag")) return false;
-    if (!m_tonemapFallback.load("fullscreen.vert", "fallback_tonemap.frag")) return false;
+    if (!m_temporalShader.load("fullscreen.vert", "taa.frag")) return false;
 
-    for (int i = 0; i < 2; ++i) {
-        m_shadowDepth[i] = tex::createDepth2D(kShadowSize, kShadowSize, true);
+    // --- shadow maps: one array texture, one layer per light, linear depth ------
+    glCreateTextures(GL_TEXTURE_2D_ARRAY, 1, &m_shadowArray);
+    glTextureStorage3D(m_shadowArray, 1, GL_DEPTH_COMPONENT32F, kShadowMapSize, kShadowMapSize, kMaxLights);
+    glTextureParameteri(m_shadowArray, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTextureParameteri(m_shadowArray, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTextureParameteri(m_shadowArray, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTextureParameteri(m_shadowArray, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    for (int i = 0; i < kMaxLights; ++i) {
         m_shadowFbo[i].create();
-        m_shadowFbo[i].attachDepth(m_shadowDepth[i]);
-        m_shadowFbo[i].width = kShadowSize;
-        m_shadowFbo[i].height = kShadowSize;
-        if (!m_shadowFbo[i].complete("shadow map")) return false;
-        m_lights[i].shadowTex = m_shadowDepth[i];
+        glNamedFramebufferTextureLayer(m_shadowFbo[i].fbo, GL_DEPTH_ATTACHMENT, m_shadowArray, 0, i);
+        glNamedFramebufferDrawBuffer(m_shadowFbo[i].fbo, GL_NONE);
+        glNamedFramebufferReadBuffer(m_shadowFbo[i].fbo, GL_NONE);
+        m_shadowFbo[i].width = kShadowMapSize;
+        m_shadowFbo[i].height = kShadowMapSize;
+        if (!m_shadowFbo[i].complete("shadow layer")) return false;
+        // Start out "nothing in the way" so a light that never rendered casts no shadow.
+        const float one = 1.0f;
+        glClearNamedFramebufferfv(m_shadowFbo[i].fbo, GL_DEPTH, 0, &one);
     }
+    const float border[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    glCreateSamplers(1, &m_shadowCompareSampler);
+    glSamplerParameteri(m_shadowCompareSampler, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glSamplerParameteri(m_shadowCompareSampler, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glSamplerParameteri(m_shadowCompareSampler, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+    glSamplerParameteri(m_shadowCompareSampler, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+    glSamplerParameterfv(m_shadowCompareSampler, GL_TEXTURE_BORDER_COLOR, border);
+    glSamplerParameteri(m_shadowCompareSampler, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+    glSamplerParameteri(m_shadowCompareSampler, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+    glCreateSamplers(1, &m_shadowRawSampler);
+    glSamplerParameteri(m_shadowRawSampler, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glSamplerParameteri(m_shadowRawSampler, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glSamplerParameteri(m_shadowRawSampler, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+    glSamplerParameteri(m_shadowRawSampler, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+    glSamplerParameterfv(m_shadowRawSampler, GL_TEXTURE_BORDER_COLOR, border);
+    glSamplerParameteri(m_shadowRawSampler, GL_TEXTURE_COMPARE_MODE, GL_NONE);
 
-    // Neutral fallback textures so a missing material texture never samples a deleted unit 0.
-    const uint8_t white[4] = {255, 255, 255, 255};
+    // Neutral fallbacks so a missing detail map never samples an unbound unit.
+    const uint8_t grey[4] = {128, 128, 128, 128};
     const uint8_t flatNormal[4] = {128, 128, 255, 255};
-    m_whiteTexture = tex::create2D(1, 1, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, white, false, false);
-    m_flatNormalTexture = tex::create2D(1, 1, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, flatNormal, false, false);
+    m_whiteTexture = tex::create2D(1, 1, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, grey, false, true);
+    m_flatNormalTexture = tex::create2D(1, 1, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, flatNormal, false, true);
+
+    glCreateBuffers(2, m_rangePbo);
+    for (int i = 0; i < 2; ++i) {
+        const float zero = 1.0f;
+        glNamedBufferData(m_rangePbo[i], sizeof(float), &zero, GL_STREAM_READ);
+    }
 
     if (!createTargets(width, height)) return false;
 
     m_atmosphere.init(width, height);
     m_post.init(width, height);
+    m_water.update(m_params.cdom, m_params.turbidity, kWhiteBalanceReference);
+    m_probes.init();
+    m_gtao.init(width, height);
+    m_ssr.init(width, height);
+    decals::init();
+    particles::init();
 
-    logger::info("renderer ready: scene targets %dx%d RGBA16F, %d shadow maps (%dx%d)",
-              width, height, 2, kShadowSize, kShadowSize);
+    logger::info("renderer ready: %dx%d RGBA16F scene + temporal history, %d shadow layers (%dx%d, PCSS)",
+                 width, height, kMaxLights, kShadowMapSize, kShadowMapSize);
     return true;
 }
 
@@ -82,57 +143,104 @@ bool Renderer::createTargets(int width, int height) {
     m_width = width;
     m_height = height;
 
-    m_hdrAColor = tex::create2D(width, height, GL_RGBA16F, GL_RGBA, GL_FLOAT, nullptr, false, false);
-    m_hdrBColor = tex::create2D(width, height, GL_RGBA16F, GL_RGBA, GL_FLOAT, nullptr, false, false);
+    auto hdr = [&]() { return tex::create2D(width, height, GL_RGBA16F, GL_RGBA, GL_FLOAT, nullptr, false, false); };
+    m_sceneColor = hdr();
+    m_gbuffer = hdr();
     m_sceneDepth = tex::createDepth2D(width, height, false);
-
-    m_hdrAFbo.create();
-    m_hdrAFbo.attachColor(m_hdrAColor);
-    m_hdrAFbo.attachDepth(m_sceneDepth);
-    m_hdrAFbo.width = width;
-    m_hdrAFbo.height = height;
-    if (!m_hdrAFbo.complete("hdr scene A")) return false;
-
-    m_hdrBFbo.create();
-    m_hdrBFbo.attachColor(m_hdrBColor);
-    m_hdrBFbo.attachDepth(m_sceneDepth);
-    m_hdrBFbo.width = width;
-    m_hdrBFbo.height = height;
-    if (!m_hdrBFbo.complete("hdr scene B")) return false;
-
+    m_compositeColor = hdr();
+    m_history[0] = hdr();
+    m_history[1] = hdr();
+    m_outColor = hdr();
     m_finalColor = tex::create2D(width, height, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, nullptr, false, false);
+
+    auto size = [&](Framebuffer& f) { f.width = width; f.height = height; };
+
+    m_sceneFbo.create();
+    m_sceneFbo.attachColor(m_sceneColor);
+    glNamedFramebufferTexture(m_sceneFbo.fbo, GL_COLOR_ATTACHMENT1, m_gbuffer, 0);
+    const GLenum sceneBuffers[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
+    glNamedFramebufferDrawBuffers(m_sceneFbo.fbo, 2, sceneBuffers);
+    m_sceneFbo.attachDepth(m_sceneDepth);
+    size(m_sceneFbo);
+    if (!m_sceneFbo.complete("scene")) return false;
+
+    // Deferred decal target: the scene colour as its ONLY attachment (no depth attachment,
+    // so the decal shader can sample the scene depth while multiplying the colour).
+    m_decalFbo.create();
+    m_decalFbo.attachColor(m_sceneColor);
+    size(m_decalFbo);
+    if (!m_decalFbo.complete("decals")) return false;
+
+    m_compositeFbo.create();
+    m_compositeFbo.attachColor(m_compositeColor);
+    size(m_compositeFbo);
+    if (!m_compositeFbo.complete("composite")) return false;
+
+    for (int i = 0; i < 2; ++i) {
+        m_temporalFbo[i].create();
+        glNamedFramebufferTexture(m_temporalFbo[i].fbo, GL_COLOR_ATTACHMENT0, m_history[i], 0);
+        glNamedFramebufferTexture(m_temporalFbo[i].fbo, GL_COLOR_ATTACHMENT1, m_outColor, 0);
+        const GLenum buffers[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
+        glNamedFramebufferDrawBuffers(m_temporalFbo[i].fbo, 2, buffers);
+        size(m_temporalFbo[i]);
+        if (!m_temporalFbo[i].complete("temporal")) return false;
+    }
+
+    m_outFbo.create();
+    m_outFbo.attachColor(m_outColor);
+    m_outFbo.attachDepth(m_sceneDepth);
+    size(m_outFbo);
+    if (!m_outFbo.complete("resolved hdr")) return false;
+
     m_finalFbo.create();
     m_finalFbo.attachColor(m_finalColor);
-    m_finalFbo.width = width;
-    m_finalFbo.height = height;
+    size(m_finalFbo);
     if (!m_finalFbo.complete("final LDR")) return false;
+
+    m_historyValid = false;
+    m_stillSamples = 0;
+    m_rangeFrames = 0;
     return true;
 }
 
 void Renderer::destroyTargets() {
-    tex::destroy(m_hdrAColor);
-    tex::destroy(m_hdrBColor);
+    m_decalFbo.destroy();
+    tex::destroy(m_sceneColor);
+    tex::destroy(m_gbuffer);
     tex::destroy(m_sceneDepth);
+    tex::destroy(m_compositeColor);
+    tex::destroy(m_history[0]);
+    tex::destroy(m_history[1]);
+    tex::destroy(m_outColor);
     tex::destroy(m_finalColor);
-    m_hdrAFbo.destroy();
-    m_hdrBFbo.destroy();
+    m_sceneFbo.destroy();
+    m_compositeFbo.destroy();
+    m_temporalFbo[0].destroy();
+    m_temporalFbo[1].destroy();
+    m_outFbo.destroy();
     m_finalFbo.destroy();
 }
 
 void Renderer::shutdown() {
+    particles::shutdown();
+    decals::shutdown();
+    m_ssr.shutdown();
+    m_gtao.shutdown();
+    m_probes.shutdown();
     m_atmosphere.shutdown();
     m_post.shutdown();
+    m_water.destroy();
     destroyTargets();
-    for (int i = 0; i < 2; ++i) {
-        m_shadowFbo[i].destroy();
-        tex::destroy(m_shadowDepth[i]);
-    }
+    for (int i = 0; i < kMaxLights; ++i) m_shadowFbo[i].destroy();
+    tex::destroy(m_shadowArray);
+    if (m_shadowCompareSampler) { glDeleteSamplers(1, &m_shadowCompareSampler); m_shadowCompareSampler = 0; }
+    if (m_shadowRawSampler) { glDeleteSamplers(1, &m_shadowRawSampler); m_shadowRawSampler = 0; }
+    if (m_rangePbo[0]) { glDeleteBuffers(2, m_rangePbo); m_rangePbo[0] = m_rangePbo[1] = 0; }
     tex::destroy(m_whiteTexture);
     tex::destroy(m_flatNormalTexture);
     m_shadowShader.destroy();
     m_surfaceShader.destroy();
-    m_copyShader.destroy();
-    m_tonemapFallback.destroy();
+    m_temporalShader.destroy();
     m_fullscreen.destroy();
 }
 
@@ -142,6 +250,8 @@ void Renderer::resize(int width, int height) {
     logger::info("renderer resize: %dx%d -> %dx%d", m_width, m_height, width, height);
     if (!createTargets(width, height)) return;
     m_atmosphere.resize(width, height);
+    m_gtao.resize(width, height);
+    m_ssr.resize(width, height);
     m_post.resize(width, height);
 }
 
@@ -149,202 +259,435 @@ void Renderer::reloadShaders() {
     logger::info("hot reload: recompiling all shaders");
     m_shadowShader.reload();
     m_surfaceShader.reload();
-    m_copyShader.reload();
-    m_tonemapFallback.reload();
+    m_temporalShader.reload();
     m_atmosphere.reloadShaders();
+    m_gtao.reloadShaders();
+    m_ssr.reloadShaders();
+    particles::reloadShaders();
     m_post.reloadShaders();
 }
 
+// The 6-light rig of v2 section 6.1:
+//   0/1  ARGONAUT down-lights   - key: the明暗 structure of the shot
+//   2/3  ARGONAUT side lights   - wide rim light that makes the vehicle visible
+//   4/5  helmet lamps           - follow the gaze; 5 becomes the aimable hand lamp
+// Argus light arrives from far off the lens axis, so it lights the subject without
+// lighting the water between the subject and the lens. The helmets are for close work.
 void Renderer::updateLights(const FrameInput& frame, const RenderParams& params) {
-    glm::vec3 forward = glm::normalize(frame.rovForward);
-    glm::vec3 right = glm::normalize(frame.rovRight);
-    glm::vec3 up = glm::normalize(glm::cross(right, forward));
-    glm::vec3 base = frame.rovPosition - forward * 0.15f + up * 0.02f;
+    const glm::vec3 forward = glm::normalize(frame.rovForward);
+    const glm::vec3 right = glm::normalize(frame.rovRight);
+    const glm::vec3 up = glm::normalize(frame.rovUp);
+    const glm::vec3 lens = frame.camera.position;
+    const float lampDim = clampf(frame.lampDim, 0.0f, 1.0f);
 
-    float separation = params.lightSeparation;
-    glm::vec3 tint = kelvinToLinearRGB(params.lightColorTemperature);
-    float intensity = params.lightsOn ? params.lightIntensity : 0.0f;
+    // Argus frame: the bank hangs above, nosing down at the subject.
+    glm::vec3 argusDir = frame.argusTarget - frame.argusPosition;
+    argusDir = glm::dot(argusDir, argusDir) > 1e-4f ? glm::normalize(argusDir) : glm::vec3(0.0f, -1.0f, 0.0f);
+    const glm::vec3 argusUpHint = std::abs(glm::dot(argusDir, glm::vec3(0.0f, 1.0f, 0.0f))) > 0.95f
+                                      ? glm::vec3(0.0f, 0.0f, 1.0f)
+                                      : glm::vec3(0.0f, 1.0f, 0.0f);
+    const glm::vec3 argusRight = glm::normalize(glm::cross(argusUpHint, -argusDir));
+    const glm::vec3 argusUp = glm::normalize(glm::cross(-argusDir, argusRight));
+    const bool argusOn = params.argusOn && params.argusIntensity > 0.0f;
+    const glm::vec3 argusColor = kelvinRgb(5600.0f);
 
-    const float cosInner = std::cos(40.0f * kDegToRad);
-    const float cosOuter = std::cos(60.0f * kDegToRad);
-
-    glm::vec3 positions[2] = {
-        base - right * separation,
-        base + right * separation,
-    };
+    // 0/1: the two HMI down-lights, the key of the picture.
     for (int i = 0; i < 2; ++i) {
+        const float side = i == 0 ? -1.0f : 1.0f;
         SpotLight& light = m_lights[i];
-        light.position = positions[i];
-        light.direction = forward;
-        light.linearColor = tint;
-        light.color = tint * intensity;
-        light.intensity = intensity;
-        light.cosInner = cosInner;
-        light.cosOuter = cosOuter;
-        light.range = 90.0f;
-        light.castShadow = true;
-        light.viewProj = lightViewProjection(light);
+        light.position = frame.argusPosition + argusRight * (side * 2.2f) - argusDir * 0.25f;
+        light.direction = argusDir;
+        light.intensity = argusColor * (params.argusIntensity * 0.75f);
+        light.cosInner = std::cos(params.argusInnerDeg * kDegToRad);
+        light.cosOuter = std::cos(std::max(params.argusInnerDeg + 1.0f, params.argusOuterDeg) * kDegToRad);
+        light.nearZ = 1.0f;
+        light.farZ = 80.0f;
+        light.tanHalfFov = std::tan(60.0f * kDegToRad);
+        light.sourceRadius = 0.32f;             // a bank of HMI heads: wide, soft penumbrae
+        light.enabled = argusOn;
+        light.shadowStrength = 1.0f;
+        finishLight(light, argusUp);
     }
+
+    // 2/3: wide side lights (v2: 70 deg) for the silhouette of the DSV and the wreck edge.
+    for (int i = 2; i < 4; ++i) {
+        const float side = i == 2 ? -1.0f : 1.0f;
+        SpotLight& light = m_lights[i];
+        light.position = frame.argusPosition + argusRight * (side * 3.0f);
+        light.direction = glm::normalize(argusRight * side + argusDir * 0.35f - argusUp * 0.55f);
+        light.intensity = argusColor * (params.argusIntensity * (90.0f / 420.0f));
+        light.cosInner = std::cos(40.0f * kDegToRad);
+        light.cosOuter = std::cos(70.0f * kDegToRad);
+        light.nearZ = 1.0f;
+        light.farZ = 50.0f;
+        light.tanHalfFov = std::tan(80.0f * kDegToRad);
+        light.sourceRadius = 0.5f;
+        light.enabled = argusOn;
+        light.shadowStrength = 0.0f;            // cheap filler: no shadow layer
+        finishLight(light, argusUp);
+    }
+
+    // 4/5: helmet lamps; 6500 K, battery-coupled dimmer and colour temperature. Lamp 5
+    // becomes the aimable hand-held lamp when the pilot holds the middle mouse button.
+    const glm::vec3 helmetColor = kelvinRgb(frame.lampTempK) *
+                                  (params.lampIntensity * 1.6f * lampDim);
+    const bool lampsOn = params.lightsOn && params.lampIntensity > 0.0f;
+    for (int i = 4; i < 6; ++i) {
+        const float side = i == 4 ? -1.0f : 1.0f;
+        const bool hand = (i == 5 && frame.handLampOn);
+        SpotLight& light = m_lights[i];
+        light.position = lens + right * (side * 0.16f) + up * 0.06f - forward * 0.08f;
+        light.direction = hand ? glm::normalize(frame.handLampDir) : forward;
+        light.intensity = helmetColor * (hand ? 2.2f : 1.0f);
+        light.cosInner = std::cos((hand ? 10.0f : 18.0f) * kDegToRad);
+        light.cosOuter = std::cos((hand ? 20.0f : 32.0f) * kDegToRad);
+        light.nearZ = 0.12f;
+        light.farZ = hand ? 45.0f : 30.0f;
+        light.tanHalfFov = std::tan((hand ? 25.0f : 40.0f) * kDegToRad);
+        light.sourceRadius = 0.05f;
+        light.enabled = lampsOn;
+        light.shadowStrength = 1.0f;
+        finishLight(light, up);
+    }
+
+    m_lightEnv.lights = m_lights.data();
+    m_lightEnv.shadowArray = m_shadowArray;
+    m_lightEnv.compareSampler = m_shadowCompareSampler;
+    m_lightEnv.rawSampler = m_shadowRawSampler;
+    m_lightEnv.waterLut = m_water.lut;
+    m_lightEnv.shadowsOn = params.shadowsOn;
 }
 
-void Renderer::shadowPass(const Scene& scene, const RenderParams& params) {
+// The probe bake is cheap (CPU, analytic, a few 0.01 ms) and re-runs every frame because
+// the helmet lamps ride on the camera and the Argus pair tracks its target.
+void Renderer::bakeProbes(const RenderParams& params) {
+    static const glm::vec3 probeMin(-60.0f, -24.0f, -30.0f);
+    static const glm::vec3 probeMax(60.0f, 36.0f, 150.0f);
+    m_probes.bake(m_lights, m_water, params, probeMin, probeMax);
+}
+
+void Renderer::shadowPass(const Scene& scene) {
     glDisable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);
     glDepthMask(GL_TRUE);
     glDepthFunc(GL_LESS);
-    glDisable(GL_CULL_FACE);      // single-sided procedural shells: raster both faces
+    glDisable(GL_CULL_FACE);      // open shells and thin strands: rasterise both faces
     m_shadowShader.use();
-    for (int i = 0; i < 2; ++i) {
-        if (!m_lights[i].castShadow) continue;
-        Framebuffer& fbo = m_shadowFbo[i];
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo.fbo);
-        glViewport(0, 0, fbo.width, fbo.height);
+    for (int i = 0; i < kMaxLights; ++i) {
+        if (!m_lights[i].enabled || m_lights[i].shadowStrength <= 0.0f) continue;
+        m_shadowFbo[i].bindForDraw();
         glClearDepth(1.0);
         glClear(GL_DEPTH_BUFFER_BIT);
         m_shadowShader.setMat4("uLightViewProj", m_lights[i].viewProj);
+        m_shadowShader.setFloat("uLightFar", m_lights[i].farZ);
         for (const DrawItem& item : scene.opaqueItems()) {
-            if (!item.castShadow) continue;
+            if (!item.castShadow || !item.mesh || !item.mesh->valid()) continue;
             m_shadowShader.setMat4("uModel", item.model);
             item.mesh->draw();
         }
     }
 }
 
-void Renderer::bindSurfaceCommon(const Scene& scene, const RenderParams& params) {
-    (void)scene;
-    Shader& s = m_surfaceShader;
-    glm::mat4 viewProj = m_camera.viewProj(aspect());
-    s.setMat4("uViewProj", viewProj);
-    s.setVec3("uCameraPos", m_camera.position);
-
-    glm::vec3 lightPos[2];
-    glm::vec3 lightDir[2];
-    glm::vec3 lightColor[2];
-    float cosInner[2];
-    float cosOuter[2];
-    float range[2];
-    glm::mat4 lightViewProj[2];
-    for (int i = 0; i < 2; ++i) {
-        lightPos[i] = m_lights[i].position;
-        lightDir[i] = m_lights[i].direction;
-        lightColor[i] = m_lights[i].color;
-        cosInner[i] = m_lights[i].cosInner;
-        cosOuter[i] = m_lights[i].cosOuter;
-        range[i] = m_lights[i].range;
-        lightViewProj[i] = m_lights[i].viewProj;
-    }
-    s.setVec3Array("uLightPos[0]", lightPos, 2);
-    s.setVec3Array("uLightDir[0]", lightDir, 2);
-    s.setVec3Array("uLightColor[0]", lightColor, 2);
-    s.setFloatArray("uLightCosInner[0]", cosInner, 2);
-    s.setFloatArray("uLightCosOuter[0]", cosOuter, 2);
-    s.setFloatArray("uLightRange[0]", range, 2);
-    s.setMat4Array("uLightViewProj[0]", lightViewProj, 2);
-
-    s.setInt("uShadowsOn", params.shadowsOn ? 1 : 0);
-    s.setVec3("uSigmaT", params.sigmaExtinction());
-    s.setFloat("uAmbient", 0.0f);
-
-    glBindTextureUnit(0, m_shadowDepth[0]);
-    glBindTextureUnit(1, m_shadowDepth[1]);
-    s.setInt("uShadowMap0", 0);
-    s.setInt("uShadowMap1", 1);
-}
-
-void Renderer::drawItem(const DrawItem& item, const Scene& scene, const RenderParams& params) {
-    (void)params;
-    const Material& mat = scene.materials().get(item.material);
-    Shader& s = m_surfaceShader;
-    s.setMat4("uModel", item.model);
-    s.setVec3("uAlbedo", mat.albedo);
-    s.setFloat("uRoughness", mat.roughness);
-    s.setFloat("uMetallic", mat.metallic);
-    s.setVec3("uAlbedoWorn", mat.albedoWorn);
-    s.setFloat("uRoughnessWorn", mat.roughnessWorn);
-    s.setFloat("uMetallicWorn", mat.metallicWorn);
-    s.setFloat("uUseWear", mat.useWear);
-    s.setFloat("uNormalStrength", mat.normalStrength);
-    s.setVec2("uTiling", mat.tiling);
-    s.setInt("uTriplanar", mat.triplanar);
-    glBindTextureUnit(2, mat.albedoTex ? mat.albedoTex : m_whiteTexture);
-    glBindTextureUnit(3, mat.normalTex ? mat.normalTex : m_flatNormalTexture);
-    s.setInt("uAlbedoTex", 2);
-    s.setInt("uNormalTex", 3);
-    item.mesh->draw();
-}
-
 void Renderer::opaquePass(const Scene& scene, const RenderParams& params) {
-    m_hdrAFbo.bindForDraw();
+    m_sceneFbo.bindForDraw();
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClearDepth(1.0);
     glDepthMask(GL_TRUE);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LESS);
-    glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
-    glEnable(GL_CULL_FACE);
-    glCullFace(GL_BACK);
-    glFrontFace(GL_CCW);
+    glDisable(GL_CULL_FACE);      // the shader lights back faces of open shells correctly
 
-    m_surfaceShader.use();
-    bindSurfaceCommon(scene, params);
-    for (const DrawItem& item : scene.opaqueItems()) {
+    Shader& s = m_surfaceShader;
+    s.use();
+    m_lightEnv.bind(s);
+    m_probes.bind(s);
+    s.setMat4("uViewProj", m_viewProj);
+    s.setVec3("uCameraPos", m_camera.position);
+    s.setVec3("uCameraForward", m_camera.forward());
+    s.setVec3("uCameraRight", m_camera.right());
+    s.setFloat("uPixelAngle", 2.0f * std::tan(0.5f * m_camera.fovY) / (float)m_height);
+    s.setInt("uFrameIndex", m_frameIndex);
+    s.setInt("uDebugView", params.debugView);
+    s.setFloat("uFill", kFill);
+    {
+        // Interior fill light for the W3 rooms (camera inside a room AABB).
+        float interiorFill = 0.0f;
+        for (const Room& room : scene.rooms()) {
+            const glm::vec3 p = m_camera.position;
+            if (glm::all(glm::greaterThanEqual(p, room.boundsMin - 0.3f)) &&
+                glm::all(glm::lessThanEqual(p, room.boundsMax + 0.3f))) {
+                interiorFill = 1.0f;
+                break;
+            }
+        }
+        s.setFloat("uInteriorFill", interiorFill);
+    }
+    s.setInt("uLaserOn", (params.laserOn && params.debugView == 0) ? 1 : 0);
+    s.setFloat("uLaserExtinction", m_water.laserExtinction);
+    s.setInt("uAlbedoTex", 2);
+    s.setInt("uNormalTex", 3);
+    // Sediment deformation heightfield (dug craters, footprints, silt blower).
+    const GLuint deformTex = deformation::texture();
+    glActiveTexture(GL_TEXTURE0 + 15);
+    glBindTexture(GL_TEXTURE_2D, deformTex);
+    glActiveTexture(GL_TEXTURE0);
+    s.setInt("uDeformTex", 15);
+    const glm::vec2 deformOrigin = deformation::uvOrigin();
+    s.setVec4("uDeformRect", glm::vec4(deformOrigin.x, deformOrigin.y, deformation::worldSize(),
+                                      deformation::worldSize()));
+    s.setInt("uDeformOn", deformTex != 0 ? 1 : 0);
+
+    // Portal culling for the W3 interiors: a room is drawn only when the camera is inside
+    // its bounds or its entrance quad intersects the view frustum. Rooms are just a few
+    // draw items, so a linear lookup is fine.
+    const auto& roomItems = scene.roomItemIndices();
+    const auto& rooms = scene.rooms();
+    auto roomVisible = [&](const Room& room) {
+        const glm::vec3 cam = m_camera.position;
+        if (glm::all(glm::greaterThanEqual(cam, room.boundsMin - 0.2f)) &&
+            glm::all(glm::lessThanEqual(cam, room.boundsMax + 0.2f))) {
+            return true;
+        }
+        glm::vec4 clip[4];
+        for (int k = 0; k < 4; ++k) clip[k] = m_viewProj * room.portal[k];
+        for (int plane = 0; plane < 6; ++plane) {
+            bool outside = true;
+            for (int k = 0; k < 4; ++k) {
+                const glm::vec4& c = clip[k];
+                float d = 0.0f;
+                switch (plane) {
+                    case 0: d = c.x + c.w; break;
+                    case 1: d = c.w - c.x; break;
+                    case 2: d = c.y + c.w; break;
+                    case 3: d = c.w - c.y; break;
+                    case 4: d = c.z + c.w; break;
+                    default: d = c.w - c.z; break;
+                }
+                if (d > 0.0f) { outside = false; break; }
+            }
+            if (outside) return false;
+        }
+        return true;
+    };
+    auto itemInRoom = [&](size_t index) {
+        for (size_t r = 0; r < roomItems.size() && r < rooms.size(); ++r) {
+            if ((size_t)roomItems[r] == index) return (int)r;
+        }
+        return -1;
+    };
+
+    const auto& items = scene.opaqueItems();
+    for (size_t itemIndex = 0; itemIndex < items.size(); ++itemIndex) {
+        const DrawItem& item = items[itemIndex];
         if (!item.mesh || !item.mesh->valid()) continue;
-        drawItem(item, scene, params);
+        const int roomIndex = itemInRoom(itemIndex);
+        if (roomIndex >= 0 && !roomVisible(rooms[(size_t)roomIndex])) continue;
+        const Material& material = scene.materials().get(item.material);
+        s.setMat4("uModel", item.model);
+        s.setFloat("uTiling", material.tiling);
+        glBindTextureUnit(2, material.albedoTex ? material.albedoTex : m_whiteTexture);
+        glBindTextureUnit(3, material.normalTex ? material.normalTex : m_flatNormalTexture);
+        item.mesh->draw();
     }
 }
 
-void Renderer::copyHdrToB(int width, int height) {
-    m_hdrBFbo.bindForDraw();
+void Renderer::temporalPass(int mode) {
+    const int write = 1 - m_historyIndex;
+    m_temporalFbo[write].bindForDraw();
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
-    m_copyShader.use();
-    glBindTextureUnit(0, m_hdrAColor);
-    m_copyShader.setInt("uSource", 0);
+    glDisable(GL_CULL_FACE);
+    Shader& s = m_temporalShader;
+    s.use();
+    glBindTextureUnit(0, m_compositeColor);
+    glBindTextureUnit(1, m_history[m_historyIndex]);
+    glBindTextureUnit(2, m_sceneDepth);
+    s.setInt("uCurrent", 0);
+    s.setInt("uHistory", 1);
+    s.setInt("uDepth", 2);
+    s.setMat4("uInvViewProj", m_invViewProj);
+    s.setMat4("uViewProjNoJitter", m_viewProjNoJitter);
+    s.setMat4("uPrevViewProj", m_prevViewProjNoJitter);
+    s.setVec2("uTexel", glm::vec2(1.0f / (float)m_width, 1.0f / (float)m_height));
+    s.setInt("uMode", mode);
+    s.setInt("uSampleIndex", m_stillSamples);
     m_fullscreen.draw();
+    m_historyIndex = write;
 }
 
-void Renderer::render(const FrameInput& frame, const Scene& scene, const RenderParams& params) {
+// Sonar-style range to whatever sits under the centre of the frame. The depth
+// texel is read through a pixel-pack buffer and collected one frame later, so the
+// render thread never waits for the GPU.
+void Renderer::updateCenterRange() {
+    const int write = m_rangeIndex;
+    const int read = 1 - m_rangeIndex;
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, m_sceneFbo.fbo);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, m_rangePbo[write]);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(m_width / 2, m_height / 2, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+
+    if (m_rangeFrames > 0) {
+        float depth = 1.0f;
+        glGetNamedBufferSubData(m_rangePbo[read], 0, sizeof(float), &depth);
+        if (depth >= 0.9999995f || !std::isfinite(depth)) {
+            m_centerRange = 0.0f;
+        } else {
+            const float ndc = depth * 2.0f - 1.0f;
+            const float n = m_camera.nearZ, f = m_camera.farZ;
+            m_centerRange = 2.0f * n * f / (f + n - ndc * (f - n));
+        }
+    }
+    m_rangeIndex = read;
+    ++m_rangeFrames;
+}
+
+void Renderer::render(const FrameInput& frame, const Scene& scene, const RenderParams& userParams) {
     if (m_width <= 0 || m_height <= 0) return;
-    m_params = &params;
+
+    RenderParams params = userParams;
+    const bool debug = params.debugView != 0;
+    if (debug) {
+        // Diagnostic views show raw shader outputs: no water, no camera response.
+        params.fogOn = false;
+        params.snowOn = false;
+        params.bloomOn = false;
+        params.grainOn = false;
+        params.lensOn = false;
+        params.vignetteOn = false;
+        params.autoExposure = false;
+        params.manualEV = 0.0f;
+        params.exposureComp = 0.0f;
+        params.tonemapOn = false;
+    }
+    m_params = params;
     m_camera = frame.camera;
 
+    if (frame.cameraCut) {
+        m_historyValid = false;
+        m_stillSamples = 0;
+    }
+    if (!frame.still) m_stillSamples = 0;
+
+    m_water.update(params.cdom, params.turbidity, kWhiteBalanceReference);
     updateLights(frame, params);
+    bakeProbes(params);
 
-    if (params.shadowsOn) {
-        shadowPass(scene, params);
-    } else {
-        // Unbind shadow maps so shader samples are defined but disabled.
+    // --- camera matrices, sub-pixel jitter for the temporal filter -----------------
+    const glm::mat4 view = m_camera.view();
+    const glm::mat4 proj = m_camera.proj(aspect());
+    glm::mat4 projJittered = proj;
+    if (params.taaOn) {
+        const int index = (frame.still ? m_stillSamples : (m_frameIndex % 16)) + 1;
+        const float jx = halton(index, 2) - 0.5f;
+        const float jy = halton(index, 3) - 0.5f;
+        projJittered[2][0] += 2.0f * jx / (float)m_width;
+        projJittered[2][1] += 2.0f * jy / (float)m_height;
     }
+    m_viewProjNoJitter = proj * view;
+    m_viewProj = projJittered * view;
+    m_invViewProj = glm::inverse(m_viewProj);
+    if (!m_historyValid) m_prevViewProjNoJitter = m_viewProjNoJitter;
 
+    // The camera re-balances continuously (the app steers the distance it balances for),
+    // so the gains come straight from the transmittance table, not from the cached LUT build.
+    const glm::vec3 whiteBalance = debug ? glm::vec3(1.0f) : m_water.whiteBalanceFor(params.whiteBalanceDistance);
+
+    Atmosphere::View av;
+    av.invViewProj = m_invViewProj;
+    av.viewProjNoJitter = m_viewProjNoJitter;
+    av.prevViewProjNoJitter = m_prevViewProjNoJitter;
+    av.cameraPos = m_camera.position;
+    av.fovY = m_camera.fovY;
+    av.time = frame.time;
+    av.dt = frame.dt;
+    av.frameIndex = m_frameIndex;
+
+    // 1. shadow maps
+    if (params.shadowsOn) shadowPass(scene);
+
+    // 2. opaque surfaces
     opaquePass(scene, params);
+    updateCenterRange();
 
-    if (params.fogOn && m_atmosphere.ready()) {
-        m_atmosphere.renderFog(frame, params, m_lights, m_sceneDepth);
-        m_atmosphere.composite(m_hdrAColor, m_sceneDepth, m_hdrBFbo.fbo, m_width, m_height, params);
-    } else {
-        copyHdrToB(m_width, m_height);
-    }
-
-    if (params.snowOn && m_atmosphere.ready()) {
-        m_atmosphere.renderSnow(frame, params, m_lights, m_hdrBFbo.fbo, m_sceneDepth, m_width, m_height);
-    }
-
-    if (m_post.ready()) {
-        m_post.render(m_hdrBColor, m_width, m_height, params, m_finalFbo.fbo);
-    } else {
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_finalFbo.fbo);
+    // 2a. deferred decals: rust run-off, silt piles, drag grooves, footprints. They
+    // multiply the lit colour, so they inherit the local lighting and vanish in the dark.
+    if (params.decalsOn && decals::ready()) {
+        decals::update(frame.dt);              // age/fade lifetime decals (footprints, jet marks)
+        decals::setEnabled(true);
+        glBindFramebuffer(GL_FRAMEBUFFER, m_decalFbo.fbo);
         glViewport(0, 0, m_width, m_height);
-        glDisable(GL_DEPTH_TEST);
-        glDisable(GL_BLEND);
-        m_tonemapFallback.use();
-        glBindTextureUnit(0, m_hdrBColor);
-        m_tonemapFallback.setInt("uHdr", 0);
-        m_tonemapFallback.setFloat("uExposure", std::exp2(params.exposureEV));
-        m_tonemapFallback.setInt("uTonemap", params.tonemapOn ? 1 : 0);
-        m_fullscreen.draw();
+        decals::draw(m_sceneDepth, m_viewProj, m_decalFbo.fbo);
     }
+
+    // 2b. ambient occlusion (GTAO on the depth buffer, applied before the fog composite
+    // so the occlusion is part of the lit image).
+    GLuint sceneForAtmosphere = m_sceneColor;
+    if (params.aoOn && !debug && m_gtao.ready()) {
+        m_gtao.render(m_sceneDepth, m_invViewProj, m_camera.position, m_camera.forward(), m_camera.right(),
+                      m_camera.fovY, m_width, m_height, m_frameIndex, params.aoRadius, 1.0f);
+        m_gtao.apply(m_sceneColor, m_sceneDepth, m_width, m_height, params.aoStrength);
+        sceneForAtmosphere = m_gtao.outputTexture();
+    }
+
+    // 2c. screen-space reflections on wet metal/glass (roughness-masked, miss = probe GI).
+    if (params.ssrOn && m_ssr.ready()) {
+        m_ssr.render(sceneForAtmosphere, m_sceneDepth, m_gbuffer, m_invViewProj, m_viewProj,
+                     m_camera.position, m_camera.forward(), m_width, m_height, m_frameIndex,
+                     params.ssrMaxRoughness, params.ssrStrength);
+        sceneForAtmosphere = m_ssr.outputTexture();
+    }
+
+    // 3-4. water column
+    const bool fog = params.fogOn && m_atmosphere.ready();
+    if (fog) m_atmosphere.renderFog(av, m_lightEnv, m_water.scatter, m_sceneDepth);
+    m_atmosphere.composite(av, sceneForAtmosphere, m_sceneDepth, m_compositeFbo.fbo, m_width, m_height,
+                           whiteBalance, fog);
+
+    // 5. temporal filter
+    int mode = 0;
+    if (params.taaOn && m_historyValid) mode = frame.still ? 2 : 1;
+    temporalPass(mode);
+    m_historyValid = true;
+    if (frame.still) ++m_stillSamples;
+
+    // 6. unified GPU particles (silt clouds, dust, bubbles): after the resolve, before snow
+    particles::View pv;
+    pv.viewProj = m_viewProjNoJitter;
+    pv.cameraPos = m_camera.position;
+    pv.whiteBalance = whiteBalance;
+    pv.viewport = glm::vec2((float)m_width, (float)m_height);
+    pv.time = frame.time;
+    pv.dt = frame.dt;
+    pv.pixelsPerRadian = (float)m_height / (2.0f * std::tan(0.5f * m_camera.fovY));
+    pv.focusDistance = m_centerRange > 0.0f ? m_centerRange : 3.0f;
+    pv.cocScale = 6.2f * (float)m_height / 1440.0f;
+    particles::update(pv);
+    if (particles::ready()) {
+        particles::draw(pv, m_lightEnv, m_outFbo.fbo, m_width, m_height, params.siltOn ? 1.0f : 0.0f);
+    }
+
+    // 6b. marine snow on top of the resolved image
+    if (params.snowOn && m_atmosphere.ready()) {
+        m_atmosphere.renderSnow(av, m_lightEnv, m_outFbo.fbo, m_width, m_height, whiteBalance, params.snowAmount);
+    }
+
+    // 7. camera
+    PostChain::FrameInfo info;
+    info.dt = frame.dt;
+    info.frameIndex = m_frameIndex;
+    info.snapExposure = frame.cameraCut || frame.still;
+    info.whiteBalance = whiteBalance;
+    info.focusDistance = frame.dofFocusOverride > 0.0f ? frame.dofFocusOverride : m_centerRange;
+    info.nearZ = m_camera.nearZ;
+    info.farZ = m_camera.farZ;
+    m_post.render(m_outColor, m_sceneDepth, m_width, m_height, params, info, m_finalFbo.fbo);
+
+    m_prevViewProjNoJitter = m_viewProjNoJitter;
+    ++m_frameIndex;
 }
 
 void Renderer::beginOverlay() {
@@ -363,10 +706,11 @@ void Renderer::endOverlay() {
 
 void Renderer::blitToScreen(int windowWidth, int windowHeight) {
     glBindFramebuffer(GL_READ_FRAMEBUFFER, m_finalFbo.fbo);
+    glReadBuffer(GL_COLOR_ATTACHMENT0);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-    glBlitFramebuffer(0, 0, m_width, m_height,
-                      0, 0, windowWidth, windowHeight,
-                      GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    const bool same = windowWidth == m_width && windowHeight == m_height;
+    glBlitFramebuffer(0, 0, m_width, m_height, 0, 0, windowWidth, windowHeight, GL_COLOR_BUFFER_BIT,
+                      same ? GL_NEAREST : GL_LINEAR);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
@@ -386,18 +730,4 @@ void Renderer::captureRGBA8(std::vector<uint8_t>& pixels) {
         std::memcpy(a, b, row.size());
         std::memcpy(b, row.data(), row.size());
     }
-}
-
-float Renderer::readCenterDepthMeters() const {
-    if (m_width <= 0 || m_height <= 0) return 0.0f;
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, const_cast<Renderer*>(this)->m_hdrAFbo.fbo);
-    glReadBuffer(GL_NONE);
-    float depth = 1.0f;
-    glReadPixels(m_width / 2, m_height / 2, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &depth);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    if (depth >= 0.99999f) return m_camera.farZ;
-    float ndc = depth * 2.0f - 1.0f;
-    float nearZ = m_camera.nearZ, farZ = m_camera.farZ;
-    float linear = 2.0f * nearZ * farZ / (farZ + nearZ - ndc * (farZ - nearZ));
-    return linear;
 }

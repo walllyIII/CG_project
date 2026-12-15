@@ -92,19 +92,51 @@ float ridged2(float x, float y, int octaves) {
     return norm > 0.0f ? sum / norm : 0.0f;
 }
 
+namespace {
+// Half breadth of the bow where it enters the mud (hull::shape::halfWidthAt at y ~ 4.5 m),
+// repeated here so the engine layer does not depend on the scene description.
+float hullHalfAtMud(float s) {
+    const float t = s - 0.65f;
+    if (t <= 0.0f) return 0.0f;
+    const float waterline = 14.1f * std::pow(1.0f - std::exp(-t / 34.0f), 1.6f);
+    const float deck = 14.1f * (1.0f - std::exp(-t / 24.0f));
+    return waterline + (deck - waterline) * 0.19f;
+}
+}  // namespace
+
 // --- Scene-scale height field ---------------------------------------------
 // Sediment plain, amplitude +/-1.5 m, features 20-60 m, plus the impact mound
 // around the buried bow (radius ~60 m). All units metres. Bow at origin.
 float seabedHeight(float x, float z) {
     float h = 1.5f * fbm2(x * 0.033f + 11.3f, z * 0.033f + 4.7f, 5, 2.0f, 0.5f);
     h += 0.35f * fbm2(x * 0.21f + 2.1f, z * 0.21f + 9.9f, 3, 2.0f, 0.5f);
+    // Hummocky mud: metre-scale lumps and hollows, decimetre-scale texture.
+    h += 0.11f * fbm2(x * 0.83f + 31.7f, z * 0.83f + 17.2f, 3, 2.1f, 0.5f);
+
+    // The wall of mud the bow pushed up when it ploughed in: highest against the
+    // plating, ragged along its length, gone a few metres out.
+    {
+        const float s = z + 6.0f;                 // metres aft of the stem head
+        float distance;
+        if (s < 0.65f) distance = std::sqrt(x * x + (0.65f - s) * (0.65f - s));
+        else distance = std::abs(x) - hullHalfAtMud(std::min(s, 140.0f));
+        const float ragged = fbm2(s * 0.23f + 5.0f, x > 0.0f ? 3.7f : 8.9f, 3, 2.0f, 0.5f);
+        const float lumps = fbm2(x * 0.55f + 7.0f, z * 0.55f + 3.0f, 2, 2.0f, 0.5f);
+        const float aft = std::max(s, 0.0f) / 55.0f;
+        const float fade = 0.30f + 0.70f * std::exp(-aft * aft);
+        const float reach = 2.2f + 1.0f * ragged;
+        h += (0.80f + 0.55f * ragged + 0.35f * lumps) * fade * std::exp(-std::max(distance, 0.0f) / reach);
+    }
 
     // Impact mound: bow ploughs into the sediment, material piles up fore and aft.
-    glm::vec2 bowCentre(0.0f, 6.0f);
+    // The mound is centred aft of the stem so the stem head keeps the v2 line
+    // ("艏柱顶端高出海床约 12 m"): the general sediment at the stem stays low and the
+    // broken forefoot remains buried 15 m.
+    glm::vec2 bowCentre(0.0f, 22.0f);
     float d = glm::length(glm::vec2(x, z) - bowCentre);
-    float mound = 4.6f * std::exp(-(d * d) / (2.0f * 26.0f * 26.0f));
+    float mound = 2.8f * std::exp(-(d * d) / (2.0f * 34.0f * 34.0f));
     // Fore/aft asymmetric ridge along the hull centreline.
-    float ridge = 2.2f * std::exp(-(x * x) / (2.0f * 14.0f * 14.0f)) * std::exp(-std::pow((z - 30.0f) / 45.0f, 2.0f));
+    float ridge = 1.35f * std::exp(-(x * x) / (2.0f * 15.0f * 15.0f)) * std::exp(-std::pow((z - 40.0f) / 50.0f, 2.0f));
     // Radial scours/furrows left by the impact.
     float furrow = 0.45f * std::sin(d * 0.55f + 1.7f) * std::exp(-(d * d) / (2.0f * 55.0f * 55.0f));
     return h + mound + ridge + furrow;

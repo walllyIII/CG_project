@@ -8,6 +8,9 @@ struct WindowConfig {
     const char* title = "TITANIC SURVEY - ROV HERCULES";
     bool visible = true;
     bool vsync = true;
+    // Borderless window covering the whole monitor (the interactive default).
+    // width/height are then only the size used when the pilot drops back to a window.
+    bool fullscreen = false;
 };
 
 class Window {
@@ -28,6 +31,21 @@ public:
     void show();
     void hide();
     bool valid() const { return m_window != nullptr; }
+
+    // Borderless fullscreen on the monitor the window currently sits on <-> centred window.
+    void setFullscreen(bool fullscreen);
+    void toggleFullscreen() { setFullscreen(!m_fullscreen); }
+    bool fullscreen() const { return m_fullscreen; }
+    bool focused() const;
+    bool iconified() const;
+    float contentScale() const;
+
 private:
+    GLFWmonitor* monitorUnderWindow() const;
+    void centreOnMonitor(GLFWmonitor* monitor, int width, int height);
+
     GLFWwindow* m_window = nullptr;
+    bool m_fullscreen = false;
+    int m_windowedWidth = 1600;
+    int m_windowedHeight = 900;
 };

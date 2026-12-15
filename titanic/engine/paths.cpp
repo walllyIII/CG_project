@@ -1,5 +1,7 @@
 #include "engine/paths.hpp"
+#include "engine/log.hpp"
 #include <windows.h>
+#include <cstdlib>
 #include <string>
 
 namespace {
@@ -50,19 +52,36 @@ const std::string& exeDir() {
 
 const std::string& shaderDir() {
     static std::string dir = [] {
-        std::string exe = exeDir();
+        const std::string exe = exeDir();
+        const char* env = std::getenv("TITANIC_SHADERS");
         const std::string candidates[] = {
+            env ? std::string(env) : std::string(),
 #ifdef TITANIC_SHADER_DIR
-            std::string(TITANIC_SHADER_DIR),
+            std::string(TITANIC_SHADER_DIR),   // this build tree: R reloads what you edit
 #endif
-            join(exe, "shaders"),
+            join(exe, "shaders"),              // shipped layout: titanic.exe + shaders\\
             join(exe, "..\\titanic\\shaders"),
             join(exe, "..\\..\\titanic\\shaders"),
         };
         for (const auto& c : candidates) {
-            if (dirExists(c)) return c;
+            if (!c.empty() && dirExists(c)) {
+                logger::info("shaders     : %s", c.c_str());
+                return c;
+            }
         }
-        return std::string("shaders");
+        // Shipped without its shaders: say exactly what is missing and where it was
+        // looked for, because the next message is a wall of "cannot read ..." lines.
+        logger::error("------------------------------------------------------------");
+        logger::error("GLSL shaders not found. This build loads them at run time, so");
+        logger::error("the folder \"shaders\" must sit NEXT TO titanic.exe:");
+        logger::error("    <any folder>\\titanic.exe");
+        logger::error("    <any folder>\\shaders\\*.vert .frag .glsl");
+        logger::error("searched:");
+        for (const auto& c : candidates) {
+            if (!c.empty()) logger::error("    %s", c.c_str());
+        }
+        logger::error("------------------------------------------------------------");
+        return join(exe, "shaders");
     }();
     return dir;
 }

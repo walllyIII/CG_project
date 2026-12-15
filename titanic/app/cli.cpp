@@ -6,22 +6,26 @@
 
 void printUsage() {
     std::printf(
-        "TITANIC SURVEY - ROV HERCULES (teaser build)\n"
+        "ABYSS SALVAGE - DSV ARGONAUT\n"
         "Usage:\n"
-        "  titanic.exe                                                        interactive, 2560x1440\n"
-        "  titanic.exe --capture <out.png> --view <0-3> --width W --height H  fixed-view screenshot\n"
-        "  titanic.exe --record <dir> --seconds 25 --fps 60 --width W --height H  PNG sequence + mp4\n"
-        "  titanic.exe --benchmark <out.csv> --frames 600 --warmup 120 --vsync 0  wall-clock benchmark\n"
-        "Common options:\n"
-        "  --view N     fixed camera view 0..3 (0=far, 1=approach, 2=stem, 3=backscatter)\n"
-        "  --width W    render width in pixels\n"
-        "  --height H   render height in pixels\n"
+        "  titanic.exe                           explore in the diving suit (F2 = controls)\n"
+        "  titanic.exe --windowed [--width W --height H]\n"
+        "  titanic.exe --capture <out.png> --view <0-14> --width W --height H  converged still\n"
+        "  titanic.exe --record <dir> --seconds 25 --fps 60 --width W --height H   PNG sequence + mp4\n"
+        "  titanic.exe --benchmark <out.csv> --frames 600 --warmup 120          wall-clock benchmark\n"
+        "Options:\n"
+        "  --view N     camera preset: 0 silhouette 48 m, 1 bow approach, 2 stem + anchor,\n"
+        "               3 anchor / backscatter, 4 forecastle deck, 5 hull plating,\n"
+        "               6 well deck / foremast, 7 boat deck / davits, 8 torn break, 9 DSV ARGONAUT\n"
+        "  --width W / --height H   render size (offscreen modes) or window size (--windowed)\n"
+        "  --scale S    interactive render scale, 0.5 .. 1.0 (default: 1.0, or less on displays\n"
+        "               taller than 1440 lines so the render stays at 1440p)\n"
         "  --vsync 0|1  vertical sync (interactive default 1)\n"
         "  --help       show this message\n");
 }
 
 namespace {
-bool parsePositiveInt(const std::string& text, int& value) {
+bool parseInt(const std::string& text, int& value) {
     if (text.empty()) return false;
     char* end = nullptr;
     long v = std::strtol(text.c_str(), &end, 10);
@@ -29,10 +33,19 @@ bool parsePositiveInt(const std::string& text, int& value) {
     value = (int)v;
     return true;
 }
+bool parseFloat(const std::string& text, float& value) {
+    if (text.empty()) return false;
+    char* end = nullptr;
+    float v = std::strtof(text.c_str(), &end);
+    if (!end || *end != '\0') return false;
+    value = v;
+    return true;
 }
+}  // namespace
 
 bool parseOptions(int argc, char** argv, Options& out, std::string& error) {
     int modeCount = 0;
+    bool sizeGiven = false;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         auto requireValue = [&](std::string& value) -> bool {
@@ -43,6 +56,15 @@ bool parseOptions(int argc, char** argv, Options& out, std::string& error) {
             value = argv[++i];
             return true;
         };
+        auto intOption = [&](int& target) -> bool {
+            std::string value;
+            if (!requireValue(value)) return false;
+            if (!parseInt(value, target)) {
+                error = "invalid " + arg + " value: " + value;
+                return false;
+            }
+            return true;
+        };
         std::string value;
         if (arg == "--help" || arg == "-h") {
             out.help = true;
@@ -51,48 +73,43 @@ bool parseOptions(int argc, char** argv, Options& out, std::string& error) {
             if (!requireValue(value)) return false;
             out.mode = Options::Mode::Capture;
             out.outputPath = value;
-            out.width = 2560;
-            out.height = 1440;
             ++modeCount;
         } else if (arg == "--record") {
             if (!requireValue(value)) return false;
             out.mode = Options::Mode::Record;
             out.outputPath = value;
-            out.width = 1920;
-            out.height = 1080;
+            if (!sizeGiven) { out.width = 1920; out.height = 1080; }
             ++modeCount;
         } else if (arg == "--benchmark") {
             if (!requireValue(value)) return false;
             out.mode = Options::Mode::Benchmark;
             out.outputPath = value;
-            out.width = 2560;
-            out.height = 1440;
             out.vsync = 0;
             ++modeCount;
+        } else if (arg == "--windowed") {
+            out.windowed = true;
+        } else if (arg == "--scale") {
+            if (!requireValue(value)) return false;
+            if (!parseFloat(value, out.scale)) { error = "invalid --scale value: " + value; return false; }
+            out.scaleGiven = true;
         } else if (arg == "--view") {
-            if (!requireValue(value)) return false;
-            if (!parsePositiveInt(value, out.view)) { error = "invalid --view value: " + value; return false; }
+            if (!intOption(out.view)) return false;
         } else if (arg == "--width") {
-            if (!requireValue(value)) return false;
-            if (!parsePositiveInt(value, out.width)) { error = "invalid --width value: " + value; return false; }
+            if (!intOption(out.width)) return false;
+            sizeGiven = true;
         } else if (arg == "--height") {
-            if (!requireValue(value)) return false;
-            if (!parsePositiveInt(value, out.height)) { error = "invalid --height value: " + value; return false; }
+            if (!intOption(out.height)) return false;
+            sizeGiven = true;
         } else if (arg == "--seconds") {
-            if (!requireValue(value)) return false;
-            if (!parsePositiveInt(value, out.seconds)) { error = "invalid --seconds value: " + value; return false; }
+            if (!intOption(out.seconds)) return false;
         } else if (arg == "--fps") {
-            if (!requireValue(value)) return false;
-            if (!parsePositiveInt(value, out.fps)) { error = "invalid --fps value: " + value; return false; }
+            if (!intOption(out.fps)) return false;
         } else if (arg == "--frames") {
-            if (!requireValue(value)) return false;
-            if (!parsePositiveInt(value, out.frames)) { error = "invalid --frames value: " + value; return false; }
+            if (!intOption(out.frames)) return false;
         } else if (arg == "--warmup") {
-            if (!requireValue(value)) return false;
-            if (!parsePositiveInt(value, out.warmup)) { error = "invalid --warmup value: " + value; return false; }
+            if (!intOption(out.warmup)) return false;
         } else if (arg == "--vsync") {
-            if (!requireValue(value)) return false;
-            if (!parsePositiveInt(value, out.vsync)) { error = "invalid --vsync value: " + value; return false; }
+            if (!intOption(out.vsync)) return false;
         } else {
             error = "unknown argument: " + arg;
             return false;
@@ -102,7 +119,10 @@ bool parseOptions(int argc, char** argv, Options& out, std::string& error) {
         error = "--capture / --record / --benchmark are mutually exclusive";
         return false;
     }
-    if (out.help) return true;
+    if (out.mode == Options::Mode::Interactive && out.windowed && !sizeGiven) {
+        out.width = 1920;
+        out.height = 1080;
+    }
     if (out.mode != Options::Mode::Interactive && out.outputPath.empty()) {
         error = "output path must not be empty";
         return false;
@@ -111,8 +131,12 @@ bool parseOptions(int argc, char** argv, Options& out, std::string& error) {
         error = "width/height out of range (64..8192)";
         return false;
     }
-    if (out.view < 0 || out.view > 3) {
-        error = "--view must be 0..3";
+    if (out.view < 0 || out.view >= kViewCount) {
+        error = "--view must be 0.." + std::to_string(kViewCount - 1);
+        return false;
+    }
+    if (out.scale < 0.25f || out.scale > 1.0f) {
+        error = "--scale must be 0.25..1.0";
         return false;
     }
     if (out.fps <= 0 || out.fps > 240) {

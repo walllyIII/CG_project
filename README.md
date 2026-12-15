@@ -1,5 +1,26 @@
 # Wrecklight
 
+## Titanic wreck exploration
+
+This branch adds a separate Windows executable, `titanic.exe`, alongside the original `wrecklight.exe`. Explore the bow, stern, debris field and four interior spaces in first person. Recover the ship's bell, boiler nameplate, radio coil and compass binnacle, then return to the ARGONAUT recovery point.
+
+Use a Windows machine with an OpenGL 4.6 driver, Git, CMake, Ninja and a C++17 compiler. Run these commands in PowerShell from the repository root. Some MinGW and Ninja builds need an ASCII-only checkout path.
+
+```powershell
+git submodule update --init --recursive
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target titanic --parallel 4
+.\build\titanic.exe --windowed --width 1280 --height 720
+```
+
+The submodules pin GLM and Dear ImGui. CMake fetches GLFW 3.4 if no installed GLFW package is available. Keep the `shaders` directory beside the executable when moving the build.
+
+Use **WASD** and the mouse to explore, **Space** to swim up and **Left Ctrl** to descend. Press **Q** to scan for nearby items, hold the **right mouse button** to clear silt and press **E** to recover an exposed item within reach. **F1** opens the settings panel. **V** toggles volumetric scattering and **H** toggles shadows.
+
+This prototype still has incomplete collision coverage inside the wreck. The safe puzzle remains planned. The original game's controls and save system below apply to `wrecklight.exe`.
+
+## Original night dive
+
 A first-person night dive for CG 100433, Track 2, built with C++17, OpenGL, GLSL and GLFW. Follow a half-buried anchor chain to a pirate wreck, search the broken gun room with a hand torch and bring four artifacts back to the entry point. A separate combat prototype takes place on an open sand shelf.
 
 ## Choose a mode

@@ -9,12 +9,59 @@
 
 Shader::~Shader() { destroy(); }
 
-std::string Shader::readTextFile(const std::string& path) {
+namespace {
+
+std::string readRawFile(const std::string& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in) return std::string();
     std::ostringstream ss;
     ss << in.rdbuf();
     return ss.str();
+}
+
+// Minimal GLSL preprocessor: a line of the form   #include "file.glsl"   is replaced
+// by the contents of <shaderDir>/file.glsl (recursively, depth-limited). Shared code
+// (light rig, shadow filtering, water optics) lives in shaders/*.glsl and is pulled
+// into the surface / fog / snow programs this way, so the three passes can never
+// disagree about how a lamp attenuates through the water.
+std::string expandIncludes(const std::string& source, const std::string& dir, int depth) {
+    if (depth > 8) return source;
+    std::istringstream in(source);
+    std::ostringstream out;
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const size_t first = line.find_first_not_of(" \t");
+        if (first != std::string::npos && line.compare(first, 8, "#include") == 0) {
+            const size_t q0 = line.find('"', first);
+            const size_t q1 = q0 == std::string::npos ? std::string::npos : line.find('"', q0 + 1);
+            if (q1 != std::string::npos) {
+                const std::string name = line.substr(q0 + 1, q1 - q0 - 1);
+                const std::string included = readRawFile(paths::join(dir, name));
+                if (included.empty()) {
+                    logger::error("shader include not found: %s", name.c_str());
+                    out << "#error include not found: " << name << "\n";
+                } else {
+                    out << "// ---- begin include " << name << " ----\n"
+                        << expandIncludes(included, dir, depth + 1)
+                        << "\n// ---- end include " << name << " ----\n";
+                }
+                continue;
+            }
+        }
+        out << line << "\n";
+    }
+    return out.str();
+}
+
+}  // namespace
+
+std::string Shader::readTextFile(const std::string& path) {
+    const std::string raw = readRawFile(path);
+    if (raw.empty()) return raw;
+    const size_t cut = path.find_last_of("\\/");
+    const std::string dir = cut == std::string::npos ? std::string(".") : path.substr(0, cut);
+    return expandIncludes(raw, dir, 0);
 }
 
 GLuint Shader::compileStage(GLenum type, const std::string& source, const std::string& path, std::string& log) const {
@@ -114,6 +161,10 @@ void Shader::setMat4(const char* name, const glm::mat4& m) { GLint l = uniform(n
 void Shader::setVec3Array(const char* name, const glm::vec3* v, int count) {
     GLint l = uniform(name);
     if (l >= 0) glUniform3fv(l, count, glm::value_ptr(v[0]));
+}
+void Shader::setVec4Array(const char* name, const glm::vec4* v, int count) {
+    GLint l = uniform(name);
+    if (l >= 0) glUniform4fv(l, count, glm::value_ptr(v[0]));
 }
 void Shader::setFloatArray(const char* name, const float* v, int count) { GLint l = uniform(name); if (l >= 0) glUniform1fv(l, count, v); }
 void Shader::setMat4Array(const char* name, const glm::mat4* m, int count) {

@@ -1,26 +1,23 @@
 #version 460 core
-// Bloom upsample: 9-tap tent filter. The result is ADDED onto the next larger mip
-// (GL_ONE, GL_ONE) so the pyramid accumulates into a soft halo around bright pixels.
+// Progressive upsample of the image pyramid: out = thisLevel * weight + tent(lower).
+// The per-level weights sum to 1, so the result is an energy-preserving glare
+// kernel with a tight core and a long, faint skirt.
 in vec2 vUv;
-out vec4 fragColor;
+layout(location = 0) out vec4 oColor;
 
-uniform sampler2D uSource;
-uniform vec2 uTexelSize;   // 1 / source (smaller mip) size
-uniform float uWeight;
-
-vec3 tent9(vec2 uv, vec2 t) {
-    vec3 result = texture(uSource, uv).rgb * 4.0;
-    result += texture(uSource, uv + vec2(-t.x, 0.0)).rgb * 2.0;
-    result += texture(uSource, uv + vec2( t.x, 0.0)).rgb * 2.0;
-    result += texture(uSource, uv + vec2(0.0, -t.y)).rgb * 2.0;
-    result += texture(uSource, uv + vec2(0.0,  t.y)).rgb * 2.0;
-    result += texture(uSource, uv + vec2(-t.x, -t.y)).rgb;
-    result += texture(uSource, uv + vec2( t.x, -t.y)).rgb;
-    result += texture(uSource, uv + vec2(-t.x,  t.y)).rgb;
-    result += texture(uSource, uv + vec2( t.x,  t.y)).rgb;
-    return result * (1.0 / 16.0);
-}
+uniform sampler2D uLevel;        // same resolution as the target
+uniform sampler2D uLower;        // next coarser level (already accumulated)
+uniform vec2 uLowerTexel;
+uniform float uLevelWeight;
+uniform float uLowerScale;       // weight of the coarsest level on the first step, else 1
 
 void main() {
-    fragColor = vec4(tent9(vUv, uTexelSize) * uWeight, 1.0);
+    vec2 t = uLowerTexel;
+    vec3 tent = texture(uLower, vUv).rgb * 4.0;
+    tent += (texture(uLower, vUv + vec2(-t.x, 0.0)).rgb + texture(uLower, vUv + vec2(t.x, 0.0)).rgb +
+             texture(uLower, vUv + vec2(0.0, -t.y)).rgb + texture(uLower, vUv + vec2(0.0, t.y)).rgb) * 2.0;
+    tent += texture(uLower, vUv + vec2(-t.x, -t.y)).rgb + texture(uLower, vUv + vec2(t.x, -t.y)).rgb +
+            texture(uLower, vUv + vec2(-t.x, t.y)).rgb + texture(uLower, vUv + vec2(t.x, t.y)).rgb;
+    tent *= (1.0 / 16.0) * uLowerScale;
+    oColor = vec4(texture(uLevel, vUv).rgb * uLevelWeight + tent, 1.0);
 }

@@ -31,6 +31,7 @@ public:
     void setVec4(const char* name, const glm::vec4& v);
     void setMat4(const char* name, const glm::mat4& m);
     void setVec3Array(const char* name, const glm::vec3* v, int count);
+    void setVec4Array(const char* name, const glm::vec4* v, int count);
     void setFloatArray(const char* name, const float* v, int count);
     void setMat4Array(const char* name, const glm::mat4* m, int count);
 

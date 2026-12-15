@@ -29,6 +29,9 @@ void Mesh::upload(const std::vector<Vertex>& vertices, const std::vector<uint32_
     glEnableVertexArrayAttrib(m_vao, 3);
     glVertexArrayAttribFormat(m_vao, 3, 1, GL_FLOAT, GL_FALSE, offsetof(Vertex, wear));
     glVertexArrayAttribBinding(m_vao, 3, 0);
+    glEnableVertexArrayAttrib(m_vao, 4);
+    glVertexArrayAttribFormat(m_vao, 4, 1, GL_FLOAT, GL_FALSE, offsetof(Vertex, kind));
+    glVertexArrayAttribBinding(m_vao, 4, 0);
 }
 
 void Mesh::draw() const {

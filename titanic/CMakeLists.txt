@@ -38,10 +38,24 @@ target_compile_definitions(titanic PRIVATE
     IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
 
 target_link_libraries(titanic PRIVATE glfw OpenGL::GL)
+if(WIN32)
+    # ImmAssociateContext: the window detaches the IME so letter keys reach the pilot controls.
+    target_link_libraries(titanic PRIVATE imm32)
+endif()
 
 if(MINGW)
-    target_link_options(titanic PRIVATE -static-libstdc++ -static-libgcc)
+    # Fully static C/C++ runtime: the shipped exe must not need libstdc++-6.dll,
+    # libgcc_s_seh-1.dll or libwinpthread-1.dll on the machine it is copied to.
+    target_link_options(titanic PRIVATE -static -static-libstdc++ -static-libgcc)
 endif()
 
 set_target_properties(titanic PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+
+# GLSL is read at run time, so the shaders have to travel with the executable.
+# On this machine the source tree still wins (R hot-reloads what you are editing);
+# the copy next to the exe is what makes "titanic.exe + shaders\" runnable anywhere.
+add_custom_command(TARGET titanic POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            ${TITANIC_DIR}/shaders $<TARGET_FILE_DIR:titanic>/shaders
+    COMMENT "staging shaders next to titanic.exe (needed when the exe is shipped)")

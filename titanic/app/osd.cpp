@@ -1,7 +1,6 @@
 #include "app/osd.hpp"
 
 #include "engine/log.hpp"
-#include "engine/texture.hpp"
 
 #include "stb_easy_font.h"
 
@@ -9,342 +8,415 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <string>
 #include <vector>
 
-// Documentary ROV OSD: three fixed data rows + one subtle status row, drawn as
-// stb_easy_font bitmap quads straight into the final LDR target. No textures, no
-// rounded chrome, no gradients: this is meant to read like a 1990s survey-video
-// character generator. The only "fancy" part is the pair of red laser scale dots.
 namespace {
 
-constexpr float kFovY = 55.0f * kDegToRad;   // matches Camera::fovY used by the renderer
-constexpr int kGlowSize = 64;
 constexpr int kFloatsPerVertex = 8;
 
-// Palette: slightly warm white for the data rows, dimmer cyan-white for the
-// secondary status row, pure black drop shadow.
 const glm::vec4 kTextColor{0.94f, 0.96f, 0.97f, 1.0f};
 const glm::vec4 kShadowColor{0.0f, 0.0f, 0.0f, 0.72f};
-const glm::vec4 kSubtleColor{0.76f, 0.83f, 0.86f, 0.70f};
-const glm::vec4 kHoldColor{0.92f, 0.95f, 0.97f, 0.88f};
-const glm::vec4 kLaserColor{1.0f, 0.05f, 0.02f, 1.0f};
+const glm::vec4 kSubtleColor{0.78f, 0.84f, 0.87f, 0.72f};
+const glm::vec4 kReticleColor{0.92f, 0.95f, 0.97f, 0.34f};
 
-// stb_easy_font is ASCII only, so degrees are printed as "deg" (documented fallback).
 int textWidthPx(const char* text, int fontScale) {
     static std::vector<char> scratch;
-    size_t len = std::strlen(text);
+    const size_t len = std::strlen(text);
     scratch.resize(len + 1);
     std::memcpy(scratch.data(), text, len + 1);
     return stb_easy_font_width(scratch.data()) * fontScale;
 }
 
-void formatMissionClock(float secondsOfDayUtc, char* out, size_t size) {
-    double s = std::fmod((double)secondsOfDayUtc, 86400.0);
+void formatMissionClock(double secondsOfDayUtc, char* out, size_t size) {
+    double s = std::fmod(secondsOfDayUtc, 86400.0);
     if (s < 0.0) s += 86400.0;
-    int total = (int)std::lround(s) % 86400;
-    if (total < 0) total += 86400;
-    int hh = total / 3600;
-    int mm = (total / 60) % 60;
-    int ss = total % 60;
-    // Mission date is part of the teaser scenario; time of day comes from OsdData.
-    std::snprintf(out, size, "2026-11-12  %02d:%02d:%02d UTC", hh, mm, ss);
+    const int total = (int)s % 86400;
+    std::snprintf(out, size, "2026-11-12  %02d:%02d:%02d UTC", total / 3600, (total / 60) % 60, total % 60);
 }
-
-float cleanSmall(float v) { return std::abs(v) < 0.05f ? 0.0f : v; }
 
 }  // namespace
 
 bool Osd::init() {
     if (!m_shader.load("osd.vert", "osd.frag")) {
-        logger::error("OSD: shader failed to load; ROV overlay disabled");
+        logger::error("OSD: shader failed to load; overlay disabled");
         return false;
     }
-
     glCreateVertexArrays(1, &m_vao);
     glCreateBuffers(1, &m_vbo);
-    glBindVertexArray(m_vao);
-    glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
     const GLsizei stride = (GLsizei)(kFloatsPerVertex * sizeof(float));
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, stride, (const void*)0);
-    glEnableVertexAttribArray(1);
-    glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, stride, (const void*)(2 * sizeof(float)));
-    glEnableVertexAttribArray(2);
-    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, (const void*)(6 * sizeof(float)));
-    glBindVertexArray(0);
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
-
-    if (!createGlowTexture()) {
-        logger::error("OSD: laser glow texture creation failed");
-        return false;
-    }
-
-    m_vertices.reserve(1u << 18);
+    glVertexArrayVertexBuffer(m_vao, 0, m_vbo, 0, stride);
+    glEnableVertexArrayAttrib(m_vao, 0);
+    glVertexArrayAttribFormat(m_vao, 0, 2, GL_FLOAT, GL_FALSE, 0);
+    glVertexArrayAttribBinding(m_vao, 0, 0);
+    glEnableVertexArrayAttrib(m_vao, 1);
+    glVertexArrayAttribFormat(m_vao, 1, 4, GL_FLOAT, GL_FALSE, 2 * sizeof(float));
+    glVertexArrayAttribBinding(m_vao, 1, 0);
+    glEnableVertexArrayAttrib(m_vao, 2);
+    glVertexArrayAttribFormat(m_vao, 2, 2, GL_FLOAT, GL_FALSE, 6 * sizeof(float));
+    glVertexArrayAttribBinding(m_vao, 2, 0);
+    m_vertices.reserve(1u << 17);
     m_stbScratch.resize(1u << 16);
-    logger::info("OSD: stb_easy_font text + 10 cm laser scale dots ready");
     return true;
 }
 
 void Osd::shutdown() {
     if (m_vbo) { glDeleteBuffers(1, &m_vbo); m_vbo = 0; }
     if (m_vao) { glDeleteVertexArrays(1, &m_vao); m_vao = 0; }
-    tex::destroy(m_glowTexture);
     m_shader.destroy();
     m_vertices.clear();
-    m_vertices.shrink_to_fit();
-    m_stbScratch.clear();
-    m_stbScratch.shrink_to_fit();
-    m_textScratch.clear();
-    m_textScratch.shrink_to_fit();
 }
 
-bool Osd::createGlowTexture() {
-    std::vector<unsigned char> pixels((size_t)kGlowSize * kGlowSize * 4, 0);
-    const float half = (float)kGlowSize * 0.5f;
-    for (int y = 0; y < kGlowSize; ++y) {
-        for (int x = 0; x < kGlowSize; ++x) {
-            const float u = ((float)x + 0.5f - half) / half;
-            const float v = ((float)y + 0.5f - half) / half;
-            const float r = std::sqrt(u * u + v * v);
-            // Hard little core plus a soft halo; the quad is sized so the core is
-            // ~0.20 of the half width (see emitLaserDots).
-            const float core = 1.0f - std::max(0.0f, std::min(1.0f, (r - 0.18f) / 0.16f));
-            const float halo = std::exp(-r * r * 4.5f) * 0.22f;
-            const float alpha = std::max(0.0f, std::min(1.0f, core + halo * (1.0f - core)));
-            size_t i = ((size_t)y * kGlowSize + x) * 4;
-            pixels[i + 0] = 255;
-            pixels[i + 1] = 255;
-            pixels[i + 2] = 255;
-            pixels[i + 3] = (unsigned char)std::lround(alpha * 255.0f);
-        }
-    }
-    m_glowTexture = tex::create2D(kGlowSize, kGlowSize, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE,
-                                  pixels.data(), false, false);
-    if (!m_glowTexture) return false;
-    tex::setFilter(m_glowTexture, GL_LINEAR, GL_LINEAR);
-    tex::setWrap(m_glowTexture, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE);
-    return true;
-}
-
-void Osd::emitVertex(float x, float y, const glm::vec4& color, float u, float v) {
-    m_vertices.push_back(x);
-    m_vertices.push_back(y);
-    m_vertices.push_back(color.r);
-    m_vertices.push_back(color.g);
-    m_vertices.push_back(color.b);
-    m_vertices.push_back(color.a);
-    m_vertices.push_back(u);
-    m_vertices.push_back(v);
+void Osd::emitVertex(float x, float y, const glm::vec4& color) {
+    const float v[kFloatsPerVertex] = {x, y, color.r, color.g, color.b, color.a, 0.0f, 0.0f};
+    m_vertices.insert(m_vertices.end(), v, v + kFloatsPerVertex);
 }
 
 void Osd::emitQuad(float x0, float y0, float x1, float y1, const glm::vec4& color) {
-    emitVertex(x0, y0, color, 0.0f, 0.0f);
-    emitVertex(x1, y0, color, 0.0f, 0.0f);
-    emitVertex(x1, y1, color, 0.0f, 0.0f);
-    emitVertex(x0, y0, color, 0.0f, 0.0f);
-    emitVertex(x1, y1, color, 0.0f, 0.0f);
-    emitVertex(x0, y1, color, 0.0f, 0.0f);
+    emitVertex(x0, y0, color);
+    emitVertex(x1, y0, color);
+    emitVertex(x1, y1, color);
+    emitVertex(x0, y0, color);
+    emitVertex(x1, y1, color);
+    emitVertex(x0, y1, color);
 }
 
 void Osd::emitText(float x, float y, const char* text, const glm::vec4& color, int fontScale) {
-    size_t len = std::strlen(text);
+    const size_t len = std::strlen(text);
     if (len == 0) return;
     m_textScratch.resize(len + 1);
     std::memcpy(m_textScratch.data(), text, len + 1);
-
-    size_t needed = 1024 + len * 384;
+    const size_t needed = 1024 + len * 384;
     if (m_stbScratch.size() < needed) m_stbScratch.resize(needed);
-    int quads = stb_easy_font_print(0.0f, 0.0f, m_textScratch.data(), nullptr,
-                                    m_stbScratch.data(), (int)m_stbScratch.size());
+    const int quads = stb_easy_font_print(0.0f, 0.0f, m_textScratch.data(), nullptr, m_stbScratch.data(),
+                                          (int)m_stbScratch.size());
     const unsigned char* src = m_stbScratch.data();
     const float scale = (float)fontScale;
     for (int q = 0; q < quads; ++q) {
         float vx[4], vy[4];
         for (int j = 0; j < 4; ++j) {
             const unsigned char* vert = src + (size_t)(q * 4 + j) * 16u;
-            float localX = 0.0f, localY = 0.0f;
-            std::memcpy(&localX, vert + 0, sizeof(float));
-            std::memcpy(&localY, vert + 4, sizeof(float));
-            vx[j] = x + localX * scale;
-            vy[j] = y + localY * scale;
+            float lx = 0.0f, ly = 0.0f;
+            std::memcpy(&lx, vert + 0, sizeof(float));
+            std::memcpy(&ly, vert + 4, sizeof(float));
+            vx[j] = x + lx * scale;
+            vy[j] = y + ly * scale;
         }
-        // Font quads are 1-px-thick strokes; two triangles per quad.
-        emitVertex(vx[0], vy[0], color, 0.0f, 0.0f);
-        emitVertex(vx[1], vy[1], color, 0.0f, 0.0f);
-        emitVertex(vx[2], vy[2], color, 0.0f, 0.0f);
-        emitVertex(vx[0], vy[0], color, 0.0f, 0.0f);
-        emitVertex(vx[2], vy[2], color, 0.0f, 0.0f);
-        emitVertex(vx[3], vy[3], color, 0.0f, 0.0f);
+        emitVertex(vx[0], vy[0], color);
+        emitVertex(vx[1], vy[1], color);
+        emitVertex(vx[2], vy[2], color);
+        emitVertex(vx[0], vy[0], color);
+        emitVertex(vx[2], vy[2], color);
+        emitVertex(vx[3], vy[3], color);
     }
 }
 
-void Osd::emitLaserDots(const OsdData& data, int fontScale) {
-    if (!data.laserOn) return;
-    const int w = data.screenWidth;
-    const int h = data.screenHeight;
-    if (w <= 0 || h <= 0) return;
-
-    const float distance = data.laserDistanceMeters;
-    if (!std::isfinite(distance) || distance < 0.30f || distance > 60.0f) return;
-
-    // A pair of parallel beams 10 cm apart: on screen the spots are simply the two
-    // world points (camera +/- 5 cm right) at the measured range, projected through
-    // the 55 deg camera. So separation and spot size shrink with range and the pair
-    // drifts toward the centre when the surface is far away.
-    const float tanHalf = std::tan(0.5f * kFovY);
-    const float pxPerMetre = (float)h / (2.0f * distance * tanHalf);
-    float halfSeparationPx = 0.05f * pxPerMetre;
-    const float coreRadiusPx = clampf(0.016f * pxPerMetre, 1.0f * (float)fontScale, 18.0f);
-
-    const float fade = clampf((60.0f - distance) / 18.0f, 0.0f, 1.0f) *
-                       clampf((distance - 0.30f) / 0.45f, 0.0f, 1.0f);
-    if (fade <= 0.02f) return;
-    halfSeparationPx = std::min(halfSeparationPx, (float)w * 0.24f);
-
-    const float quadHalf = coreRadiusPx / 0.20f;   // glow texture core is at r < ~0.18
-    const float cx = (float)w * 0.5f;
-    const float cy = (float)h * 0.5f;
-    glm::vec4 color = kLaserColor;
-    color.a = fade;
-
-    for (int side = -1; side <= 1; side += 2) {
-        const float x0 = cx + (float)side * halfSeparationPx - quadHalf;
-        const float x1 = x0 + 2.0f * quadHalf;
-        const float y0 = cy - quadHalf;
-        const float y1 = cy + quadHalf;
-        emitVertex(x0, y0, color, 0.0f, 0.0f);
-        emitVertex(x1, y0, color, 1.0f, 0.0f);
-        emitVertex(x1, y1, color, 1.0f, 1.0f);
-        emitVertex(x0, y0, color, 0.0f, 0.0f);
-        emitVertex(x1, y1, color, 1.0f, 1.0f);
-        emitVertex(x0, y1, color, 0.0f, 1.0f);
-    }
+void Osd::emitLine(float x0, float y0, float x1, float y1, float thickness, const glm::vec4& color) {
+    float dx = x1 - x0;
+    float dy = y1 - y0;
+    const float len = std::sqrt(dx * dx + dy * dy);
+    if (len < 1e-4f) return;
+    dx /= len;
+    dy /= len;
+    const float nx = -dy * 0.5f * thickness;
+    const float ny = dx * 0.5f * thickness;
+    emitVertex(x0 + nx, y0 + ny, color);
+    emitVertex(x1 + nx, y1 + ny, color);
+    emitVertex(x1 - nx, y1 - ny, color);
+    emitVertex(x0 + nx, y0 + ny, color);
+    emitVertex(x1 - nx, y1 - ny, color);
+    emitVertex(x0 - nx, y0 - ny, color);
 }
 
+// =============================================================================
+// ADS helmet HUD (v2 7.3): projected on the helmet glass, not a game UI.  Kept to
+// five cheap groups - depth + mode, life support + battery, compass ribbon, current
+// objective, and the sonar ring; plus a low-O2 red strobe and the visor glass haze.
+// The ROV survey overlay below is untouched and still used in the F8 free camera.
 void Osd::buildLayout(const OsdData& data) {
     const int w = data.screenWidth;
     const int h = data.screenHeight;
-    if (w <= 0 || h <= 0) return;
 
-    // Resolution scaling. The bitmap font is drawn at an integer scale so every
-    // stroke stays a crisp hard-edged quad: 2 at 540p/720p, 3 at 1080p, 4 at 1440p
-    // (cap height stays ~2.2% of the frame at 720p and above).
+    // Integer font scale keeps every stroke a crisp quad: 2 at 720p, 3 at 1080p, 4 at 1440p.
     const int fontScale = std::max(2, (int)std::lround((float)h / 360.0f));
     const int charW = 6 * fontScale;
-    const int lineH = 12 * fontScale;
-    const int linePitch = (int)std::lround((float)lineH * 1.10f);
+    const int linePitch = (int)std::lround(12.0f * (float)fontScale * 1.10f);
     const int marginX = std::max(10, (int)std::lround((float)w * 0.018f));
     const int marginY = std::max(10, (int)std::lround((float)h * 0.024f));
-    const int shadow = fontScale;   // 2 px at 720p reference, scales with the strokes
 
-    auto text = [&](float x, float y, const char* s, const glm::vec4& color, bool dropShadow) {
-        if (dropShadow) emitText(x + (float)shadow, y + (float)shadow, s, kShadowColor, fontScale);
+    if (data.adsHud) {
+        buildAdsHud(data, fontScale, linePitch);
+        return;
+    }
+
+    auto text = [&](float x, float y, const char* s, const glm::vec4& color) {
+        emitText(x + (float)fontScale, y + (float)fontScale, s, kShadowColor, fontScale);
         emitText(x, y, s, color, fontScale);
     };
 
     const int colB = marginX + 23 * charW;
     const int colC = marginX + 40 * charW;
-
-    // --- row 1: mission ID (left) + UTC mission clock (right) -----------------
-    const char* title = "TITANIC SURVEY - ROV HERCULES";
-    const int y1 = marginY;
-    text((float)marginX, (float)y1, title, kTextColor, true);
-
-    char clock[64];
-    formatMissionClock(data.secondsOfDayUtc, clock, sizeof(clock));
-    const int clockX = w - marginX - textWidthPx(clock, fontScale);
-    text((float)clockX, (float)y1, clock, kTextColor, true);
-
-    // --- row 2: depth / heading / altitude ------------------------------------
     char row[192];
+
+    // row 1: mission ID + UTC clock
+    const int y1 = marginY;
+    text((float)marginX, (float)y1, "ABYSS SALVAGE - DSV ARGONAUT", kTextColor);
+    formatMissionClock(data.secondsOfDayUtc, row, sizeof(row));
+    text((float)(w - marginX - textWidthPx(row, fontScale)), (float)y1, row, kTextColor);
+
+    // row 2: depth / heading / altitude
     const int y2 = y1 + linePitch;
-    const float depth = std::fabs(data.depthMeters) > 9999.0f ? 9999.9f : data.depthMeters;
-    std::snprintf(row, sizeof(row), "DEPTH %7.1f m", (double)depth);
-    text((float)marginX, (float)y2, row, kTextColor, true);
-
-    float heading = std::fmod(data.headingDeg, 360.0f);
-    if (heading < 0.0f) heading += 360.0f;
-    int headingDeg = ((int)std::lround(heading)) % 360;
-    if (headingDeg < 0) headingDeg += 360;
-    std::snprintf(row, sizeof(row), "HDG  %03d deg", headingDeg);
-    text((float)colB, (float)y2, row, kTextColor, true);
-
+    std::snprintf(row, sizeof(row), "DEPTH %7.1f m", (double)clampf(data.depthMeters, 0.0f, 9999.9f));
+    text((float)marginX, (float)y2, row, kTextColor);
+    int heading = ((int)std::lround(data.headingDeg)) % 360;
+    if (heading < 0) heading += 360;
+    std::snprintf(row, sizeof(row), "HDG  %03d deg", heading);
+    text((float)colB, (float)y2, row, kTextColor);
     std::snprintf(row, sizeof(row), "ALT   %5.1f m", (double)std::max(0.0f, data.altitudeMeters));
-    text((float)colC, (float)y2, row, kTextColor, true);
+    text((float)colC, (float)y2, row, kTextColor);
 
-    // --- row 3: pitch / roll / lights ----------------------------------------
+    // row 3: camera tilt / range / lights
     const int y3 = y2 + linePitch;
-    std::snprintf(row, sizeof(row), "PITCH %6.1f deg", (double)cleanSmall(data.pitchDeg));
-    text((float)marginX, (float)y3, row, kTextColor, true);
+    const float pitch = std::abs(data.pitchDeg) < 0.05f ? 0.0f : data.pitchDeg;
+    std::snprintf(row, sizeof(row), "TILT  %+6.1f deg", (double)pitch);
+    text((float)marginX, (float)y3, row, kTextColor);
+    if (data.rangeMeters > 0.05f && data.rangeMeters < 99.0f) {
+        std::snprintf(row, sizeof(row), "RNG  %5.2f m", (double)data.rangeMeters);
+    } else {
+        std::snprintf(row, sizeof(row), "RNG   --.-- m");
+    }
+    text((float)colB, (float)y3, row, kTextColor);
+    if (data.lampsOn) std::snprintf(row, sizeof(row), "LAMPS %3d%%  DSV %s", data.lampPercent, data.argusOn ? "ON" : "OFF");
+    else std::snprintf(row, sizeof(row), "LAMPS  OFF  DSV %s", data.argusOn ? "ON" : "OFF");
+    text((float)colC, (float)y3, row, kTextColor);
 
-    std::snprintf(row, sizeof(row), "ROLL %4.1f deg", (double)cleanSmall(data.rollDeg));
-    text((float)colB, (float)y3, row, kTextColor, true);
-
-    std::snprintf(row, sizeof(row), "LIGHTS  %d/2  %2.0f%%", data.lightsOn,
-                  (double)clampf(data.lightPercent, 0.0f, 100.0f));
-    text((float)colC, (float)y3, row, kTextColor, true);
-
-    // --- row 4: subtle speed readout + autopilot hold annunciators -----------
+    // row 4: speed, thruster gain, autopilot
     const int y4 = y3 + linePitch;
     std::snprintf(row, sizeof(row), "SPD  %4.2f m/s", (double)clampf(data.speedMetersPerSecond, 0.0f, 9.99f));
-    text((float)marginX, (float)y4, row, kSubtleColor, false);
+    text((float)marginX, (float)y4, row, kSubtleColor);
+    std::snprintf(row, sizeof(row), "GAIN x%4.2f", (double)data.gear);
+    text((float)colB, (float)y4, row, kSubtleColor);
+    if (data.depthHold) text((float)colC, (float)y4, "DEPTH HOLD", kTextColor);
 
-    char holds[96];
-    holds[0] = '\0';
-    if (data.depthHold) std::strcat(holds, "DIVE HOLD");
-    if (data.headingHold) {
-        if (holds[0] != '\0') std::strcat(holds, "    ");
-        std::strcat(holds, "HDG HOLD");
-    }
-    if (holds[0] != '\0') {
-        text((float)(marginX + 24 * charW), (float)y4, holds, kHoldColor, false);
+    if (data.hint && data.hint[0] != '\0') {
+        text((float)marginX, (float)(h - marginY - 8 * fontScale), data.hint, kSubtleColor);
     }
 
-    // Text is done; anything emitted after this point is the laser pass.
-    m_textVertexFloats = m_vertices.size();
-    emitLaserDots(data, fontScale);
+    // Frame-centre marks (where the range is measured, between the two laser dots).
+    if (data.reticle) {
+        const float cx = 0.5f * (float)w;
+        const float cy = 0.5f * (float)h;
+        const float gap = 0.022f * (float)h;
+        const float len = 0.014f * (float)h;
+        const float t = std::max(1.0f, 0.5f * (float)fontScale);
+        emitQuad(cx - gap - len, cy - t, cx - gap, cy + t, kReticleColor);
+        emitQuad(cx + gap, cy - t, cx + gap + len, cy + t, kReticleColor);
+        emitQuad(cx - t, cy - gap - len, cx + t, cy - gap, kReticleColor);
+        emitQuad(cx - t, cy + gap, cx + t, cy + gap + len, kReticleColor);
+    }
 }
 
-void Osd::submit(const OsdData& data) {
-    if (!m_shader.valid() || m_vao == 0 || m_vertices.empty()) return;
 
-    const size_t textVerts = m_textVertexFloats / (size_t)kFloatsPerVertex;
-    const size_t totalVerts = m_vertices.size() / (size_t)kFloatsPerVertex;
-    const size_t laserVerts = totalVerts - textVerts;
+namespace {
+// ADS HUD palette: dim glass-white, warm amber for battery, red for life support.
+const glm::vec4 kAdsText{0.88f, 0.93f, 0.95f, 0.90f};
+const glm::vec4 kAdsSubtle{0.72f, 0.80f, 0.83f, 0.55f};
+const glm::vec4 kAdsWarm{0.96f, 0.70f, 0.42f, 0.92f};
+const glm::vec4 kAdsCrit{1.00f, 0.28f, 0.20f, 0.95f};
+const glm::vec4 kAdsReticle{0.86f, 0.92f, 0.94f, 0.30f};
 
-    glBindVertexArray(m_vao);
-    glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
-    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(m_vertices.size() * sizeof(float)),
-                 m_vertices.data(), GL_STREAM_DRAW);
+float wrapDegrees(float deg) {
+    float d = std::fmod(deg + 540.0f, 360.0f) - 180.0f;
+    return d;
+}
+}  // namespace
 
-    m_shader.use();
-    m_shader.setVec2("uScreenSize", glm::vec2((float)data.screenWidth, (float)data.screenHeight));
-    m_shader.setInt("uGlow", 0);
+void Osd::buildAdsHud(const OsdData& data, int fontScale, int linePitch) {
+    const int w = data.screenWidth;
+    const int h = data.screenHeight;
+    const float fw = (float)w;
+    const float fh = (float)h;
+    const int marginX = std::max(11, (int)std::lround(fw * 0.024f));
+    const int marginY = std::max(11, (int)std::lround(fh * 0.032f));
+    const int charW = 6 * fontScale;
 
-    if (textVerts > 0) {
-        m_shader.setInt("uUseTexture", 0);
-        glDrawArrays(GL_TRIANGLES, 0, (GLsizei)textVerts);
+    auto text = [&](float x, float y, const char* s, const glm::vec4& color) {
+        emitText(x + (float)fontScale, y + (float)fontScale, s, kShadowColor, fontScale);
+        emitText(x, y, s, color, fontScale);
+    };
+    auto textRight = [&](float rightX, float y, const char* s, const glm::vec4& color) {
+        text(rightX - (float)textWidthPx(s, fontScale), y, s, color);
+    };
+    auto textCentered = [&](float cx, float y, const char* s, const glm::vec4& color) {
+        text(cx - 0.5f * (float)textWidthPx(s, fontScale), y, s, color);
+    };
+    char row[192];
+
+    // ---------- helmet glass: soft edge haze, breathing fog, faint scratches ----
+    {
+        const float breathe = 0.5f + 0.5f * std::sin(data.breathePhase * kPi * 2.0f);
+        const float haze = 0.030f + 0.012f * breathe;
+        const int bands = 5;
+        const float depth = 0.11f * fh;
+        for (int i = 0; i < bands; ++i) {
+            const float t = (float)i / (float)bands;
+            const float a = haze * (1.0f - t);
+            const float inset = depth * (1.0f - t);
+            const glm::vec4 fog(0.56f, 0.63f, 0.67f, a);
+            emitQuad(0.0f, 0.0f, fw, inset, fog);
+            emitQuad(0.0f, fh - inset, fw, fh, fog);
+            emitQuad(0.0f, inset, inset * 0.55f, fh - inset, fog);
+            emitQuad(fw - inset * 0.55f, inset, fw, fh - inset, fog);
+        }
+        const glm::vec4 scratch(0.84f, 0.90f, 0.92f, 0.09f);
+        emitLine(fw * 0.16f, fh * 0.11f, fw * 0.225f, fh * 0.165f, 1.0f, scratch);
+        emitLine(fw * 0.225f, fh * 0.165f, fw * 0.215f, fh * 0.205f, 1.0f, scratch);
+        emitLine(fw * 0.805f, fh * 0.135f, fw * 0.845f, fh * 0.11f, 1.0f, scratch);
     }
-    if (laserVerts > 0 && m_glowTexture != 0) {
-        glBindTextureUnit(0, m_glowTexture);
-        m_shader.setInt("uUseTexture", 1);
-        // Premultiplied "over": the hard core reads as saturated red on top of a lit
-        // surface while the halo adds a little red bloom into the darkness.
-        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-        glDrawArrays(GL_TRIANGLES, (GLint)textVerts, (GLsizei)laserVerts);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+    // ---------- top-left: depth + walk/swim -----------------------------------
+    std::snprintf(row, sizeof(row), "DEPTH  %5.1f m", (double)clampf(data.depthMeters, 0.0f, 9999.9f));
+    text((float)marginX, (float)marginY, row, kAdsText);
+    text((float)marginX, (float)(marginY + linePitch), data.walking ? "WALK" : "SWIM", kAdsSubtle);
+
+    // ---------- top-right: life support + battery + tiny bars ------------------
+    {
+        const float right = fw - (float)marginX;
+        const int o2Seconds = (int)std::lround(clampf(data.oxygen, 0.0f, 1.0f) * 48.0f * 60.0f);
+        std::snprintf(row, sizeof(row), "O2  %02d:%02d", o2Seconds / 60, o2Seconds % 60);
+        const glm::vec4 o2Color = data.lowOxygen ? kAdsCrit : (data.oxygen < 0.35f ? kAdsWarm : kAdsText);
+        textRight(right, (float)marginY, row, o2Color);
+
+        std::snprintf(row, sizeof(row), "BAT  %3d%%", (int)std::lround(clampf(data.battery, 0.0f, 1.0f) * 100.0f));
+        textRight(right, (float)(marginY + linePitch), row, data.lowBattery ? kAdsWarm : kAdsText);
+
+        // two thin meters under the readouts, aligned to the right edge
+        const float barW = 9.0f * (float)charW;
+        const float barH = std::max(2.0f, 1.6f * (float)fontScale);
+        const float barY = (float)(marginY + 2 * linePitch + 2 * fontScale);
+        auto meter = [&](float y, float value, const glm::vec4& color) {
+            emitQuad(right - barW, y, right, y + barH, glm::vec4(0.62f, 0.68f, 0.71f, 0.20f));
+            emitQuad(right - barW, y, right - barW + barW * clampf(value, 0.0f, 1.0f), y + barH, color);
+        };
+        meter(barY, data.oxygen, data.lowOxygen ? kAdsCrit : glm::vec4(0.80f, 0.90f, 0.94f, 0.55f));
+        meter(barY + barH + 3.0f * (float)fontScale, data.battery,
+              data.lowBattery ? kAdsWarm : glm::vec4(0.80f, 0.90f, 0.94f, 0.55f));
+        if (data.lowOxygen) {
+            const float strobe = 0.5f + 0.5f * std::sin(data.breathePhase * kPi * 8.0f);
+            textRight(right, (float)(barY + 3.0f * (float)fontScale + 2 * linePitch), "O2 CRITICAL",
+                      glm::vec4(kAdsCrit.r, kAdsCrit.g, kAdsCrit.b, 0.45f + 0.5f * strobe));
+        } else if (data.lowBattery) {
+            textRight(right, (float)(barY + 3.0f * (float)fontScale + 2 * linePitch), "LAMP LOW", kAdsWarm);
+        }
     }
 
-    glBindVertexArray(0);
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    // ---------- bottom-centre: compass ribbon --------------------------------
+    {
+        const float cx = fw * 0.5f;
+        const float halfW = 0.19f * fw;
+        const float baseY = fh - (float)marginY - 4.6f * (float)fontScale;
+        const float span = 70.0f;   // degrees each side
+        emitQuad(cx - halfW, baseY, cx + halfW, baseY + std::max(1.0f, 0.30f * (float)fontScale),
+                 glm::vec4(0.70f, 0.77f, 0.80f, 0.26f));
+        const float tickH = 0.8f * (float)fontScale;
+        for (int d = -60; d <= 60; d += 15) {
+            if (d == 0) continue;
+            const float x = cx + ((float)d / span) * halfW;
+            const bool major = (d % 45) == 0;
+            emitLine(x, baseY, x, baseY - (major ? tickH * 2.0f : tickH), 1.0f,
+                     glm::vec4(0.80f, 0.86f, 0.88f, major ? 0.55f : 0.28f));
+        }
+        static const char* kCardinals[8] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
+        for (int i = 0; i < 8; ++i) {
+            const float delta = wrapDegrees((float)(i * 45) - data.headingDeg);
+            if (std::fabs(delta) > span) continue;
+            const float x = cx + (delta / span) * halfW;
+            textCentered(x, baseY - 3.6f * (float)fontScale, kCardinals[i], kAdsSubtle);
+        }
+        // centre caret marks the exact facing; the numeric heading sits above it
+        const float caret = 0.5f * (float)fontScale;
+        emitLine(cx, baseY - 2.2f * (float)fontScale, cx - caret, baseY - 3.0f * (float)fontScale, 1.2f,
+                 glm::vec4(0.92f, 0.96f, 0.97f, 0.65f));
+        emitLine(cx, baseY - 2.2f * (float)fontScale, cx + caret, baseY - 3.0f * (float)fontScale, 1.2f,
+                 glm::vec4(0.92f, 0.96f, 0.97f, 0.65f));
+        int heading = ((int)std::lround(data.headingDeg)) % 360;
+        if (heading < 0) heading += 360;
+        std::snprintf(row, sizeof(row), "%03d", heading);
+        textCentered(cx, baseY - 6.4f * (float)fontScale, row, kAdsText);
+    }
+
+    // ---------- bottom-left: current objective --------------------------------
+    {
+        const float y = fh - (float)marginY - 8.0f * (float)fontScale;
+        const char* task = (data.taskLine && data.taskLine[0]) ? data.taskLine : "SURVEY THE FORWARD WRECK";
+        text((float)marginX, y, task, kAdsText);
+        if (data.taskProgress > 0.001f) {
+            const int recovered = (int)std::lround(clampf(data.taskProgress, 0.0f, 1.0f) * 4.0f);
+            std::snprintf(row, sizeof(row), "%d/4", recovered);
+            textRight((float)(marginX + textWidthPx(task, fontScale) + 3.0f * (float)charW), y, row, kAdsSubtle);
+        }
+        if (data.hint && data.hint[0] != '\0') {
+            text((float)marginX, y - 1.6f * (float)linePitch, data.hint, kAdsSubtle);
+        }
+    }
+
+    // ---------- reticle: small ring + dot -------------------------------------
+    {
+        const float cx = 0.5f * fw;
+        const float cy = 0.5f * fh;
+        const float r = 0.014f * fh;
+        const int segments = 24;
+        for (int i = 0; i < segments; ++i) {
+            const float a0 = kPi * 2.0f * (float)i / (float)segments;
+            const float a1 = kPi * 2.0f * (float)(i + 1) / (float)segments;
+            emitLine(cx + r * std::cos(a0), cy + r * std::sin(a0), cx + r * std::cos(a1),
+                     cy + r * std::sin(a1), std::max(1.0f, 0.4f * (float)fontScale), kAdsReticle);
+        }
+        emitQuad(cx - 1.0f, cy - 1.0f, cx + 1.0f, cy + 1.0f, glm::vec4(0.90f, 0.95f, 0.97f, 0.50f));
+    }
+
+    // ---------- sonar pulse (Q) ----------------------------------------------
+    if (data.scanProgress > 0.0f && data.scanProgress < 1.0f) {
+        const float cx = 0.5f * fw;
+        const float cy = 0.5f * fh;
+        const float age = clampf(data.scanProgress, 0.0f, 1.0f);
+        const float radius = age * 0.58f * fh;
+        const float alpha = (1.0f - age) * 0.5f;
+        const int segments = 48;
+        for (int i = 0; i < segments; ++i) {
+            const float a0 = kPi * 2.0f * (float)i / (float)segments;
+            const float a1 = kPi * 2.0f * (float)(i + 1) / (float)segments;
+            emitLine(cx + radius * std::cos(a0), cy + radius * std::sin(a0), cx + radius * std::cos(a1),
+                     cy + radius * std::sin(a1), std::max(1.0f, 0.9f * (float)fontScale),
+                     glm::vec4(0.78f, 0.91f, 0.96f, alpha));
+        }
+    }
+
+    // ---------- low O2: red strobe round the visor ----------------------------
+    if (data.lowOxygen) {
+        const float strobe = 0.5f + 0.5f * std::sin(data.breathePhase * kPi * 8.0f);
+        const float a = 0.10f + 0.16f * strobe;
+        const glm::vec4 red(1.0f, 0.16f, 0.12f, a);
+        const float edge = 0.035f * fh;
+        emitQuad(0.0f, 0.0f, fw, edge, red);
+        emitQuad(0.0f, fh - edge, fw, fh, red);
+        emitQuad(0.0f, edge, edge * 0.7f, fh - edge, red);
+        emitQuad(fw - edge * 0.7f, edge, fw, fh - edge, red);
+    }
 }
 
 void Osd::render(const OsdData& data) {
     if (!m_shader.valid() || m_vao == 0) return;
     if (data.screenWidth <= 0 || data.screenHeight <= 0) return;
     m_vertices.clear();
-    m_textVertexFloats = 0;
     buildLayout(data);
-    submit(data);
+    if (m_vertices.empty()) return;
+
+    glNamedBufferData(m_vbo, (GLsizeiptr)(m_vertices.size() * sizeof(float)), m_vertices.data(), GL_STREAM_DRAW);
+    m_shader.use();
+    m_shader.setVec2("uScreenSize", glm::vec2((float)data.screenWidth, (float)data.screenHeight));
+    m_shader.setInt("uUseTexture", 0);
+    m_shader.setInt("uGlow", 0);
+    glBindVertexArray(m_vao);
+    glDrawArrays(GL_TRIANGLES, 0, (GLsizei)(m_vertices.size() / (size_t)kFloatsPerVertex));
+    glBindVertexArray(0);
 }

@@ -3,25 +3,22 @@
 #include "engine/gl.hpp"
 #include <vector>
 
-// Procedurally generated PBR surface materials (no downloaded assets).
-// Index conventions used by the scene:
-//   0 = corroded hull steel (rust, dielectric, metallic = 0)
-//   1 = exposed bare steel (break edges / wear, metallic = 1)
-//   2 = sediment (seabed + deck silt, dielectric)
+// Tiling detail maps, generated on the CPU (no downloaded assets). The surface
+// shader builds the actual materials procedurally from a per-vertex "kind"
+// (shell plating, sediment, rusticles, ...) and uses these maps only for
+// world-space triplanar micro detail at two scales (tile and tile / 5.7).
+//   0 = corrosion crust (all steel, rusticles, rock)
+//   1 = sediment
 struct Material {
-    glm::vec3 albedo{0.5f};
-    float roughness = 0.8f;
-    float metallic = 0.0f;
-    glm::vec3 albedoWorn{0.5f};     // used when vertex wear / uUseWear is active
-    float roughnessWorn = 0.4f;
-    float metallicWorn = 0.0f;
-    float useWear = 0.0f;
-    GLuint albedoTex = 0;
-    GLuint normalTex = 0;
-    float normalStrength = 1.0f;
-    glm::vec2 tiling{4.0f, 4.0f};
-    int triplanar = 0;              // 1 = world-space triplanar projection
+    GLuint albedoTex = 0;      // rgb = 0.5 * albedo modulation, a = roughness detail (0.5 = neutral)
+    GLuint normalTex = 0;      // tangent-space detail normal
+    float tiling = 0.25f;      // 1 / tile size in metres
 };
+
+namespace material_id {
+constexpr int kCorrosion = 0;
+constexpr int kSediment = 1;
+}  // namespace material_id
 
 class MaterialLibrary {
 public:

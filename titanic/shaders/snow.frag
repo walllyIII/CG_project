@@ -1,32 +1,17 @@
 #version 460 core
-// Marine snow sprite: soft round falloff, soft fade against the scene depth
-// (no hard intersection with the hull / seabed). Straight-alpha sorted is not
-// available for 40k instances, so premultiplied blending is used:
-//   blend func (GL_ONE, GL_ONE_MINUS_SRC_ALPHA), rgb already multiplied by alpha.
-in vec3 vRadiance;
-in float vAlpha;
-in float vViewDepth;
+// Marine snow sprite (additive). Sharp flakes get a peaked profile, defocused ones
+// a flat disc with a soft rim; both integrate to the same energy.
+in vec3 vColor;
 in vec2 vLocal;
-out vec4 fragColor;
-
-uniform sampler2D uSceneDepth;
-uniform float uNear;
-uniform float uFar;
-uniform float uDepthSoftness;   // metres of soft fade in front of surfaces
-
-float linearize(float d) {
-    float z = d * 2.0 - 1.0;
-    return 2.0 * uNear * uFar / (uFar + uNear - z * (uFar - uNear));
-}
+in float vHalfLength;
+in float vSoft;
+layout(location = 0) out vec4 oColor;
 
 void main() {
-    float r2 = dot(vLocal, vLocal);
-    if (r2 > 1.0) discard;
-    float soft = smoothstep(1.0, 0.1, sqrt(r2));
-
-    float sceneZ = linearize(texelFetch(uSceneDepth, ivec2(gl_FragCoord.xy), 0).r);
-    float depthFade = smoothstep(0.0, uDepthSoftness, sceneZ - vViewDepth);
-
-    float a = vAlpha * soft * depthFade;
-    fragColor = vec4(vRadiance * a, a);
+    float dx = max(abs(vLocal.x) - vHalfLength, 0.0);
+    float d = length(vec2(dx, vLocal.y));
+    if (d >= 1.0) discard;
+    float peaked = 4.07 * exp(-4.0 * d * d);                 // mean over the unit disc = 1
+    float disc = 1.16 * (1.0 - smoothstep(0.80, 1.0, d));    // mean over the unit disc ~ 1
+    oColor = vec4(vColor * mix(peaked, disc, vSoft), 1.0);
 }

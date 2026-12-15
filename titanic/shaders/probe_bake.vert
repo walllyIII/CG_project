@@ -1,5 +1,5 @@
 #version 460 core
-// Fullscreen triangle shared by the fog and fog-composite passes (gl_VertexID only).
+// Full-screen triangle for the probe debug/preview pass (see probe_bake.frag).
 out vec2 vUv;
 void main() {
     vec2 pos = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));

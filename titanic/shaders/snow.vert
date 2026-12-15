@@ -1,96 +1,97 @@
 #version 460 core
-// Instanced camera-facing marine snow. All animation happens here from uTime:
-//   base position (static per instance) + drift + per-particle sinusoidal jitter,
-//   wrapped seamlessly into a camera-centred cube (camera motion never drags snow).
-// Per-instance attributes are static (uploaded once).
-layout(location = 0) in vec4 aBasePosSize;   // xyz = base pos in [0,cube), w = diameter (m)
-layout(location = 1) in vec4 aParams;        // x = seed, y = alpha, zw = unused
+// =============================================================================
+// snow.vert - marine snow: tens of thousands of real, millimetre-sized flakes in a
+// camera-centred wrapping volume. Each flake is lit by the lamp rig exactly like
+// the volumetrics (cone, 1/r^2, shadow map, spectral water transmittance, phase
+// function), then drawn as an energy-conserving sprite:
+//   * its true projected size decides how much light it returns,
+//   * lens defocus (circle of confusion) and motion during the shutter spread that
+//     same energy over a larger footprint (bokeh discs right in front of the dome,
+//     streaks when the vehicle flies fast).
+// =============================================================================
+#include "common.glsl"
 
-uniform mat4 uViewProj;
+layout(location = 0) in vec4 aSeed;     // xyz position in the unit cube, w random
+layout(location = 1) in vec4 aParams;   // x radius (m), y reflectance, z phase, w unused
+
+uniform mat4 uViewProj;         // unjittered
+uniform mat4 uPrevViewProj;     // previous frame, unjittered
 uniform vec3 uCameraPos;
-uniform vec3 uCameraForward;
-uniform vec3 uCameraRight;
-uniform vec3 uCameraUp;
 uniform float uTime;
-uniform float uCubeSize;
-uniform float uDriftSpeed;
-uniform float uRadiansPerPixel;   // 2*tan(fovY/2)/height
+uniform float uDt;
+uniform float uBoxSize;
+uniform vec3 uCurrent;          // bottom current (m/s)
+uniform vec2 uViewport;         // pixels
+uniform float uPixelsPerRadian;
+uniform float uFocusDistance;
+uniform float uCocScale;        // blur radius (px) per dioptre of defocus
+uniform float uShutter;         // fraction of the frame time the shutter is open
+uniform vec3 uWhiteBalance;
+uniform float uGain;
 
-uniform vec3 uSigmaT;
-uniform vec3 uLightPos[2];
-uniform vec3 uLightDir[2];
-uniform vec3 uLightColor[2];
-uniform float uLightCosInner[2];
-uniform float uLightCosOuter[2];
-uniform float uSpriteGain;
-uniform float uSnowSizeScale;   // global size/alpha multiplier (look-dev)
-uniform float uFadeStart;
-uniform float uFadeEnd;
-
-out vec3 vRadiance;
-out float vAlpha;
-out float vViewDepth;
-out vec2 vLocal;
+out vec3 vColor;
+out vec2 vLocal;          // sprite coordinates in radii: x along the streak, y across
+out float vHalfLength;    // extra half length of the streak, in radii
+out float vSoft;          // 0 = sharp speck, 1 = defocused disc
 
 void main() {
-    float seed = aParams.x;
-    float ph = seed * 6.2831853;
+    vec3 p = aSeed.xyz * uBoxSize + uCurrent * uTime;
+    p += 0.04 * sin(uTime * (0.17 + 0.2 * aSeed.w) + aParams.z * vec3(1.0, 1.7, 2.3));
+    vec3 rel = mod(p - uCameraPos + 0.5 * uBoxSize, uBoxSize) - 0.5 * uBoxSize;
+    vec3 world = uCameraPos + rel;
+    float dist = max(length(rel), 1e-3);
+    vec3 rd = rel / dist;
 
-    vec3 p = aBasePosSize.xyz;
-    p.x += uTime * uDriftSpeed + 0.12 * sin(uTime * 0.31 + ph);
-    p.y += 0.10 * sin(uTime * 0.47 + ph * 1.7);
-    p.z += 0.13 * cos(uTime * 0.39 + ph * 2.3);
+    vec4 clip = uViewProj * vec4(world, 1.0);
+    vec4 prevClip = uPrevViewProj * vec4(world - uCurrent * uDt, 1.0);
 
-    // Seamless wrap into a cube of side uCubeSize centred on the camera.
-    vec3 rel = p - uCameraPos;
-    rel = mod(rel + 0.5 * uCubeSize, uCubeSize) - 0.5 * uCubeSize;
-    vec3 center = uCameraPos + rel;
-
-    vec3 viewVec = center - uCameraPos;
-    float dist = max(length(viewVec), 1e-4);
-    vec3 vdir = viewVec / dist;
-
-    // Quad corner from gl_VertexID (triangle strip).
-    vec2 corner = vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1)) * 2.0 - 1.0;
-
-    // Minimum on-screen size so sub-pixel flakes neither wink in and out nor get
-    // discarded by the round-sprite test; dim them instead of letting them vanish.
-    // Distant flakes are kept as small crisp specks rather than inflated blobs.
-    float diameter = aBasePosSize.w * uSnowSizeScale;
-    float pxSize = diameter / max(dist * uRadiansPerPixel, 1e-6);
-    float minPx = mix(2.1, 1.55, smoothstep(5.0, 20.0, dist));
-    float quadPx = max(pxSize, minPx);
-    float inflate = pxSize / quadPx;
-    float quadDiameter = quadPx * dist * uRadiansPerPixel;
-    // Sub-pixel flakes are splatted to a minimum size and dimmed, but not below a
-    // floor: a real marine-snow field stays readable as speckle at range.
-    float alpha = aParams.y * mix(0.30, 1.0, inflate) * uSnowSizeScale;
-
-    // Within 0.5 m: defocus - bigger quad, lower alpha.
-    float nearBlend = clamp(1.0 - dist / 0.5, 0.0, 1.0);
-    quadDiameter *= 1.0 + 2.5 * nearBlend;
-    alpha *= 1.0 - 0.85 * nearBlend;
-
-    // Far fade hides the cube-wrap pop.
-    alpha *= 1.0 - smoothstep(uFadeStart, uFadeEnd, dist);
-
-    // Spot lighting (cone + inverse square, shadow-free) evaluated per particle.
-    vec3 irradiance = vec3(0.0);
-    for (int i = 0; i < 2; ++i) {
-        vec3 toLight = uLightPos[i] - center;
-        float d = max(length(toLight), 1e-3);
-        float cosCone = dot(uLightDir[i], -toLight / d);
-        float spot = smoothstep(uLightCosOuter[i], uLightCosInner[i], cosCone);
-        irradiance += uLightColor[i] * (spot / (d * d + 0.05));
+    float fade = smoothstep(0.10, 0.30, dist) * (1.0 - smoothstep(0.36 * uBoxSize, 0.49 * uBoxSize, dist));
+    if (clip.w <= 0.02 || fade <= 0.0) {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        vColor = vec3(0.0);
+        vLocal = vec2(0.0);
+        vHalfLength = 0.0;
+        vSoft = 0.0;
+        return;
     }
-    vec3 transmittance = exp(-uSigmaT * dist);
-    vRadiance = (0.8 / 3.14159265) * irradiance * uSpriteGain * transmittance;
 
-    // Billboards face the camera plane (world-space right/up).
-    vec3 world = center + (uCameraRight * corner.x + uCameraUp * corner.y) * (0.5 * quadDiameter);
+    vec3 radiance = vec3(0.0);
+    for (int i = 0; i < MAX_LIGHTS; ++i) {
+        if (uLightColor[i].w < 0.5) continue;
+        vec3 toLight;
+        float lightDist;
+        vec3 E = lightIrradiance(i, world, toLight, lightDist);
+        if (max(E.r, max(E.g, E.b)) < 1e-7) continue;
+        float c = dot(toLight, rd);
+        // Millimetre flocs: broad forward lobe plus a strong diffuse-like back lobe.
+        float phase = 0.5 * hgPhase(c, 0.5) + 0.5 * hgPhase(c, -0.3);
+        radiance += E * waterTransmittance(lightDist + dist) * (shadowSimple(i, world) * phase);
+    }
 
-    vAlpha = alpha;
-    vViewDepth = dot(center - uCameraPos, uCameraForward);
-    vLocal = corner;
-    gl_Position = uViewProj * vec4(world, 1.0);
+    float radiusPx = aParams.x * uPixelsPerRadian / dist;
+    float coc = min(uCocScale * abs(1.0 / dist - 1.0 / uFocusDistance), 0.035 * uViewport.y);
+    float spritePx = max(radiusPx, 0.75) + coc;
+
+    vec2 motionPx = vec2(0.0);
+    if (prevClip.w > 0.02) {
+        motionPx = (clip.xy / clip.w - prevClip.xy / prevClip.w) * 0.5 * uViewport * uShutter;
+    }
+    float motionLen = length(motionPx);
+    vec2 dir = motionLen > 1e-3 ? motionPx / motionLen : vec2(1.0, 0.0);
+    float halfLen = 0.5 * min(motionLen, 0.08 * uViewport.y);
+
+    // Energy conservation: the flux of the true disc spread over the drawn capsule.
+    float areaTrue = kPi * radiusPx * radiusPx;
+    float areaDrawn = kPi * spritePx * spritePx + 4.0 * halfLen * spritePx;
+    float energy = areaTrue / areaDrawn;
+
+    vColor = radiance * uWhiteBalance * (aParams.y * uGain * energy * fade);
+
+    vec2 corner = vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1)) * 2.0 - 1.0;
+    vec2 offsetPx = dir * (corner.x * (halfLen + spritePx)) + vec2(-dir.y, dir.x) * (corner.y * spritePx);
+    vLocal = vec2(corner.x * (halfLen / spritePx + 1.0), corner.y);
+    vHalfLength = halfLen / spritePx;
+    vSoft = clamp(coc / spritePx, 0.0, 1.0);
+    gl_Position = clip;
+    gl_Position.xy += offsetPx / uViewport * 2.0 * clip.w;
 }

@@ -1,153 +1,74 @@
 #version 460 core
-// Half-resolution screen-space single scattering for the two ROV LED spot lights.
-//
-// OUTPUT CONTRACT (also documented in engine/atmosphere.hpp):
-//   rgb = in-scattered radiance (linear HDR, per channel)
-//   a   = view transmittance T_view = exp(-sigma_t * marched distance), NOT 1-T.
-// The opaque pass owns surface-to-camera extinction (surface.frag multiplies its
-// radiance by exp(-sigma_t*d)), so the composite only ADDS the up-sampled scatter
-// (dst = sceneHdr + scatter) with a depth-aware bilateral up-sample of this target.
-//
-// Per step: sigma_s * phase * L_light * T_view_so_far * ds, where
-//   L_light = lightColor * spotCone * 1/(d^2+eps) * shadowVisibility * exp(-sigma_t*d).
-// Steps are distributed quadratically (denser near the camera), dithered with
-// interleaved gradient noise.
+// =============================================================================
+// fog.frag - single scattering of the lamp beams by suspended particles.
+// Rendered at half resolution. For every pixel we march the view ray with
+// log-spaced, per-frame-jittered steps and gather, per lamp,
+//     scatter * phase(angle) * I * cone / r^2 * shadow * T(lamp -> point -> lens)
+// This is what makes the beams visible, veils distant plating in blue-green haze
+// and - when the lamps sit next to the lens - produces the infamous backscatter.
+// Alpha stores the marched distance so the upsampler can be depth aware.
+// =============================================================================
+#include "common.glsl"
+
 in vec2 vUv;
-out vec4 fragColor;
+layout(location = 0) out vec4 oFog;
 
-uniform mat4 uInvViewProj;
+uniform sampler2D uDepth;        // full-resolution scene depth
+uniform mat4 uInvViewProj;       // matches the depth buffer (jittered)
 uniform vec3 uCameraPos;
+uniform vec3 uScatter;           // band-averaged scattering coefficient (1/m)
+uniform float uMaxDistance;      // beyond this the lamps contribute nothing visible
+uniform int uFrameIndex;
 
-uniform sampler2D uSceneDepth;
-uniform sampler2D uShadowMap0;
-uniform sampler2D uShadowMap1;
-uniform int uShadowsOn;
+// 16 log-spaced steps + a blue-noise dither of the first sample position. With the
+// six-light rig that is 6 x 16 = 96 shadow taps per pixel at half resolution - the same
+// budget as the old 3 x 32, but with twice the step resolution across each beam edge;
+// the residual error is high-frequency and the temporal filter integrates it away.
+#ifndef FOG_STEPS
+#define FOG_STEPS 16
+#endif
+const float kStartDistance = 0.15f;
 
-uniform mat4 uLightViewProj[2];
-uniform vec3 uLightPos[2];
-uniform vec3 uLightDir[2];
-uniform vec3 uLightColor[2];
-uniform float uLightCosInner[2];
-uniform float uLightCosOuter[2];
-uniform float uLightRange[2];
-
-uniform vec3 uSigmaS;
-uniform vec3 uSigmaT;
-uniform vec3 uScatterScale;   // artistic calibration of the in-scatter magnitude
-uniform float uG1;
-uniform float uG2;
-uniform float uPhaseW;
-uniform float uTime;
-
-const float PI = 3.14159265359;
-const int kSteps = 32;
-const float kNear = 0.2;        // metres in front of the camera
-const float kMaxDist = 60.0;    // march cap when the scene depth is sky / very far
-// Offset along the light propagation used for the volume shadow test: kills any
-// depth-compare acne without peter-panning anything visible.
-const float kShadowOffset = 0.12;
-// The ROV lamp is an extended source, not a mathematical point: clamping the
-// inverse-square distance stops the first few centimetres from producing a
-// non-physical 1/d^2 spike. Cone and phase still use the true direction.
-const float kLampRadius = 0.6;
-
-float ign(vec2 p) {
-    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+// Spatiotemporal blue-noise-ish dither: IGN is blue over the 3x3 neighbourhood (what the
+// temporal filter wants) and the golden-ratio frame offset decorrelates successive frames.
+float blueNoiseDither(vec2 pixel, int frame) {
+    const float golden = 0.61803398875;
+    float phase = fract(golden * float(frame % 64));
+    return interleavedGradientNoise(pixel + vec2(5.588238, 3.117331) * float(frame % 64) +
+                                    vec2(phase * 137.0, phase * 71.0));
 }
 
-// Henyey-Greenstein, normalised over the sphere (integral = 1).
-float hg(float c, float g) {
-    float g2 = g * g;
-    float d = 1.0 + g2 - 2.0 * g * c;
-    return (1.0 - g2) / (4.0 * PI * d * sqrt(max(d, 1e-7)));
-}
-
-float tthg(float c) {
-    return uPhaseW * hg(c, uG1) + (1.0 - uPhaseW) * hg(c, uG2);
-}
-
-// 1 = lit, 0 = occluded. Out of the shadow projection = visible.
-float shadowVisibility(int i, vec3 p) {
-    vec4 clip = uLightViewProj[i] * vec4(p + uLightDir[i] * kShadowOffset, 1.0);
-    if (clip.w <= 1e-4) return 1.0;
-    vec3 proj = clip.xyz / clip.w;
-    proj = proj * 0.5 + 0.5;
-    if (proj.z <= 0.0 || proj.z >= 1.0) return 1.0;
-    if (proj.x <= 0.0 || proj.x >= 1.0 || proj.y <= 0.0 || proj.y >= 1.0) return 1.0;
-    float stored = (i == 0) ? texture(uShadowMap0, proj.xy).r : texture(uShadowMap1, proj.xy).r;
-    return (proj.z > stored + 1e-5) ? 0.0 : 1.0;
-}
 
 void main() {
-    // --- scene depth at this half-res pixel: nearest of the 2x2 full-res block ---
-    ivec2 fullRes = textureSize(uSceneDepth, 0);
-    ivec2 base = ivec2(gl_FragCoord.xy) * 2;
-    float dScene = 1.0;
-    dScene = min(dScene, texelFetch(uSceneDepth, min(base + ivec2(0, 0), fullRes - 1), 0).r);
-    dScene = min(dScene, texelFetch(uSceneDepth, min(base + ivec2(1, 0), fullRes - 1), 0).r);
-    dScene = min(dScene, texelFetch(uSceneDepth, min(base + ivec2(0, 1), fullRes - 1), 0).r);
-    dScene = min(dScene, texelFetch(uSceneDepth, min(base + ivec2(1, 1), fullRes - 1), 0).r);
+    float depth = texture(uDepth, vUv).r;
+    vec4 world = uInvViewProj * vec4(vUv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+    vec3 ray = world.xyz / world.w - uCameraPos;
+    float sceneDist = length(ray);
+    vec3 rd = ray / max(sceneDist, 1e-4);
+    float tMax = min(sceneDist, uMaxDistance);
 
-    vec2 ndc = vUv * 2.0 - 1.0;
-    vec4 wFar = uInvViewProj * vec4(ndc, 1.0, 1.0);
-    vec3 rayDir = normalize(wFar.xyz / wFar.w - uCameraPos);
-
-    float sceneDist;
-    if (dScene >= 0.99999) {
-        sceneDist = kMaxDist;
-    } else {
-        vec4 wPos = uInvViewProj * vec4(ndc, dScene * 2.0 - 1.0, 1.0);
-        sceneDist = length(wPos.xyz / wPos.w - uCameraPos);
-    }
-    float tMax = min(sceneDist, kMaxDist);
-    if (tMax <= kNear) {
-        fragColor = vec4(0.0, 0.0, 0.0, 1.0);
-        return;
-    }
-
-    // Interleaved gradient noise dither; shifted every frame so the 32-step
-    // banding dissolves into fine noise in motion (and under the post grain/bloom).
-    float jitter = ign(gl_FragCoord.xy + vec2(5.588238 * fract(uTime * 60.0)));
-    float invSteps = 1.0 / float(kSteps);
-
-    vec3 trans = vec3(1.0);    // view transmittance accumulated so far
-    vec3 scatter = vec3(0.0);
-    float span = tMax - kNear;
-
-    for (int i = 0; i < kSteps; ++i) {
-        float u0 = (float(i) + jitter) * invSteps;
-        float u1 = (float(i) + 1.0 + jitter) * invSteps;
-        float t0 = kNear + span * u0 * u0;
-        float t1 = kNear + span * u1 * u1;
-        float ds = t1 - t0;
-        float t = 0.5 * (t0 + t1);
-        vec3 p = uCameraPos + rayDir * t;
-
-        vec3 Lsum = vec3(0.0);
-        for (int l = 0; l < 2; ++l) {
-            vec3 toLight = uLightPos[l] - p;
-            float d = length(toLight);
-            if (d > uLightRange[l]) continue;
-            vec3 lightToPoint = -toLight / d;               // propagation direction
-            float cosCone = dot(uLightDir[l], lightToPoint);
-            float spot = smoothstep(uLightCosOuter[l], uLightCosInner[l], cosCone);
-            if (spot <= 0.0) continue;
-            float vis = (uShadowsOn != 0) ? shadowVisibility(l, p) : 1.0;
-            if (vis <= 0.0) continue;
-            // Phase: angle between the view ray and the light propagation direction.
-            float cosT = dot(rayDir, lightToPoint);
-            float phase = tthg(cosT);
-            vec3 Tlight = exp(-uSigmaT * d);
-            float dAtt = max(d, kLampRadius);
-            Lsum += uLightColor[l] * (spot * vis / (dAtt * dAtt)) * Tlight * phase;
+    vec3 inscatter = vec3(0.0);
+    if (tMax > kStartDistance * 1.05) {
+        float jitter = blueNoiseDither(gl_FragCoord.xy, uFrameIndex);
+        float logRatio = log(tMax / kStartDistance);
+        for (int s = 0; s < FOG_STEPS; ++s) {
+            float u = (float(s) + jitter) / float(FOG_STEPS);
+            float t = kStartDistance * exp(logRatio * u);
+            float dt = t * logRatio / float(FOG_STEPS);
+            vec3 P = uCameraPos + rd * t;
+            for (int i = 0; i < MAX_LIGHTS; ++i) {
+                if (uLightColor[i].w < 0.5) continue;
+                vec3 toLight;
+                float lightDist;
+                vec3 E = lightIrradiance(i, P, toLight, lightDist);
+                if (max(E.r, max(E.g, E.b)) < 1e-7) continue;
+                float visible = shadowSimple(i, P);
+                if (visible <= 0.0) continue;
+                // Light travels along -toLight and is deflected toward the lens along -rd.
+                float phase = waterPhase(dot(toLight, rd));
+                inscatter += E * waterTransmittance(lightDist + t) * (visible * phase * dt);
+            }
         }
-
-        scatter += trans * uSigmaS * Lsum * ds;
-        trans *= exp(-uSigmaT * ds);
-        if (max(trans.r, max(trans.g, trans.b)) < 1.5e-3) break;
     }
-
-    scatter *= uScatterScale;
-    float tLum = dot(trans, vec3(0.2126, 0.7152, 0.0722));
-    fragColor = vec4(scatter, tLum);
+    oFog = vec4(inscatter * uScatter, tMax);
 }
