@@ -1,0 +1,6 @@
+[submodule "titanic/third_party/glm"]
+	path = titanic/third_party/glm
+	url = https://github.com/g-truc/glm.git
+[submodule "titanic/third_party/imgui"]
+	path = titanic/third_party/imgui
+	url = https://github.com/ocornut/imgui.git

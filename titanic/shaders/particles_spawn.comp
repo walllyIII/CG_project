@@ -1,0 +1,34 @@
+#version 460 core
+// =============================================================================
+// particles_spawn.comp - copies this frame's CPU staging burst into the persistent
+// particle ring buffer. One invocation per new particle; the CPU supplies the ring
+// base so no atomics are needed.
+// =============================================================================
+layout(local_size_x = 64) in;
+
+struct Particle {
+    vec4 posLife;   // xyz world position, w remaining life
+    vec4 velSize;   // xyz velocity, w size (m)
+    vec4 misc;      // x class, y seed, z alpha scale, w initial life
+};
+struct Spawn {
+    vec4 posType;   // xyz position, w class
+    vec4 velSize;   // xyz velocity, w size
+    vec4 extra;     // x life, y seed, z alpha, w initial life
+};
+layout(std430, binding = 0) buffer ParticleBuffer { Particle particles[]; };
+layout(std430, binding = 1) readonly buffer SpawnBuffer { Spawn spawns[]; };
+
+uniform int uSpawnCount;
+uniform uint uSpawnBase;
+uniform uint uMaxParticles;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= uint(uSpawnCount)) return;
+    Spawn s = spawns[i];
+    uint idx = (uSpawnBase + i) % uMaxParticles;
+    particles[idx].posLife = vec4(s.posType.xyz, s.extra.x);
+    particles[idx].velSize = vec4(s.velSize.xyz, s.velSize.w);
+    particles[idx].misc = vec4(s.posType.w, s.extra.y, s.extra.z, s.extra.w);
+}

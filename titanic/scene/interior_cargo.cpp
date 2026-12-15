@@ -1,0 +1,961 @@
+﻿#include "scene/interior_cargo.hpp"
+#include "scene/geo.hpp"
+#include "scene/hull.hpp"
+#include "engine/log.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <utility>
+#include <vector>
+
+namespace interior_cargo {
+namespace {
+
+using namespace hull::shape;
+
+constexpr float kZ0w = kZ0;
+constexpr float kS0 = 40.0f;
+constexpr float kS1 = 60.0f;
+constexpr float kFloorY = -2.20f;
+constexpr float kXWall = 5.50f;
+constexpr float kHatchS = 48.9f;
+constexpr float kHoleX = 2.695f;
+constexpr float kHoleS0 = kHatchS - 2.095f;
+constexpr float kHoleS1 = kHatchS + 2.095f;
+constexpr float kDeg = 0.01745329252f;
+constexpr float kSiltTop = kFloorY + 0.11f;
+
+float wellDeckSurface(float s, float x) {
+    const float half = std::max(0.05f, halfWidthAt(s, wellFloor(s)) - 0.16f);
+    const float u = std::min(1.0f, std::abs(x) / half);
+    return wellFloor(s) + 0.18f * (1.0f - u * u);
+}
+float ceilY(float s, float x) { return wellDeckSurface(s, x) - 0.10f; }
+float wallTopY(float s) { return ceilY(s, kXWall); }
+float wallHalf(float s, float y) {
+    return std::max(2.35f, std::min(kXWall, halfWidthAt(s, y) - 0.20f));
+}
+float floorHalf(float s) { return wallHalf(s, kFloorY); }
+glm::vec3 wallPoint(float s, float y, float side) {
+    return glm::vec3(side * wallHalf(s, y), y, kZ0w + s);
+}
+
+float rustWear(const glm::vec3& p, float base) {
+    const float a = geo::fbm2(p.x * 0.55f + 11.0f, p.z * 0.55f - 5.0f, 3);
+    const float b = geo::fbm2(p.y * 0.90f + 3.0f, p.z * 0.75f + 21.0f, 2);
+    return clamp01(base + 0.55f * (a - 0.42f) + 0.20f * (b - 0.5f));
+}
+inline float hashf(int i, float salt) { return geo::hash1((float)i * 1.37f + salt); }
+inline Vertex vtx(const glm::vec3& p, const glm::vec3& n, const glm::vec2& uv, float wear) {
+    return geo::vertex(p, n, uv, clamp01(wear));
+}
+
+struct Sheet {
+    int nu = 0, nv = 0;
+    std::vector<glm::vec3> p, n;
+    std::vector<float> w;
+    std::vector<uint8_t> keep;
+};
+
+template <typename PosFn, typename WearFn>
+Sheet makeSheet(int nu, int nv, PosFn pos, WearFn wear) {
+    Sheet s;
+    s.nu = nu;
+    s.nv = nv;
+    const int stride = nu + 1;
+    const size_t count = (size_t)stride * (size_t)(nv + 1);
+    s.p.resize(count);
+    s.n.assign(count, glm::vec3(0.0f, 1.0f, 0.0f));
+    s.w.resize(count);
+    for (int j = 0; j <= nv; ++j) {
+        for (int i = 0; i <= nu; ++i) {
+            const size_t k = (size_t)j * (size_t)stride + (size_t)i;
+            s.p[k] = pos((float)i / (float)nu, (float)j / (float)nv);
+            s.w[k] = clamp01(wear((float)i / (float)nu, (float)j / (float)nv));
+        }
+    }
+    for (int j = 0; j <= nv; ++j) {
+        for (int i = 0; i <= nu; ++i) {
+            const int im = std::max(i - 1, 0), ip = std::min(i + 1, nu);
+            const int jm = std::max(j - 1, 0), jp = std::min(j + 1, nv);
+            const glm::vec3 du = s.p[(size_t)j * stride + ip] - s.p[(size_t)j * stride + im];
+            const glm::vec3 dv = s.p[(size_t)jp * stride + i] - s.p[(size_t)jm * stride + i];
+            const glm::vec3 nn = glm::cross(du, dv);
+            const float len = glm::length(nn);
+            s.n[(size_t)j * stride + i] = len > 1e-9f ? nn / len : glm::vec3(0.0f, 1.0f, 0.0f);
+        }
+    }
+    return s;
+}
+
+void emitSheet(MeshData& m, const Sheet& s) {
+    const int stride = s.nu + 1;
+    for (int j = 0; j < s.nv; ++j) {
+        for (int i = 0; i < s.nu; ++i) {
+            if (!s.keep.empty() && s.keep[(size_t)j * (size_t)s.nu + (size_t)i] == 0) continue;
+            const int k0 = j * stride + i, k1 = k0 + 1, k2 = k0 + stride + 1, k3 = k0 + stride;
+            const glm::vec2 uv0((float)i / s.nu, (float)j / s.nv);
+            const glm::vec2 uv1((float)(i + 1) / s.nu, (float)j / s.nv);
+            const glm::vec2 uv2((float)(i + 1) / s.nu, (float)(j + 1) / s.nv);
+            const glm::vec2 uv3((float)i / s.nu, (float)(j + 1) / s.nv);
+            const Vertex a = vtx(s.p[k0], s.n[k0], uv0, s.w[k0]);
+            const Vertex b = vtx(s.p[k1], s.n[k1], uv1, s.w[k1]);
+            const Vertex c = vtx(s.p[k2], s.n[k2], uv2, s.w[k2]);
+            const Vertex d = vtx(s.p[k3], s.n[k3], uv3, s.w[k3]);
+            geo::quadFacing(m, a, b, c, d, s.n[k0] + s.n[k1] + s.n[k2] + s.n[k3]);
+        }
+    }
+}
+
+std::vector<int> boundaryLoop(int nu, int nv) {
+    std::vector<int> loop;
+    const int stride = nu + 1;
+    for (int i = 0; i <= nu; ++i) loop.push_back(i);
+    for (int j = 1; j <= nv; ++j) loop.push_back(j * stride + nu);
+    for (int i = nu - 1; i >= 0; --i) loop.push_back(nv * stride + i);
+    for (int j = nv - 1; j >= 1; --j) loop.push_back(j * stride);
+    return loop;
+}
+
+void emitSlab(MeshData& m, const Sheet& top, float thickness, float kindTop) {
+    m.kind = kindTop;
+    emitSheet(m, top);
+    Sheet bot = top;
+    for (size_t k = 0; k < top.p.size(); ++k) {
+        bot.p[k] = top.p[k] - top.n[k] * thickness;
+        bot.n[k] = -top.n[k];
+    }
+    m.kind = surface_kind::kSteel;
+    emitSheet(m, bot);
+    glm::vec3 centre(0.0f);
+    for (const glm::vec3& p : top.p) centre += p;
+    centre /= (float)top.p.size();
+    const std::vector<int> loop = boundaryLoop(top.nu, top.nv);
+    for (size_t k = 0; k < loop.size(); ++k) {
+        const int i0 = loop[k], i1 = loop[(k + 1) % loop.size()];
+        const glm::vec3 A = top.p[i0], B = top.p[i1];
+        const glm::vec3 nA = top.n[i0], nB = top.n[i1];
+        glm::vec3 out = glm::cross(glm::normalize(nA + nB), B - A);
+        if (glm::dot(out, 0.5f * (A + B) - centre) < 0.0f) out = -out;
+        const float len = glm::length(out);
+        if (len < 1e-8f) continue;
+        out /= len;
+        const glm::vec3 Ab = A - nA * thickness, Bb = B - nB * thickness;
+        const float w = 0.5f * (top.w[i0] + top.w[i1]);
+        geo::quadFacing(m, vtx(A, out, glm::vec2(A.x, A.z), w), vtx(B, out, glm::vec2(B.x, B.z), w),
+                        vtx(Bb, out, glm::vec2(Bb.x, Bb.z), w), vtx(Ab, out, glm::vec2(Ab.x, Ab.z), w), out);
+    }
+}
+
+void addTBar(MeshData& m, const std::vector<glm::vec3>& path, const std::vector<glm::vec3>& inward, float depth,
+             float flangeHalf, float wear) {
+    const int n = (int)path.size();
+    if (n < 2) return;
+    m.kind = surface_kind::kSteel;
+    const Sheet web = makeSheet(1, n - 1, [&](float u, float v) {
+        const int i = (int)std::lround(v * (float)(n - 1));
+        return path[(size_t)i] + inward[(size_t)i] * (depth * u);
+    }, [&](float u, float v) {
+        return wear + 0.15f * hashf((int)(v * 17.0f), 3.0f) + 0.1f * u;
+    });
+    emitSheet(m, web);
+    const Sheet fl = makeSheet(1, n - 1, [&](float u, float v) {
+        const int i = (int)std::lround(v * (float)(n - 1));
+        const int im = std::max(i - 1, 0), ip = std::min(i + 1, n - 1);
+        glm::vec3 tang = path[(size_t)ip] - path[(size_t)im];
+        if (glm::dot(tang, tang) < 1e-10f) tang = glm::vec3(0.0f, 1.0f, 0.0f);
+        tang = glm::normalize(tang);
+        glm::vec3 side = glm::cross(inward[(size_t)i], tang);
+        const float len = glm::length(side);
+        side = len > 1e-6f ? side / len : glm::vec3(1.0f, 0.0f, 0.0f);
+        return path[(size_t)i] + inward[(size_t)i] * depth + side * ((u * 2.0f - 1.0f) * flangeHalf);
+    }, [&](float, float v) { return wear + 0.1f; });
+    emitSheet(m, fl);
+}
+
+geo::Frame upright(const glm::vec3& origin, float yaw = 0.0f) {
+    geo::Frame f;
+    f.o = origin;
+    f.x = glm::vec3(std::cos(yaw), 0.0f, -std::sin(yaw));
+    f.y = glm::vec3(0.0f, 1.0f, 0.0f);
+    f.z = glm::vec3(std::sin(yaw), 0.0f, std::cos(yaw));
+    return f;
+}
+
+geo::Frame tiltedFrame(const glm::vec3& origin, float yawDeg, float rollDeg, float pitchDeg) {
+    const float y = yawDeg * kDeg, r = rollDeg * kDeg, pt = pitchDeg * kDeg;
+    const glm::vec3 ex(std::cos(y), 0.0f, -std::sin(y));
+    const glm::vec3 ey(0.0f, 1.0f, 0.0f);
+    geo::Frame f;
+    f.o = origin;
+    f.x = ex * std::cos(r) + ey * std::sin(r);
+    f.y = ey * std::cos(r) - ex * std::sin(r);
+    f.z = glm::cross(f.x, f.y);
+    const glm::vec3 ny = f.y * std::cos(pt) + f.z * std::sin(pt);
+    const glm::vec3 nz = f.z * std::cos(pt) - f.y * std::sin(pt);
+    f.y = ny;
+    f.z = nz;
+    return f;
+}
+
+// ===========================================================================
+// the room shell: floor, walls, bulkheads, ceiling with the hatch hole
+// ===========================================================================
+void buildFloor(MeshData& m) {
+    m.kind = surface_kind::kSteel;
+    const Sheet floor = makeSheet(26, 14, [&](float u, float v) {
+        const float s = kS0 + (kS1 - kS0) * u;
+        const float wf = floorHalf(s);
+        const float x = (-1.0f + 2.0f * v) * wf;
+        const float q = std::abs(x) / std::max(0.01f, wf);
+        const float dish = 0.12f * (1.0f - q * q);
+        const float buckle = 0.07f * (geo::fbm2(s * 0.33f + 4.0f, x * 0.33f, 2) - 0.5f) * (1.0f - q * q);
+        return glm::vec3(x, kFloorY - dish + buckle, kZ0w + s);
+    }, [&](float u, float v) {
+        const float s = kS0 + (kS1 - kS0) * u;
+        return rustWear(glm::vec3((-1.0f + 2.0f * v) * 5.0f, kFloorY, kZ0w + s), 0.32f + 0.18f * v);
+    });
+    emitSheet(m, floor);
+
+    m.kind = surface_kind::kDeck;
+    const Sheet silt = makeSheet(32, 16, [&](float u, float v) {
+        const float s = kS0 + 0.08f + (kS1 - kS0 - 0.16f) * u;
+        const float wf = floorHalf(s) - 0.03f;
+        const float x = (-1.0f + 2.0f * v) * wf;
+        const float q = std::abs(x) / std::max(0.01f, wf);
+        const float n = geo::fbm2(s * 0.55f + 3.0f, x * 0.55f - 7.0f, 4);
+        const float n2 = geo::fbm2(s * 1.9f, x * 2.1f + 5.0f, 2);
+        const float bank = 0.14f * q * q;   // drifts thicken against the bilge
+        return glm::vec3(x, kSiltTop + bank + 0.075f * (n - 0.42f) + 0.020f * (n2 - 0.5f), kZ0w + s);
+    }, [&](float u, float v) { return 0.35f + 0.3f * geo::fbm2(u * 17.0f, v * 13.0f, 2); });
+    emitSheet(m, silt);
+}
+
+void addWallNiche(MeshData& m, float sd, int iu0, int iu1, int iv0, int iv1, float nu, float nv, float depth) {
+    // wall hole rim in world space (the wall is nearly vertical in this height band)
+    auto rim = [&](int iu, int iv) {
+        const float s = kS0 + (kS1 - kS0) * (float)iu / nu;
+        const float y = kFloorY + (wallTopY(s) - kFloorY) * (float)iv / nv;
+        return wallPoint(s, y, sd);
+    };
+    const glm::vec3 out(sd, 0.0f, 0.0f);
+    auto quadSide = [&](int ia, int ja, int ib, int jb, const glm::vec3& nrm) {
+        const glm::vec3 a = rim(ia, ja), b = rim(ib, jb);
+        const glm::vec3 ab = a + out * depth, bb = b + out * depth;
+        geo::quadFacing(m, vtx(a, nrm, glm::vec2(0.0f, 0.0f), 0.5f), vtx(b, nrm, glm::vec2(1.0f, 0.0f), 0.5f),
+                        vtx(bb, nrm, glm::vec2(1.0f, 1.0f), 0.4f), vtx(ab, nrm, glm::vec2(0.0f, 1.0f), 0.4f), nrm);
+    };
+    quadSide(iu0, iv0, iu1, iv0, glm::vec3(0.0f, 1.0f, 0.0f));
+    quadSide(iu1, iv1, iu0, iv1, glm::vec3(0.0f, -1.0f, 0.0f));
+    quadSide(iu0, iv1, iu0, iv0, out * -1.0f);
+    quadSide(iu1, iv0, iu1, iv1, out * -1.0f);
+    m.kind = surface_kind::kVoid;
+    const Sheet back = makeSheet(2, 2, [&](float u, float v) {
+        const glm::vec3 a = rim(iu0, iv0), b = rim(iu1, iv0), c = rim(iu1, iv1), d = rim(iu0, iv1);
+        const glm::vec3 p = glm::mix(glm::mix(a, b, u), glm::mix(d, c, u), v);
+        return p + out * depth;
+    }, [](float, float) { return 0.0f; });
+    emitSheet(m, back);
+    m.kind = surface_kind::kSteel;
+    // torn lip all around the opening
+    for (int i = iu0; i <= iu1; ++i) {
+        if (hashf(i, 3.0f) < 0.4f) continue;
+        const glm::vec3 a = rim(i, iv0);
+        geo::triFacing(m, vtx(a, -out, glm::vec2(0.0f), 0.7f),
+                       vtx(a + glm::vec3(0.0f, -0.25f, 0.12f), -out, glm::vec2(1.0f), 0.7f),
+                       vtx(a + glm::vec3(sd * 0.05f, -0.10f, 0.22f), -out, glm::vec2(0.5f, 1.0f), 0.8f), -out);
+    }
+}
+
+void buildWalls(MeshData& m) {
+    m.kind = surface_kind::kSteel;
+    for (int side = -1; side <= 1; side += 2) {
+        const float sd = (float)side;
+        Sheet wall = makeSheet(26, 18, [&](float u, float v) {
+            const float s = kS0 + (kS1 - kS0) * u;
+            const float y = kFloorY + (wallTopY(s) - kFloorY) * v;
+            return wallPoint(s, y, sd);
+        }, [&](float u, float v) {
+            const float s = kS0 + (kS1 - kS0) * u;
+            const float y = kFloorY + 11.0f * v;
+            return rustWear(glm::vec3(sd * 5.5f, y, kZ0w + s), 0.30f + 0.20f * v + 0.15f * hashf(side, 2.0f));
+        });
+        // one torn, dark-backed niche per side wall
+        const int iu0 = side > 0 ? 17 : 4, iu1 = iu0 + 3;
+        const int iv0 = side > 0 ? 5 : 3, iv1 = iv0 + 2;
+        wall.keep.assign((size_t)wall.nu * (size_t)wall.nv, 1);
+        for (int j = iv0; j < iv1; ++j)
+            for (int i = iu0; i < iu1; ++i)
+                wall.keep[(size_t)j * (size_t)wall.nu + (size_t)i] = 0;
+        emitSheet(m, wall);
+        addWallNiche(m, sd, iu0, iu1, iv0, iv1, (float)wall.nu, (float)wall.nv, 0.85f);
+    }
+}
+
+void buildBulkhead(MeshData& m, float sEnd, int facing, bool withNiche) {
+    const float topGuess = ceilY(sEnd, 0.0f);
+    auto pos = [&](float u, float v) {
+        float x = (-1.0f + 2.0f * u) * kXWall;
+        float y = kFloorY + (topGuess - kFloorY) * v;
+        for (int it = 0; it < 2; ++it) {
+            x = (-1.0f + 2.0f * u) * wallHalf(sEnd, y);
+            y = kFloorY + (ceilY(sEnd, x) - kFloorY) * v;
+        }
+        return glm::vec3(x, y, kZ0w + sEnd + 0.001f * (float)facing);
+    };
+    m.kind = surface_kind::kSteel;
+    Sheet bh = makeSheet(24, 18, pos, [&](float u, float v) {
+        return rustWear(glm::vec3((-1.0f + 2.0f * u) * 5.0f, kFloorY + 11.0f * v, kZ0w + sEnd), 0.32f + 0.2f * v);
+    });
+    if (withNiche) {
+        bh.keep.assign((size_t)bh.nu * (size_t)bh.nv, 1);
+        for (int j = 0; j < bh.nv; ++j)
+            for (int i = 0; i < bh.nu; ++i) {
+                const float u = ((float)i + 0.5f) / bh.nu, v = ((float)j + 0.5f) / bh.nv;
+                if (u > 0.26f && u < 0.44f && v > 0.24f && v < 0.42f) bh.keep[(size_t)j * bh.nu + i] = 0;
+            }
+    }
+    emitSheet(m, bh);
+    if (!withNiche) return;
+
+    const int i0 = (int)std::lround(0.26f * (float)bh.nu), i1 = (int)std::lround(0.44f * (float)bh.nu);
+    const int j0 = (int)std::lround(0.24f * (float)bh.nv), j1 = (int)std::lround(0.42f * (float)bh.nv);
+    const float zFront = kZ0w + sEnd;
+    const float zBack = zFront - 0.85f;
+    auto rim = [&](int i, int j) {
+        const glm::vec3 p = pos((float)i / (float)bh.nu, (float)j / (float)bh.nv);
+        return glm::vec3(p.x, p.y, zFront);
+    };
+    const int nU = i1 - i0, nV = j1 - j0;
+    if (nU < 1 || nV < 1) return;
+    auto rimQuad = [&](int ia, int ja, int ib, int jb, const glm::vec3& out) {
+        const glm::vec3 a = rim(ia, ja), b = rim(ib, jb);
+        geo::quadFacing(m, vtx(a, out, glm::vec2(0.0f, 0.0f), 0.5f), vtx(b, out, glm::vec2(1.0f, 0.0f), 0.5f),
+                        vtx(glm::vec3(b.x, b.y, zBack), out, glm::vec2(1.0f, 1.0f), 0.4f),
+                        vtx(glm::vec3(a.x, a.y, zBack), out, glm::vec2(0.0f, 1.0f), 0.4f), out);
+    };
+    rimQuad(i0, j0, i1, j0, glm::vec3(0.0f, 1.0f, 0.0f));
+    rimQuad(i1, j1, i0, j1, glm::vec3(0.0f, -1.0f, 0.0f));
+    rimQuad(i0, j1, i0, j0, glm::vec3(1.0f, 0.0f, 0.0f));
+    rimQuad(i1, j0, i1, j1, glm::vec3(-1.0f, 0.0f, 0.0f));
+    m.kind = surface_kind::kVoid;
+    const Sheet back = makeSheet(3, 3, [&](float u, float v) {
+        const glm::vec3 a = rim(i0, j0), b = rim(i1, j0), c = rim(i1, j1), d = rim(i0, j1);
+        const glm::vec3 p0 = glm::mix(a, b, u), p1 = glm::mix(d, c, u);
+        const glm::vec3 p = glm::mix(p0, p1, v);
+        return glm::vec3(p.x, p.y, zBack);
+    }, [](float, float) { return 0.0f; });
+    emitSheet(m, back);
+    m.kind = surface_kind::kSteel;
+    for (int k = 0; k <= nU; ++k) {
+        if (hashf(k, 3.0f) < 0.45f) continue;
+        const glm::vec3 a = rim(i0 + k, j0);
+        geo::triFacing(m, vtx(a, glm::vec3(0.0f, 0.0f, 1.0f), glm::vec2(0.0f), 0.7f),
+                       vtx(a + glm::vec3(0.0f, -0.22f, 0.10f), glm::vec3(0.0f, 0.0f, 1.0f), glm::vec2(1.0f), 0.7f),
+                       vtx(a + glm::vec3(0.30f * hashf(k, 5.0f) - 0.15f, -0.10f, 0.16f),
+                           glm::vec3(0.0f, 0.0f, 1.0f), glm::vec2(0.5f, 1.0f), 0.8f),
+                       glm::vec3(0.0f, 0.0f, 1.0f));
+    }
+}
+
+void buildCeiling(MeshData& m) {
+    std::vector<float> ss, xs;
+    const int nS = 22, nX = 14;
+    for (int j = 0; j <= nS; ++j) ss.push_back(kS0 + (kS1 - kS0) * (float)j / (float)nS);
+    ss.push_back(kHoleS0);
+    ss.push_back(kHoleS1);
+    std::sort(ss.begin(), ss.end());
+    for (int i = 0; i <= nX; ++i) xs.push_back(-kXWall + 2.0f * kXWall * (float)i / (float)nX);
+    xs.push_back(-kHoleX);
+    xs.push_back(kHoleX);
+    std::sort(xs.begin(), xs.end());
+    ss.erase(std::unique(ss.begin(), ss.end(), [](float a, float b) { return std::abs(a - b) < 1e-4f; }), ss.end());
+    xs.erase(std::unique(xs.begin(), xs.end(), [](float a, float b) { return std::abs(a - b) < 1e-4f; }), xs.end());
+
+    const int nu = (int)xs.size() - 1, nv = (int)ss.size() - 1;
+    m.kind = surface_kind::kSteel;
+    Sheet ceil = makeSheet(nu, nv, [&](float u, float v) {
+        const float x = xs[(size_t)std::lround(u * (float)nu)];
+        const float s = ss[(size_t)std::lround(v * (float)nv)];
+        return glm::vec3(x, ceilY(s, x), kZ0w + s);
+    }, [&](float u, float v) {
+        const float x = xs[(size_t)std::lround(u * (float)nu)];
+        const float s = ss[(size_t)std::lround(v * (float)nv)];
+        return rustWear(glm::vec3(x, 9.0f, kZ0w + s), 0.30f + 0.1f * hashf((int)s, 1.0f));
+    });
+    ceil.keep.assign((size_t)nu * (size_t)nv, 1);
+    for (int j = 0; j < nv; ++j)
+        for (int i = 0; i < nu; ++i) {
+            const float x0 = xs[(size_t)i], x1 = xs[(size_t)i + 1];
+            const float s0 = ss[(size_t)j], s1 = ss[(size_t)j + 1];
+            if (s0 >= kHoleS0 - 1e-4f && s1 <= kHoleS1 + 1e-4f && x0 >= -kHoleX - 1e-4f && x1 <= kHoleX + 1e-4f)
+                ceil.keep[(size_t)j * nu + i] = 0;
+        }
+    emitSheet(m, ceil);
+}
+
+// ===========================================================================
+// structure: frames, stringers, deck beams, hatch girders, pillars
+// ===========================================================================
+void buildStiffeners(MeshData& m) {
+    m.kind = surface_kind::kSteel;
+    for (int side = -1; side <= 1; side += 2) {
+        const float sd = (float)side;
+        for (int f = 0; f <= 16; ++f) {
+            const float s = kS0 + 0.55f + 1.2f * (float)f;
+            if (s > kS1 - 0.3f) break;
+            const int n = 20;
+            std::vector<glm::vec3> path, inward;
+            for (int i = 0; i <= n; ++i) {
+                const float t = (float)i / (float)n;
+                const float y = kFloorY + 0.15f + (wallTopY(s) - 0.25f - (kFloorY + 0.15f)) * t;
+                path.push_back(wallPoint(s, y, sd));
+                inward.push_back(glm::normalize(glm::vec3(-sd, 0.0f, 0.0f) + glm::vec3(0.0f, -0.10f, 0.0f)));
+            }
+            addTBar(m, path, inward, 0.22f, 0.10f, rustWear(path[10], 0.34f));
+        }
+        const float levels[5] = {-1.15f, 1.15f, 3.45f, 5.75f, 8.05f};
+        for (int l = 0; l < 5; ++l) {
+            const int n = 20;
+            std::vector<glm::vec3> path, inward;
+            for (int i = 0; i <= n; ++i) {
+                const float s = kS0 + 0.15f + (kS1 - kS0 - 0.30f) * (float)i / (float)n;
+                path.push_back(wallPoint(s, levels[l], sd));
+                inward.push_back(glm::vec3(-sd, 0.0f, 0.0f));
+            }
+            addTBar(m, path, inward, 0.18f, 0.075f, rustWear(path[10], 0.30f));
+        }
+        for (int h = 0; h < 4; ++h) {
+            const float y = -0.2f + 2.4f * (float)h;
+            if (y > wallTopY(kS1) - 0.3f) continue;
+            std::vector<glm::vec3> path;
+            for (int i = 0; i <= 18; ++i) {
+                const float s = kS0 + 0.2f + (kS1 - kS0 - 0.4f) * (float)i / 18.0f;
+                path.push_back(wallPoint(s, y, sd) + glm::vec3(-sd * 0.035f, 0.0f, 0.0f));
+            }
+            geo::tube(m, path, 0.030f, 5, 0.45f, false);
+        }
+        for (int v = 1; v <= 7; ++v) {
+            const float s = kS0 + 2.5f * (float)v;
+            if (s > kS1 - 0.5f) break;
+            std::vector<glm::vec3> path;
+            for (int i = 0; i <= 10; ++i) {
+                const float y = kFloorY + 0.3f + (wallTopY(s) - 0.5f - kFloorY) * (float)i / 10.0f;
+                path.push_back(wallPoint(s, y, sd) + glm::vec3(-sd * 0.03f, 0.0f, 0.0f));
+            }
+            geo::tube(m, path, 0.026f, 5, 0.5f, false);
+        }
+    }
+    for (int b = 0; b <= 20; ++b) {
+        const float s = kS0 + 0.55f + 1.05f * (float)b;
+        if (s > kS1 - 0.4f) break;
+        auto beamRun = [&](float x0, float x1) {
+            const int n = 14;
+            std::vector<glm::vec3> path, inward;
+            for (int i = 0; i <= n; ++i) {
+                const float x = x0 + (x1 - x0) * (float)i / (float)n;
+                path.push_back(glm::vec3(x, ceilY(s, x) - 0.02f, kZ0w + s));
+                inward.push_back(glm::vec3(0.0f, -1.0f, 0.0f));
+            }
+            addTBar(m, path, inward, 0.32f, 0.11f, rustWear(path[7], 0.36f));
+        };
+        const bool acrossHatch = s > kHoleS0 + 0.05f && s < kHoleS1 - 0.05f;
+        if (acrossHatch) {
+            beamRun(-kXWall + 0.1f, -kHoleX - 0.05f);
+            beamRun(kHoleX + 0.05f, kXWall - 0.1f);
+        } else {
+            beamRun(-kXWall + 0.1f, kXWall - 0.1f);
+        }
+    }
+    auto girder = [&](const glm::vec3& a, const glm::vec3& b) {
+        std::vector<glm::vec3> path, inward;
+        const int n = 10;
+        for (int i = 0; i <= n; ++i) {
+            const glm::vec3 p = glm::mix(a, b, (float)i / (float)n);
+            path.push_back(glm::vec3(p.x, ceilY(p.z - kZ0w, p.x) - 0.01f, p.z));
+            inward.push_back(glm::vec3(0.0f, -1.0f, 0.0f));
+        }
+        addTBar(m, path, inward, 0.55f, 0.10f, 0.42f);
+    };
+    const float z0 = kZ0w + kHoleS0, z1 = kZ0w + kHoleS1;
+    girder(glm::vec3(-kHoleX, 0.0f, z0), glm::vec3(kHoleX, 0.0f, z0));
+    girder(glm::vec3(-kHoleX, 0.0f, z1), glm::vec3(kHoleX, 0.0f, z1));
+    girder(glm::vec3(-kHoleX, 0.0f, z0), glm::vec3(-kHoleX, 0.0f, z1));
+    girder(glm::vec3(kHoleX, 0.0f, z0), glm::vec3(kHoleX, 0.0f, z1));
+
+    for (int end = 0; end < 2; ++end) {
+        const float s = end == 0 ? kS0 + 0.08f : kS1 - 0.08f;
+        for (int k = -4; k <= 4; ++k) {
+            const float x = 1.05f * (float)k;
+            if (std::abs(x) > kXWall - 0.4f) continue;
+            std::vector<glm::vec3> path;
+            const int n = 12;
+            for (int i = 0; i <= n; ++i) {
+                const float y = kFloorY + 0.25f + (ceilY(s, x) - 0.35f - kFloorY) * (float)i / (float)n;
+                path.push_back(glm::vec3(x, y, kZ0w + s + (end == 0 ? 0.06f : -0.06f)));
+            }
+            std::vector<glm::vec3> inward(path.size(), glm::vec3(0.0f, 0.0f, end == 0 ? 1.0f : -1.0f));
+            addTBar(m, path, inward, 0.20f, 0.09f, 0.38f);
+        }
+    }
+    const float pillars[5][3] = {{43.2f, -3.4f, 0.0f}, {43.2f, 3.4f, 0.0f}, {53.0f, -3.4f, 0.0f},
+                                 {53.0f, 3.4f, 0.0f}, {48.0f, 4.6f, 1.0f}};
+    for (const auto& p : pillars) {
+        const float s = p[0], x = p[1];
+        const bool bent = p[2] > 0.5f;
+        const glm::vec3 a(x, kFloorY + 0.05f, kZ0w + s);
+        const glm::vec3 b = bent ? glm::vec3(x - 0.35f, ceilY(s, x) - 0.35f, kZ0w + s + 0.55f)
+                                 : glm::vec3(x, ceilY(s, x) - 0.35f, kZ0w + s);
+        const glm::vec3 mid = bent ? glm::mix(a, b, 0.5f) + glm::vec3(-0.25f, 0.0f, 0.0f) : glm::mix(a, b, 0.5f);
+        geo::tube(m, {a, mid, b}, 0.17f, 8, 0.45f, false);
+        geo::cylinder(m, a + glm::vec3(0.0f, 0.02f, 0.0f), a + glm::vec3(0.0f, 0.07f, 0.0f), 0.32f, 0.30f, 8, 0.4f);
+        geo::cylinder(m, b - glm::vec3(0.0f, 0.05f, 0.0f), b, 0.28f, 0.26f, 8, 0.4f);
+    }
+}
+
+// ===========================================================================
+// hatch fittings: the cargo ladder, fallen hatch boards
+// ===========================================================================
+void buildHatch(MeshData& m) {
+    m.kind = surface_kind::kSteel;
+    const float s = kHoleS1 - 0.28f;
+    const float yTop = ceilY(s, 0.0f) - 0.05f;
+    const float yBot = kFloorY + 0.85f;
+    for (int side = -1; side <= 1; side += 2) {
+        const float x = 1.95f + 0.24f * (float)side;
+        geo::tube(m, {glm::vec3(x, yTop, kZ0w + s), glm::vec3(x, yBot, kZ0w + s)}, 0.030f, 6, 0.55f, true);
+    }
+    const int rungs = (int)((yTop - yBot) / 0.30f);
+    for (int r = 0; r <= rungs; ++r) {
+        const float y = yTop - 0.30f * (float)r;
+        geo::cylinder(m, glm::vec3(1.71f, y, kZ0w + s), glm::vec3(2.19f, y, kZ0w + s), 0.018f, 0.018f, 5, 0.6f);
+    }
+    geo::box(m, upright(glm::vec3(1.7f, yTop - 0.12f, kZ0w + s)), glm::vec3(0.0f), glm::vec3(0.05f, 0.10f, 0.05f), 0.6f);
+    geo::box(m, upright(glm::vec3(2.2f, yTop - 0.12f, kZ0w + s)), glm::vec3(0.0f), glm::vec3(0.05f, 0.10f, 0.05f), 0.6f);
+
+    const glm::vec3 boards[3][3] = {
+        {glm::vec3(-1.6f, 0.0f, 0.0f), glm::vec3(1.3f, 0.0f, 0.0f), glm::vec3(0.55f, 7.0f, 0.0f)},
+        {glm::vec3(2.4f, 0.0f, 0.0f), glm::vec3(-0.9f, 0.0f, 0.0f), glm::vec3(-0.55f, 13.0f, 0.0f)},
+        {glm::vec3(-0.7f, 0.0f, 0.0f), glm::vec3(-2.2f, 0.0f, 0.0f), glm::vec3(1.15f, 21.0f, 0.0f)},
+    };
+    for (int b = 0; b < 3; ++b) {
+        const float sB = kHatchS + boards[b][2].y;
+        const float y = kSiltTop + 0.05f + 0.03f * (float)b;
+        const geo::Frame f = upright(glm::vec3(0.5f * (boards[b][0].x + boards[b][1].x), y, kZ0w + sB),
+                                     boards[b][2].x);
+        geo::box(m, f, glm::vec3(0.0f), glm::vec3(1.35f, 0.045f, 0.42f), 0.55f);
+        geo::box(m, f, glm::vec3(0.0f, 0.06f, 0.30f), glm::vec3(1.35f, 0.05f, 0.04f), 0.6f);
+        geo::box(m, f, glm::vec3(0.0f, 0.06f, -0.30f), glm::vec3(1.35f, 0.05f, 0.04f), 0.6f);
+    }
+    {
+        geo::Frame f = tiltedFrame(glm::vec3(4.55f, kSiltTop + 0.9f, kZ0w + 46.5f), 18.0f, 0.0f, 0.0f);
+        f.y = glm::normalize(glm::vec3(-0.55f, 0.82f, 0.0f));
+        f.z = glm::normalize(glm::cross(f.x, f.y));
+        geo::box(m, f, glm::vec3(0.0f), glm::vec3(1.05f, 0.045f, 0.42f), 0.5f);
+    }
+}
+
+// ===========================================================================
+// crates
+// ===========================================================================
+void addCrate(MeshData& m, const glm::vec3& centre, float yawDeg, float rollDeg, float pitchDeg,
+              const glm::vec3& half, uint32_t seed, int state) {
+    geo::Rng rng(seed);
+    const geo::Frame f = tiltedFrame(centre, yawDeg, rollDeg, pitchDeg);
+    const float th = 0.030f;
+    auto face = [&](int axis, int sgn, int planks) {
+        const float L = (axis == 0 ? half.y : (axis == 1 ? half.x : half.x)) * 2.0f;
+        const float W = (axis == 0 ? half.z : (axis == 1 ? half.z : half.y)) * 2.0f;
+        const float halfTh = (axis == 0 ? half.x : (axis == 1 ? half.y : half.z));
+        for (int p = 0; p < planks; ++p) {
+            const float t = ((float)p + 0.5f) / (float)planks;
+            const float w = W / (float)planks - 0.016f;
+            glm::vec3 c(0.0f), h(0.0f);
+            if (axis == 0) {
+                c = glm::vec3((float)sgn * halfTh, 0.0f, -W * 0.5f + W * t);
+                h = glm::vec3(th * 0.5f, L * 0.5f - 0.02f, w * 0.5f);
+            } else if (axis == 1) {
+                c = glm::vec3(-W * 0.5f + W * t, (float)sgn * halfTh, 0.0f);
+                h = glm::vec3(w * 0.5f, th * 0.5f, L * 0.5f - 0.02f);
+            } else {
+                c = glm::vec3(-W * 0.5f + W * t, 0.0f, (float)sgn * halfTh);
+                h = glm::vec3(w * 0.5f, L * 0.5f - 0.02f, th * 0.5f);
+            }
+            geo::box(m, f, c, h, 0.45f + 0.25f * rng.next());
+        }
+    };
+    face(0, 1, 4);
+    face(0, -1, 4);
+    if (state == 1) {
+        for (int p = 0; p < 4; ++p) {
+            const float t = ((float)p + 0.5f) / 4.0f;
+            geo::box(m, f, glm::vec3(0.0f, half.y - 0.10f, -half.z + 2.0f * half.z * t),
+                     glm::vec3(half.x * 0.95f, th * 0.5f, half.z / 4.0f - 0.02f), 0.6f);
+        }
+    } else {
+        face(1, 1, 4);
+    }
+    face(1, -1, 3);
+    if (state == 2) {
+        for (int p = 0; p < 3; ++p) {
+            const float t = ((float)p + 0.5f) / 3.0f;
+            geo::box(m, f, glm::vec3(-half.x + 2.0f * half.x * t, 0.0f, half.z + 0.25f + 0.12f * rng.next()),
+                     glm::vec3(half.x / 3.0f - 0.02f, half.y * 0.5f, th * 0.5f), 0.7f);
+        }
+    } else {
+        face(2, 1, 4);
+    }
+    face(2, -1, 4);
+    for (int cx = -1; cx <= 1; cx += 2)
+        for (int cz = -1; cz <= 1; cz += 2) {
+            geo::box(m, f, glm::vec3((float)cx * half.x, 0.0f, (float)cz * half.z),
+                     glm::vec3(0.045f, half.y * 0.98f, 0.045f), 0.55f);
+        }
+    for (int st = 0; st < 2; ++st) {
+        const float yy = -half.y + 2.0f * half.y * (0.28f + 0.44f * (float)st);
+        geo::box(m, f, glm::vec3(0.0f, yy, 0.0f), glm::vec3(half.x + 0.025f, 0.026f, half.z + 0.025f), 0.62f);
+    }
+}
+
+void buildCrates(MeshData& m) {
+    m.kind = surface_kind::kSteel;
+    struct Crate {
+        float s, x, yaw, roll, pitch, hx, hy, hz, lift;
+        int state;
+    };
+    const Crate cs[] = {
+        {41.6f, -3.9f, 12.0f, 0.0f, 0.0f, 0.62f, 0.46f, 0.55f, 0.0f, 0},
+        {41.8f, -2.6f, -6.0f, 0.0f, 0.0f, 0.55f, 0.40f, 0.48f, 0.0f, 0},
+        {42.9f, -3.6f, 25.0f, 0.0f, 0.0f, 0.50f, 0.36f, 0.44f, 0.95f, 1},
+        {43.4f, -2.2f, -18.0f, 0.0f, 0.0f, 0.45f, 0.34f, 0.40f, 0.0f, 0},
+        {44.3f, -3.8f, 38.0f, 3.0f, -2.0f, 0.58f, 0.42f, 0.50f, 0.0f, 2},
+        {44.7f, -2.4f, 8.0f, 0.0f, 0.0f, 0.44f, 0.33f, 0.42f, 0.0f, 0},
+        {45.2f, 3.5f, -14.0f, 0.0f, 0.0f, 0.55f, 0.42f, 0.50f, 0.0f, 1},
+        {45.5f, 2.2f, 6.0f, 0.0f, 0.0f, 0.48f, 0.36f, 0.44f, 0.0f, 0},
+        {46.9f, 3.9f, 30.0f, 2.0f, 1.0f, 0.50f, 0.38f, 0.46f, 0.80f, 1},
+        {46.3f, 4.2f, -8.0f, 0.0f, 0.0f, 0.40f, 0.30f, 0.36f, 0.0f, 2},
+        {55.3f, -4.2f, 20.0f, 0.0f, 0.0f, 0.56f, 0.40f, 0.48f, 0.0f, 0},
+        {56.1f, -3.4f, -12.0f, 0.0f, 0.0f, 0.50f, 0.36f, 0.44f, 0.0f, 1},
+        {56.6f, -4.4f, 44.0f, 4.0f, -3.0f, 0.46f, 0.34f, 0.40f, 0.0f, 2},
+        {55.9f, 4.5f, 32.0f, 0.0f, 0.0f, 0.58f, 0.42f, 0.52f, 0.0f, 0},
+        {58.9f, 1.4f, -24.0f, 0.0f, 0.0f, 0.44f, 0.32f, 0.38f, 0.0f, 0},
+        {58.4f, 1.5f, 10.0f, 1.0f, 0.0f, 0.42f, 0.30f, 0.38f, 0.70f, 1},
+        {50.2f, -2.4f, 40.0f, 8.0f, 4.0f, 0.52f, 0.38f, 0.44f, 0.0f, 2},
+    };
+    for (const Crate& c : cs) {
+        const float y = kSiltTop + c.hy + c.lift;
+        addCrate(m, glm::vec3(c.x, y, kZ0w + c.s), c.yaw, c.roll, c.pitch, glm::vec3(c.hx, c.hy, c.hz),
+                 (uint32_t)(c.s * 37.0f + c.x * 11.0f + 7.0f), c.state);
+    }
+}
+
+// ===========================================================================
+// mail sacks
+// ===========================================================================
+void addSack(MeshData& m, const glm::vec3& centre, float yawDeg, float scale, uint32_t seed, float squash) {
+    m.kind = surface_kind::kRock;
+    const float yaw = yawDeg * kDeg;
+    geo::Rng rng(seed);
+    const glm::vec3 radii(0.50f * scale, 0.30f * scale * squash, 0.38f * scale);
+    const glm::vec3 c = centre + glm::vec3(rng.signedUnit() * 0.04f, 0.0f, rng.signedUnit() * 0.04f);
+    geo::blob(m, c, radii, 0.34f, seed, 6, 8, 0.18f + 0.12f * rng.next());
+    const glm::vec3 neck = c + glm::vec3(std::cos(yaw) * radii.x * 0.95f, radii.y * 0.15f,
+                                         -std::sin(yaw) * radii.x * 0.95f);
+    geo::cylinder(m, neck, neck + glm::vec3(std::cos(yaw) * 0.10f, 0.05f, -std::sin(yaw) * 0.10f),
+                  0.09f, 0.05f, 5, 0.5f);
+}
+
+void buildMail(MeshData& m) {
+    struct Pile {
+        float s, x;
+        int count;
+        float spreadS, spreadX;
+        uint32_t seed;
+        float layerHeight;
+    };
+    const Pile piles[] = {
+        {42.0f, -2.6f, 5, 1.5f, 0.9f, 11u, 0.30f},
+        {43.7f, -1.9f, 4, 1.2f, 0.8f, 23u, 0.28f},
+        {46.2f, -2.2f, 5, 1.6f, 0.9f, 37u, 0.30f},
+        {53.6f, 2.9f, 4, 1.2f, 0.8f, 41u, 0.26f},
+        {55.1f, 1.8f, 5, 1.5f, 0.9f, 53u, 0.28f},
+        {57.1f, -1.8f, 3, 1.0f, 0.7f, 67u, 0.24f},
+    };
+    for (const Pile& p : piles) {
+        geo::Rng rng(p.seed);
+        for (int i = 0; i < p.count; ++i) {
+            const float s = p.s + rng.signedUnit() * p.spreadS;
+            const float x = p.x + rng.signedUnit() * p.spreadX;
+            const int layer = (i < p.count - 2) ? 0 : 1;
+            const float y = kSiltTop + 0.26f + p.layerHeight * (float)layer + 0.05f * (float)layer;
+            addSack(m, glm::vec3(x, y, kZ0w + s), rng.range(0.0f, 360.0f), rng.range(0.85f, 1.15f),
+                    p.seed + (uint32_t)i * 7u, rng.range(0.85f, 1.05f));
+        }
+    }
+    for (int i = 0; i < 4; ++i) {
+        addSack(m, glm::vec3(4.35f, kSiltTop + 0.26f, kZ0w + 49.5f + 0.85f * (float)i),
+                80.0f + 17.0f * (float)i, 0.95f, 71u + (uint32_t)i, 0.95f);
+    }
+}
+
+// ===========================================================================
+// the Renault car wreck (1900s: chassis rails, wooden artillery wheels, bonnet)
+// ===========================================================================
+void addWheel(MeshData& m, const geo::Frame& f, const glm::vec3& centre, bool broken, bool flat) {
+    m.kind = surface_kind::kSteel;
+    const float r = 0.42f;
+    geo::Frame wf;
+    wf.o = centre;
+    if (flat) {
+        wf.x = f.x;
+        wf.y = f.z;
+    } else {
+        wf.x = f.y;
+        wf.y = f.z;
+    }
+    wf.z = glm::cross(wf.x, wf.y);
+    geo::ring(m, wf, r, r, 0.045f, 16, 5, 0.55f);
+    geo::ring(m, wf, r + 0.035f, r + 0.035f, 0.018f, 16, 4, 0.25f);
+    const int spokes = broken ? 5 : 10;
+    for (int i = 0; i < spokes; ++i) {
+        const float a = geo::kTwoPi * (float)i / (float)spokes + (broken ? 0.2f : 0.0f);
+        const glm::vec3 p0 = wf.o + wf.x * (std::cos(a) * 0.10f) + wf.y * (std::sin(a) * 0.10f);
+        const glm::vec3 p1 = wf.o + wf.x * (std::cos(a) * (r - 0.02f)) + wf.y * (std::sin(a) * (r - 0.02f));
+        geo::cylinder(m, p0, p1, 0.020f, 0.017f, 4, 0.45f);
+    }
+    const glm::vec3 hub = wf.o + wf.z * 0.02f;
+    geo::cylinder(m, hub - wf.z * 0.09f, hub + wf.z * 0.09f, 0.10f, 0.12f, 8, 0.5f);
+    if (broken) {
+        std::vector<glm::vec3> path;
+        for (int i = 0; i <= 8; ++i) {
+            const float a = 0.4f + 2.4f * (float)i / 8.0f;
+            path.push_back(wf.o + wf.x * (std::cos(a) * r) + wf.y * (std::sin(a) * r));
+        }
+        geo::tube(m, path, 0.035f, 5, 0.6f, true);
+    }
+}
+
+void addCar(MeshData& m) {
+    const glm::vec3 origin(0.2f, kSiltTop + 0.30f, kZ0w + 54.0f);
+    const geo::Frame f = tiltedFrame(origin, 34.0f, 3.5f, 2.5f);
+    m.kind = surface_kind::kSteel;
+    for (int side = -1; side <= 1; side += 2) {
+        geo::box(m, f, glm::vec3(0.52f * (float)side, 0.60f, 0.0f), glm::vec3(0.045f, 0.09f, 1.55f), 0.45f);
+    }
+    for (int i = -1; i <= 1; ++i) {
+        geo::box(m, f, glm::vec3(0.0f, 0.60f, 0.95f * (float)i), glm::vec3(0.55f, 0.06f, 0.05f), 0.5f);
+    }
+    geo::cylinder(m, f.point(glm::vec3(-0.72f, 0.42f, -0.95f)),
+                  f.point(glm::vec3(0.72f, 0.42f, -0.95f)), 0.035f, 0.035f, 6, 0.5f);
+    geo::cylinder(m, f.point(glm::vec3(-0.72f, 0.42f, 1.00f)),
+                  f.point(glm::vec3(0.72f, 0.42f, 1.00f)), 0.040f, 0.040f, 6, 0.5f);
+    for (int side = -1; side <= 1; side += 2) {
+        for (int ax = -1; ax <= 1; ax += 2) {
+            std::vector<glm::vec3> path;
+            for (int i = 0; i <= 6; ++i) {
+                const float t = (float)i / 6.0f;
+                const float z = (ax < 0 ? -0.95f : 1.0f) + (t - 0.5f) * 1.0f;
+                const float sag = -0.06f * std::sin(t * 3.14159f);
+                path.push_back(f.point(glm::vec3(0.52f * (float)side, 0.50f + sag, z)));
+            }
+            geo::tube(m, path, 0.028f, 4, 0.5f, false);
+        }
+    }
+    addWheel(m, f, f.point(glm::vec3(-0.70f, 0.42f, -0.95f)), true, false);
+    addWheel(m, f, f.point(glm::vec3(0.70f, 0.42f, -0.95f)), false, false);
+    addWheel(m, f, f.point(glm::vec3(0.70f, 0.42f, 1.00f)), false, false);
+    addWheel(m, f, f.point(glm::vec3(1.15f, 0.12f, 0.35f)), false, true);
+
+    geo::box(m, f, glm::vec3(0.0f, 1.00f, -1.05f), glm::vec3(0.33f, 0.26f, 0.42f), 0.42f);
+    geo::box(m, f, glm::vec3(0.0f, 1.24f, -1.05f), glm::vec3(0.26f, 0.05f, 0.44f), 0.36f);
+    for (int side = -1; side <= 1; side += 2) {
+        for (int l = 0; l < 4; ++l) {
+            geo::box(m, f, glm::vec3(0.335f * (float)side, 1.02f - 0.05f * (float)l, -1.05f),
+                     glm::vec3(0.012f, 0.012f, 0.34f), 0.5f);
+        }
+    }
+    geo::box(m, f, glm::vec3(0.0f, 0.95f, -1.50f), glm::vec3(0.34f, 0.34f, 0.05f), 0.4f);
+    for (int g = -3; g <= 3; ++g) {
+        geo::box(m, f, glm::vec3(0.085f * (float)g, 0.95f, -1.56f), glm::vec3(0.018f, 0.30f, 0.020f), 0.5f);
+    }
+    for (int side = -1; side <= 1; side += 2) {
+        const glm::vec3 lamp = f.point(glm::vec3(0.30f * (float)side, 1.30f, -1.44f));
+        geo::ring(m, upright(lamp, 90.0f), 0.11f, 0.11f, 0.022f, 10, 4, 0.5f);
+    }
+    geo::box(m, f, glm::vec3(0.0f, 0.78f, -1.10f), glm::vec3(0.22f, 0.16f, 0.30f), 0.5f);
+    geo::box(m, f, glm::vec3(0.0f, 0.78f, 0.10f), glm::vec3(0.55f, 0.08f, 0.30f), 0.5f);
+    geo::box(m, f, glm::vec3(0.0f, 1.02f, 0.38f), glm::vec3(0.55f, 0.26f, 0.06f), 0.5f);
+    geo::box(m, f, glm::vec3(0.0f, 0.78f, 0.85f), glm::vec3(0.55f, 0.08f, 0.28f), 0.5f);
+    {
+        const glm::vec3 a = f.point(glm::vec3(0.30f, 0.85f, -0.42f));
+        const glm::vec3 b = f.point(glm::vec3(0.34f, 1.18f, -0.15f));
+        geo::cylinder(m, a, b, 0.026f, 0.024f, 6, 0.5f);
+        geo::Frame wf;
+        wf.o = b;
+        wf.z = glm::normalize(b - a);
+        wf.x = glm::normalize(glm::cross(wf.z, f.y));
+        wf.y = glm::cross(wf.z, wf.x);
+        geo::ring(m, wf, 0.20f, 0.20f, 0.020f, 12, 4, 0.55f);
+        for (int sp = 0; sp < 3; ++sp) {
+            const float ang = geo::kTwoPi * (float)sp / 3.0f;
+            geo::cylinder(m, wf.o, wf.o + wf.x * (std::cos(ang) * 0.19f) + wf.y * (std::sin(ang) * 0.19f),
+                          0.012f, 0.010f, 4, 0.5f);
+        }
+    }
+    geo::box(m, f, glm::vec3(0.0f, 0.85f, 1.12f), glm::vec3(0.52f, 0.28f, 0.42f), 0.45f);
+    for (int side = -1; side <= 1; side += 2) {
+        geo::box(m, f, glm::vec3(0.78f * (float)side, 0.52f, 0.15f), glm::vec3(0.13f, 0.025f, 0.85f), 0.5f);
+        geo::box(m, f, glm::vec3(0.55f * (float)side, 1.0f, 0.55f), glm::vec3(0.020f, 0.24f, 0.30f), 0.55f);
+    }
+    for (int side = -1; side <= 1; side += 2) {
+        for (int ax = -1; ax <= 1; ax += 2) {
+            if (side < 0 && ax < 0) continue;
+            std::vector<glm::vec3> path;
+            for (int i = 0; i <= 7; ++i) {
+                const float t = (float)i / 7.0f;
+                const float a = 0.25f + 2.0f * t;
+                const float zc = ax < 0 ? -0.95f : 1.0f;
+                path.push_back(f.point(glm::vec3(0.80f * (float)side, 0.42f + std::sin(a) * 0.50f,
+                                                 zc + std::cos(a) * 0.48f)));
+            }
+            geo::tube(m, path, 0.030f, 5, 0.55f, false);
+        }
+    }
+    geo::tube(m, {f.point(glm::vec3(0.45f, 0.30f, 1.02f)), f.point(glm::vec3(0.55f, 0.24f, 1.40f)),
+                  f.point(glm::vec3(0.80f, 0.22f, 1.55f))}, 0.030f, 5, 0.5f, true);
+    {
+        const glm::vec3 c = f.point(glm::vec3(1.0f, 0.55f, 0.2f));
+        const geo::Frame df = tiltedFrame(c, 10.0f, 66.0f, 4.0f);
+        geo::box(m, df, glm::vec3(0.0f), glm::vec3(0.55f, 0.012f, 0.42f), 0.6f);
+    }
+}
+
+// ===========================================================================
+// rubble: silt mounds, coal, planks, trunks, broken crate
+// ===========================================================================
+void buildRubble(MeshData& m) {
+    geo::Rng rng(1912u);
+    // interior silt drifts: kDeck, not kSediment (the seabed kind draws abyssal burrows
+    // on a 0.62 m grid, which reads as a checkerboard inside a hold)
+    m.kind = surface_kind::kDeck;
+    struct Mound { float s, x, r, h; };
+    const Mound mounds[] = {
+        {41.0f, -4.6f, 1.9f, 0.30f}, {41.6f, 4.7f, 1.7f, 0.26f}, {44.2f, -4.8f, 1.5f, 0.24f},
+        {45.8f, 4.4f, 1.8f, 0.28f}, {49.2f, 0.6f, 2.4f, 0.22f}, {52.6f, -4.5f, 2.0f, 0.30f},
+        {54.4f, 1.4f, 2.8f, 0.26f}, {56.8f, -1.2f, 2.3f, 0.24f}, {58.8f, 4.0f, 1.8f, 0.36f},
+        {58.9f, -4.2f, 1.6f, 0.28f}, {47.4f, -4.9f, 2.2f, 0.32f}, {51.0f, 4.8f, 1.9f, 0.30f},
+    };
+    for (const Mound& md : mounds) {
+        geo::blob(m, glm::vec3(md.x, kSiltTop + md.h * 0.15f, kZ0w + md.s),
+                  glm::vec3(md.r, md.h, md.r * rng.range(0.7f, 1.3f)), 0.28f, rng.nextU32(), 6, 8, 0.0f);
+    }
+    m.kind = surface_kind::kRock;
+    for (int i = 0; i < 26; ++i) {
+        const float s = rng.range(41.0f, 59.0f);
+        const float x = rng.range(-4.6f, 4.6f);
+        const float sz = rng.range(0.05f, 0.16f);
+        geo::blob(m, glm::vec3(x, kSiltTop + sz * 0.5f, kZ0w + s),
+                  glm::vec3(sz * rng.range(0.8f, 1.3f), sz * rng.range(0.6f, 0.9f), sz * rng.range(0.8f, 1.3f)),
+                  0.4f, rng.nextU32(), 4, 6, 0.85f);
+    }
+    m.kind = surface_kind::kSteel;
+    for (int i = 0; i < 18; ++i) {
+        const float s = rng.range(41.0f, 59.0f);
+        const float x = rng.range(-4.6f, 4.6f);
+        const float len = rng.range(0.5f, 1.6f);
+        geo::Frame f = tiltedFrame(glm::vec3(x, kSiltTop + 0.03f + rng.range(0.0f, 0.10f), kZ0w + s),
+                                   rng.range(0.0f, 360.0f), rng.signedUnit() * 8.0f, rng.signedUnit() * 8.0f);
+        geo::box(m, f, glm::vec3(0.0f), glm::vec3(len * 0.5f, 0.022f, rng.range(0.08f, 0.16f)), 0.55f);
+    }
+    for (int i = 0; i < 3; ++i) {
+        geo::Frame f = tiltedFrame(glm::vec3(-3.0f + 0.9f * (float)i, kSiltTop + 0.20f, kZ0w + 51.2f + 0.7f * (float)i),
+                                   rng.range(0.0f, 360.0f), rng.signedUnit() * 10.0f, rng.signedUnit() * 6.0f);
+        geo::box(m, f, glm::vec3(0.0f), glm::vec3(0.40f, 0.17f, 0.26f), 0.6f);
+        for (int st = -1; st <= 1; st += 2) {
+            geo::box(m, f, glm::vec3(0.22f * (float)st, 0.0f, 0.0f), glm::vec3(0.025f, 0.18f, 0.27f), 0.7f);
+        }
+    }
+    {
+        const glm::vec3 c(-3.2f, kSiltTop + 0.25f, kZ0w + 47.9f);
+        for (int i = 0; i < 6; ++i) {
+            geo::Frame f = tiltedFrame(c + glm::vec3(rng.signedUnit() * 0.7f, rng.range(-0.1f, 0.35f),
+                                                     rng.signedUnit() * 0.7f),
+                                       rng.range(0.0f, 360.0f), rng.signedUnit() * 25.0f, rng.signedUnit() * 20.0f);
+            geo::box(m, f, glm::vec3(0.0f), glm::vec3(rng.range(0.35f, 0.6f), 0.025f, 0.11f), 0.6f);
+        }
+    }
+}
+
+void buildPipesAndCables(MeshData& m) {
+    m.kind = surface_kind::kSteel;
+    {
+        std::vector<glm::vec3> path;
+        for (int i = 0; i <= 12; ++i) {
+            const float s = kS0 + 0.4f + (kS1 - kS0 - 0.8f) * (float)i / 12.0f;
+            path.push_back(wallPoint(s, 6.9f, 1.0f) + glm::vec3(-0.26f, -0.05f * std::sin((float)i * 1.7f), 0.0f));
+        }
+        geo::tube(m, path, 0.085f, 6, 0.45f, false);
+    }
+    geo::tube(m, {glm::vec3(-3.6f, ceilY(44.4f, -3.6f) - 0.06f, kZ0w + 44.2f),
+                  glm::vec3(-3.5f, 8.0f, kZ0w + 44.4f), glm::vec3(-3.4f, 6.6f, kZ0w + 44.6f),
+                  glm::vec3(-3.1f, 5.6f, kZ0w + 44.7f)}, 0.075f, 6, 0.55f, true);
+    geo::tube(m, {glm::vec3(2.9f, ceilY(52.4f, 2.9f) - 0.05f, kZ0w + 52.2f),
+                  glm::vec3(2.8f, 7.4f, kZ0w + 52.4f), glm::vec3(2.6f, 6.4f, kZ0w + 52.5f)}, 0.060f, 6, 0.55f, true);
+    geo::cylinder(m, glm::vec3(-4.9f, kSiltTop, kZ0w + 41.0f),
+                  glm::vec3(-4.9f, ceilY(41.0f, -4.9f) - 0.3f, kZ0w + 41.0f), 0.14f, 0.13f, 8, 0.5f);
+    for (int k = 0; k < 3; ++k) {
+        std::vector<glm::vec3> path;
+        for (int i = 0; i <= 10; ++i) {
+            const float s = kS0 + 1.0f + (kS1 - kS0 - 2.0f) * (float)i / 10.0f;
+            const float sag = 0.25f * std::sin(3.14159f * (float)i / 10.0f);
+            path.push_back(wallPoint(s, 7.7f, -1.0f) + glm::vec3(0.22f + 0.05f * (float)k, -0.15f - sag, 0.0f));
+        }
+        geo::tube(m, path, 0.024f, 5, 0.55f, false);
+    }
+    // two cable runs that came down with the deck fittings, now draped into the hold
+    geo::tube(m, {glm::vec3(-3.9f, ceilY(42.6f, -3.9f) - 0.20f, kZ0w + 42.6f),
+                  glm::vec3(-3.2f, 6.0f, kZ0w + 43.4f), glm::vec3(-2.4f, 1.2f, kZ0w + 44.2f),
+                  glm::vec3(-1.4f, kSiltTop + 0.06f, kZ0w + 45.3f)}, 0.030f, 5, 0.5f, true);
+    geo::tube(m, {glm::vec3(4.3f, ceilY(50.4f, 4.3f) - 0.22f, kZ0w + 50.4f),
+                  glm::vec3(3.8f, 5.0f, kZ0w + 49.6f), glm::vec3(3.1f, 1.0f, kZ0w + 48.9f),
+                  glm::vec3(2.2f, kSiltTop + 0.06f, kZ0w + 48.2f)}, 0.026f, 5, 0.55f, true);
+}
+
+}  // namespace
+
+Room build() {
+    Room room;
+    MeshData& m = room.mesh;
+    m.vertices.reserve(60000);
+    m.indices.reserve(180000);
+    buildFloor(m);
+    buildWalls(m);
+    buildBulkhead(m, kS0, -1, true);
+    buildBulkhead(m, kS1, 1, false);
+    buildCeiling(m);
+    buildStiffeners(m);
+    buildHatch(m);
+    buildCrates(m);
+    buildMail(m);
+    addCar(m);
+    buildRubble(m);
+    buildPipesAndCables(m);
+
+    room.name = "forward cargo hold";
+    room.roomId = 1;
+    const float py = ceilY(kHatchS, 0.0f) + 0.005f;
+    const float z0 = kZ0w + kHoleS0, z1 = kZ0w + kHoleS1;
+    room.portal[0] = glm::vec4(-kHoleX, py, z0, 1.0f);
+    room.portal[1] = glm::vec4(kHoleX, py, z0, 1.0f);
+    room.portal[2] = glm::vec4(kHoleX, py, z1, 1.0f);
+    room.portal[3] = glm::vec4(-kHoleX, py, z1, 1.0f);
+    room.boundsMin = glm::vec3(-kXWall - 0.25f, kFloorY - 0.35f, kZ0w + kS0 - 0.15f);
+    room.boundsMax = glm::vec3(kXWall + 0.25f, ceilY(kHatchS, 0.0f) + 0.20f, kZ0w + kS1 + 0.15f);
+
+    logger::info("interior_cargo: %zu verts, %zu tris; portal y=%.3f; safe world (4.05, %.2f, %.1f)",
+                 room.mesh.vertices.size(), room.mesh.triangles(), py, kSiltTop + 0.62f, kZ0w + 58.6f);
+    return room;
+}
+
+}  // namespace interior_cargo

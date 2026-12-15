@@ -1,0 +1,40 @@
+#version 460 core
+// GPU brush for the sediment deformation heightfield (v2 M6 / 9.4).
+// The water jet writes cavities straight into the R16F image with load/store, so no CPU
+// patch has to be uploaded; the CPU mirror is kept in sync by the same math in
+// deformation::brushGpu() so collision and rendering never disagree.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(r16f) uniform image2D uHeight;    // the whole 1024^2 atlas
+
+uniform vec2 uCenter;                    // world x,z of the jet centre
+uniform float uRadius;                   // metres
+uniform float uDepth;                    // metres (max 0.40)
+uniform float uStrength;                 // 0..1
+uniform ivec2 uMinTexel;                 // lower-left texel of the affected block
+uniform ivec2 uSize;                     // block size in texels
+
+const int kResolution = 1024;
+const float kMinX = -320.0;
+const float kMinZ = -160.0;
+const float kTexelWorld = 800.0 / 1024.0;
+const float kMaxDepth = 0.40;
+
+float smoother(float t) { return t * t * (3.0 - 2.0 * t); }
+
+void main() {
+    const ivec2 local = ivec2(gl_GlobalInvocationID.xy);
+    if (local.x >= uSize.x || local.y >= uSize.y) return;
+    const ivec2 texel = uMinTexel + local;
+    if (texel.x < 0 || texel.y < 0 || texel.x >= kResolution || texel.y >= kResolution) return;
+
+    const vec2 world = vec2(kMinX + (float(texel.x) + 0.5) * kTexelWorld,
+                            kMinZ + (float(texel.y) + 0.5) * kTexelWorld);
+    const float d = length(world - uCenter) / uRadius;
+    if (d >= 1.0) return;
+
+    const float falloff = 1.0 - smoother(d);
+    const float target = min(kMaxDepth, uDepth * uStrength * falloff);
+    const float old = imageLoad(uHeight, texel).r;
+    imageStore(uHeight, texel, vec4(max(old, target), 0.0, 0.0, 0.0));
+}

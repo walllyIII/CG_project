@@ -1,0 +1,25 @@
+#pragma once
+#include <string>
+
+struct Options {
+    enum class Mode { Interactive, Capture, Record, Benchmark };
+    Mode mode = Mode::Interactive;
+    std::string outputPath;   // capture png / record directory / benchmark csv
+    int view = 1;
+    int width = 2560;         // offscreen modes: render size; interactive --windowed: window size
+    int height = 1440;
+    int seconds = 25;
+    int fps = 60;
+    int frames = 600;
+    int warmup = 120;
+    int vsync = 1;
+    bool windowed = false;    // interactive: start in a window instead of borderless fullscreen
+    float scale = 1.0f;       // interactive: render resolution = window pixels * scale
+    bool scaleGiven = false;  // false: pick the scale so the render is at most 1440 lines tall
+    bool help = false;
+};
+
+constexpr int kViewCount = 15;
+
+bool parseOptions(int argc, char** argv, Options& out, std::string& error);
+void printUsage();
