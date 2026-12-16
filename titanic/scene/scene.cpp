@@ -7,7 +7,6 @@
 #include "scene/debris.hpp"
 #include "scene/debris_field.hpp"
 #include "scene/stern.hpp"
-#include "scene/seabed.hpp"
 #include "scene/seabed_chunks.hpp"
 #include "scene/superstructure.hpp"
 #include "scene/boatdeck.hpp"
@@ -51,16 +50,12 @@ void Scene::build() {
     wreck.append(stern::build());
     const MeshData rusticleData = rusticles::build();
     const MeshData debrisData = debris::build();
-    // The W2 chunked-LOD seabed (scene/seabed_chunks.*) replaces the legacy single 512^2
-    // sheet; building/uploading the old 524k-tri mesh only to hide it wastes startup time.
-    const MeshData seabedData;
     const MeshData argusData = argonaut::build();
     const MeshData gearData = ads_gear::build();
 
     m_wreck.upload(wreck.vertices, wreck.indices);
     m_rusticles.upload(rusticleData.vertices, rusticleData.indices);
     m_debris.upload(debrisData.vertices, debrisData.indices);
-    m_seabed.upload(seabedData.vertices, seabedData.indices);
     m_argus.upload(argusData.vertices, argusData.indices);
     m_gear.upload(gearData.vertices, gearData.indices);
 
@@ -110,9 +105,7 @@ void Scene::build() {
     seabed_chunks::build();
     buildBaseItems();
 
-    m_triangles = (int)(wreck.triangles() + rusticleData.triangles() + debrisData.triangles() + seabedData.triangles() +
-                        gearData.triangles());
-    logger::info("scene built: %d triangles (%zu draw items, %zu rooms)", m_triangles, m_opaque.size(), m_rooms.size());
+    logger::info("base scene: %d triangles (%zu draw items, %zu rooms)", triangleCount(), m_opaque.size(), m_rooms.size());
     logger::info("  wreck     : %zu tris (shell + decks %zu, fittings %zu, deck gear %zu, superstructure %zu, break %zu)",
                  wreck.triangles(), hullTriangles, fittingsTriangles, deckgearTriangles, superstructureTriangles,
                  wreck.triangles() - hullTriangles - fittingsTriangles - deckgearTriangles - superstructureTriangles);
@@ -120,7 +113,6 @@ void Scene::build() {
     logger::info("  gear      : %zu tris", gearData.triangles());
     logger::info("  rusticles : %zu tris", rusticleData.triangles());
     logger::info("  debris    : %zu tris", debrisData.triangles());
-    logger::info("  seabed    : %zu tris", seabedData.triangles());
 }
 
 void Scene::buildBaseItems() {
@@ -129,12 +121,9 @@ void Scene::buildBaseItems() {
     m_pickupItems.clear();
     m_argusItem = -1;
     m_gearItem = -1;
-    m_seabedItem = -1;
     auto add = [&](const Mesh* mesh, int material, bool castShadow) {
         if (mesh && mesh->valid()) m_baseItems.push_back(DrawItem{mesh, glm::mat4(1.0f), material, castShadow});
     };
-    add(&m_seabed, material_id::kSediment, false);
-    if (add, m_baseItems.size() > 0) m_seabedItem = (int)m_baseItems.size() - 1;
     add(&m_wreck, material_id::kCorrosion, true);
     add(&m_rusticles, material_id::kCorrosion, true);
     add(&m_debris, material_id::kCorrosion, true);
@@ -158,15 +147,9 @@ void Scene::buildBaseItems() {
 
 void Scene::refreshDrawItems() {
     m_opaque = m_baseItems;
-    // Drop the legacy single-sheet seabed once the chunked LOD takes over.
-    if (seabed_chunks::ready() && m_seabedItem >= 0 && !m_opaque.empty()) {
-        const size_t idx = (size_t)m_seabedItem;
-        m_opaque[idx].mesh = nullptr;   // keep indices stable; the renderer skips null meshes
-        m_opaque[idx].castShadow = false;
-    }
     const auto& chunks = seabed_chunks::items();
-    for (const DrawItem& item : chunks) m_opaque.push_back(item);
-    for (const DrawItem& item : m_dynamicItems) m_opaque.push_back(item);
+    m_opaque.insert(m_opaque.end(), chunks.begin(), chunks.end());
+    m_dynamicStart = m_opaque.size();
 }
 
 void Scene::destroy() {
@@ -175,24 +158,28 @@ void Scene::destroy() {
     m_rooms.clear();
     m_pickupMeshes.clear();
     m_pickupInfo.clear();
-    m_dynamicItems.clear();
     m_wreck.destroy();
     m_rusticles.destroy();
     m_debris.destroy();
-    m_seabed.destroy();
     m_argus.destroy();
     m_gear.destroy();
     m_argusItem = -1;
     m_gearItem = -1;
-    m_seabedItem = -1;
+    m_dynamicStart = 0;
     m_baseItems.clear();
     m_materials.destroy();
     m_opaque.clear();
-    m_triangles = 0;
     seabed_chunks::destroy();
 }
 
-int Scene::triangleCount() const { return m_triangles; }
+int Scene::triangleCount() const {
+    // Resident draw list before frustum/portal culling, including streamed chunks.
+    int total = 0;
+    for (const auto& item : m_opaque) {
+        if (item.mesh) total += (int)(item.mesh->indexCount() / 3);
+    }
+    return total;
+}
 
 void Scene::setArgusTransform(const glm::mat4& model) {
     if (m_argusItem >= 0 && m_argusItem < (int)m_baseItems.size()) m_baseItems[(size_t)m_argusItem].model = model;
@@ -220,8 +207,8 @@ void Scene::update(const glm::vec3& focus) {
     }
 }
 void Scene::setDynamicItems(const std::vector<DrawItem>& items) {
-    m_dynamicItems = items;
-    refreshDrawItems();
+    m_opaque.resize(m_dynamicStart);
+    m_opaque.insert(m_opaque.end(), items.begin(), items.end());
 }
 
 void Scene::setPickupVisible(int index, bool visible) {

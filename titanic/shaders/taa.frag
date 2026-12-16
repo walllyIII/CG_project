@@ -22,6 +22,7 @@ uniform mat4 uViewProjNoJitter;   // current, unjittered
 uniform mat4 uPrevViewProj;       // previous frame, unjittered
 uniform vec2 uTexel;
 uniform int uMode;
+uniform bool uStationary;
 uniform int uSampleIndex;
 
 vec3 toYCoCg(vec3 c) {
@@ -91,6 +92,7 @@ void main() {
             vec3 c = toYCoCg(sanitize(texture(uCurrent, vUv + o).rgb));
             m1 += c;
             m2 += c * c;
+            if (uStationary) continue;
             float d = texture(uDepth, vUv + o).r;
             if (d < closestDepth) {
                 closestDepth = d;
@@ -102,21 +104,28 @@ void main() {
     m2 /= 9.0;
     vec3 sigma = sqrt(max(m2 - m1 * m1, vec3(0.0)));
 
-    vec2 uvD = vUv + closestOffset;
-    vec4 world = uInvViewProj * vec4(uvD * 2.0 - 1.0, closestDepth * 2.0 - 1.0, 1.0);
-    world /= world.w;
-    vec4 nowClip = uViewProjNoJitter * world;
-    vec4 prevClip = uPrevViewProj * world;
-    vec2 velocity = (nowClip.xy / nowClip.w - prevClip.xy / prevClip.w) * 0.5;
-    vec2 prevUv = vUv - velocity;
-
-    if (prevClip.w <= 0.0 || any(lessThan(prevUv, vec2(0.0))) || any(greaterThan(prevUv, vec2(1.0)))) {
-        oHistory = vec4(current, 1.0);
-        oColor = oHistory;
-        return;
+    vec2 velocity = vec2(0.0);
+    vec3 history;
+    if (uStationary) {
+        // Same unjittered matrix: Catmull-Rom at a texel centre is the texel itself.
+        history = texelFetch(uHistory, ivec2(gl_FragCoord.xy), 0).rgb;
+    } else {
+        vec2 uvD = vUv + closestOffset;
+        vec4 world = uInvViewProj * vec4(uvD * 2.0 - 1.0, closestDepth * 2.0 - 1.0, 1.0);
+        world /= world.w;
+        vec4 nowClip = uViewProjNoJitter * world;
+        vec4 prevClip = uPrevViewProj * world;
+        velocity = (nowClip.xy / nowClip.w - prevClip.xy / prevClip.w) * 0.5;
+        vec2 prevUv = vUv - velocity;
+        if (prevClip.w <= 0.0 || any(lessThan(prevUv, vec2(0.0))) || any(greaterThan(prevUv, vec2(1.0)))) {
+            oHistory = vec4(current, 1.0);
+            oColor = oHistory;
+            return;
+        }
+        history = sampleHistory(prevUv);
     }
 
-    vec3 history = toYCoCg(sanitize(sampleHistory(prevUv)));
+    history = toYCoCg(sanitize(history));
     // Variance clip toward the neighbourhood mean.
     float speed = length(velocity / uTexel);                 // pixels per frame
     float gamma = mix(1.6, 1.0, clamp(speed / 6.0, 0.0, 1.0));

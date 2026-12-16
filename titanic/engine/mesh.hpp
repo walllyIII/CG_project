@@ -41,7 +41,10 @@ public:
 
     void upload(const std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices,
                 GLenum mode = GL_TRIANGLES);
-    void draw() const;
+    // Clip-space transform includes the model matrix. Both camera and shadow
+    // passes use the same conservative bounds, with independent frusta.
+    void drawVisible(const glm::mat4& clipFromLocal) const;
+    uint64_t uploadId() const { return m_uploadId; }
     void destroy();
     uint32_t indexCount() const { return m_indexCount; }
     GLuint vao() const { return m_vao; }
@@ -49,6 +52,12 @@ public:
     GLenum mode() const { return m_mode; }
 
 private:
+    struct Bounds {
+        glm::vec3 center, extent;
+    };
+    Bounds m_bounds{};
+    std::vector<Bounds> m_batches;
+    uint64_t m_uploadId = 0;
     GLuint m_vao = 0, m_vbo = 0, m_ebo = 0;
     uint32_t m_indexCount = 0;
     GLenum m_mode = GL_TRIANGLES;

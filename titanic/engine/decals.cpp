@@ -195,7 +195,7 @@ void add(const Decal& decal) {
 // Ages the lifespan decals and fades their opacity to zero over their life; expired decals
 // are removed. Ambient decals (life = 0) never change.
 void update(float dt) {
-    if (dt <= 0.0f || g_decals.empty()) return;
+    if (dt <= 0.0f || !g_anyLifetime || g_decals.empty()) return;
     bool expired = false;
     for (size_t i = 0; i < g_decals.size(); ++i) {
         const Decal& d = g_decals[i];

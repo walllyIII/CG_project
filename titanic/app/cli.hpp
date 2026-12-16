@@ -12,6 +12,7 @@ struct Options {
     int fps = 60;
     int frames = 600;
     int warmup = 120;
+    bool benchmarkPath = false;
     int vsync = 1;
     bool windowed = false;    // interactive: start in a window instead of borderless fullscreen
     float scale = 1.0f;       // interactive: render resolution = window pixels * scale

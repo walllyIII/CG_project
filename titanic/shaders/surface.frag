@@ -485,7 +485,7 @@ void main() {
         rough = clamp(0.82 * (0.85 + 0.3 * detailRough), 0.05, 1.0);
     }
 
-    if (kind != KIND_SEDIMENT && siltMax > 0.0) {
+    if (kind != KIND_SEDIMENT && siltMax > 0.0 && Ng.y > 0.25) {
         // Marine snow settles on everything that faces up.
         float up = smoothstep(0.25, 0.85, Ng.y);
         float siltNoise = fbm3(P * 1.3 + 40.0, 3);

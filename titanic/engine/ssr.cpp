@@ -86,7 +86,6 @@ void Ssr::render(GLuint sceneColor, GLuint sceneDepth, GLuint gbuffer, const glm
     m_shader.setMat4("uViewProj", viewProj);
     m_shader.setVec3("uCameraPos", cameraPos);
     m_shader.setVec3("uCameraForward", glm::normalize(cameraForward));
-    m_shader.setVec2("uResolution", glm::vec2((float)m_width, (float)m_height));
     m_shader.setFloat("uMaxRoughness", std::max(0.02f, maxRoughness));
     m_shader.setFloat("uStrength", std::max(0.0f, strength));
     m_shader.setInt("uFrameIndex", frameIndex);

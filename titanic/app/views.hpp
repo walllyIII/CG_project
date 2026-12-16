@@ -6,7 +6,7 @@ struct ViewPose {
     glm::vec3 position{0.0f};
     float yawDeg = 180.0f;
     float pitchDeg = 0.0f;
-    float lightSeparation = 0.85f;   // lateral lamp offset from the lens (m)
+    float lightSeparation = 0.16f;   // lateral lamp offset from the lens (m)
     const char* name = "";
 };
 

@@ -13,7 +13,7 @@
 //   9 the DSV ARGONAUT overhead (proves the vehicle is visible geometry)
 namespace {
 
-constexpr float kLampsOut = 0.85f;   // lamps on their outriggers
+constexpr float kHelmetOffset = 0.16f;  // default helmet rig, B extends to 0.85 m
 constexpr float kLampsIn = 0.12f;    // lamps pulled in beside the lens (backscatter demo)
 
 ViewPose makeView(const char* name, const glm::vec3& position, const glm::vec3& aim, float lightSeparation) {
@@ -53,15 +53,15 @@ ViewPose fixedView(int index) {
             // stem, sheer, forecastle, the well-deck notch, the layered superstructure
             // bands, the boat-deck edge with davits, and the torn break at the far end.
             return makeView("silhouette 24 m", glm::vec3(12.0f, 15.0f, -22.0f), glm::vec3(0.0f, 10.5f, -2.0f),
-                            kLampsOut);
+                            kHelmetOffset);
         case 1:
             // The classic three-quarter view of the bow.
             return makeView("bow approach", glm::vec3(3.2f, 12.8f, -13.5f), glm::vec3(0.0f, 11.0f, -5.0f),
-                            kLampsOut);
+                            kHelmetOffset);
         case 2:
             // From down on the mud: the stem towering overhead, the starboard anchor in its hawse pipe.
             return makeView("stem + anchor", glm::vec3(5.5f, 7.6f, -9.5f), glm::vec3(1.2f, 9.2f, -1.0f),
-                            kLampsOut);
+                            kHelmetOffset);
         case 3:
             // Close on the starboard bower anchor. Lamps beside the lens: press B to swing them
             // out on their outriggers and watch the backscatter clear.
@@ -70,25 +70,25 @@ ViewPose fixedView(int index) {
         case 4:
             // Over the stem head, looking aft along the forecastle deck.
             return makeView("forecastle deck", glm::vec3(-2.6f, 15.6f, -9.5f), glm::vec3(0.5f, 11.6f, 7.0f),
-                            kLampsOut);
+                            kHelmetOffset);
         case 5:
             // Working range on the starboard shell plating: strakes, sidelights, rusticles.
             return makeView("hull plating", glm::vec3(8.2f, 9.2f, 8.0f), glm::vec3(5.3f, 8.8f, 10.5f),
-                            kLampsOut);
+                            kHelmetOffset);
         case 6:
             // Well deck: the notch between forecastle and superstructure, the fallen foremast
             // with its crow's nest, the cargo hatches and the two derrick pairs.
             return makeView("well deck / foremast", glm::vec3(-6.5f, 19.0f, 26.0f), glm::vec3(0.5f, 10.8f, 52.0f),
-                            kLampsOut);
+                            kHelmetOffset);
         case 7:
             // Boat deck: the A-deck promenade window band below, davits and funnel openings above.
             return makeView("boat deck / davits", glm::vec3(19.0f, 27.0f, 62.0f), glm::vec3(0.0f, 20.0f, 96.0f),
-                            kLampsOut);
+                            kHelmetOffset);
         case 8:
             // The torn break, seen from aft: the cross-section of decks, exposed frames and
             // peeled plating. The camera sits outside the ship looking forward into the tear.
             return makeView("torn break", glm::vec3(12.0f, 12.0f, 164.0f), glm::vec3(0.0f, 13.0f, 146.0f),
-                            kLampsOut);
+                            kHelmetOffset);
         case 9:
             // Almost straight up at the DSV ARGONAUT hanging above: 3 m sphere, viewports,
             // thrusters, lamps and the umbilical disappearing into the dark.
@@ -98,25 +98,25 @@ ViewPose fixedView(int index) {
             // Side profile of the layered superstructure: the 4 horizontal bands, the promenade
             // window rhythm, boat deck edge and davit silhouette (the "4 layers at 25 m" shot).
             return makeView("superstructure profile", glm::vec3(34.0f, 17.0f, 66.0f), glm::vec3(0.0f, 15.0f, 82.0f),
-                            kLampsOut);
+                            kHelmetOffset);
         case 11:
             // Over the boat deck looking forward: funnel openings, davits, telemotor.
             return makeView("boat deck top", glm::vec3(16.0f, 26.0f, 96.0f), glm::vec3(0.0f, 21.0f, 112.0f),
-                            kLampsOut);
+                            kHelmetOffset);
         case 12:
             // W2 ADS first-person: standing on the sediment beside the bow, both gauntlets
             // and the helmet aperture in frame (the exit-criteria "first-person arms" shot).
             return makeView("ADS walk / seabed", glm::vec3(11.8f, 1.1f, -24.0f), glm::vec3(10.2f, 0.0f, -26.8f),
-                            kLampsOut);
+                            kHelmetOffset);
         case 14:
             // W2 deformation check: looking down at the pre-dug silt craters (TITANIC_DIG=1).
             return makeView("ADS dig test", glm::vec3(11.4f, 2.6f, -22.6f), glm::vec3(11.3f, -0.2f, -26.2f),
-                            kLampsOut);
+                            kHelmetOffset);
         case 13:
             // W2 ADS first-person: swimming beside the starboard plating, hand lamp on the
             // rivets, thrusters idling (natural-light + helmet-lamp close work).
             return makeView("ADS swim / hull", glm::vec3(17.0f, 8.6f, 2.0f), glm::vec3(6.0f, 8.2f, 9.0f),
-                            kLampsOut);
+                            kHelmetOffset);
         default:
             return fixedView(1);
     }
@@ -130,10 +130,10 @@ ViewPose recordPathPose(float u) {
     const ViewPose stem = fixedView(2);
     const ViewPose deck = fixedView(4);
     const ViewPose keys[5] = {
-        makeView("record", glm::vec3(7.0f, 13.4f, -43.0f), glm::vec3(0.0f, 10.6f, -4.0f), kLampsOut),
+        makeView("record", glm::vec3(7.0f, 13.4f, -43.0f), glm::vec3(0.0f, 10.6f, -4.0f), kHelmetOffset),
         far,
         bowApproach,
-        makeView("record", glm::vec3(1.9f, 13.3f, -9.6f), glm::vec3(0.0f, 11.7f, -4.6f), kLampsOut),
+        makeView("record", glm::vec3(1.9f, 13.3f, -9.6f), glm::vec3(0.0f, 11.7f, -4.6f), kHelmetOffset),
         deck,
     };
     (void)stem;
@@ -151,7 +151,7 @@ ViewPose recordPathPose(float u) {
     out.position = catmullRom(a.position, b.position, c.position, d.position, s);
     out.yawDeg = catmullRom(a.yawDeg, b.yawDeg, c.yawDeg, d.yawDeg, s);
     out.pitchDeg = catmullRom(a.pitchDeg, b.pitchDeg, c.pitchDeg, d.pitchDeg, s);
-    out.lightSeparation = kLampsOut;
+    out.lightSeparation = kHelmetOffset;
     out.name = "record";
     return out;
 }

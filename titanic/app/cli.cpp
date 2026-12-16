@@ -1,5 +1,6 @@
 #include "app/cli.hpp"
 #include <cstdio>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -14,11 +15,13 @@ void printUsage() {
         "  titanic.exe --record <dir> --seconds 25 --fps 60 --width W --height H   PNG sequence + mp4\n"
         "  titanic.exe --benchmark <out.csv> --frames 600 --warmup 120          wall-clock benchmark\n"
         "Options:\n"
-        "  --view N     camera preset: 0 silhouette 48 m, 1 bow approach, 2 stem + anchor,\n"
+        "  --benchmark-path  move along the recording route during --benchmark (overrides --view)\n"
+        "  --view N     camera preset: 0 silhouette 24 m, 1 bow approach, 2 stem + anchor,\n"
         "               3 anchor / backscatter, 4 forecastle deck, 5 hull plating,\n"
-        "               6 well deck / foremast, 7 boat deck / davits, 8 torn break, 9 DSV ARGONAUT\n"
+        "               6 well deck / foremast, 7 boat deck / davits, 8 torn break, 9 DSV ARGONAUT,\n"
+        "               10 superstructure, 11 boat deck top, 12 ADS walk, 13 ADS swim, 14 ADS dig\n"
         "  --width W / --height H   render size (offscreen modes) or window size (--windowed)\n"
-        "  --scale S    interactive render scale, 0.5 .. 1.0 (default: 1.0, or less on displays\n"
+        "  --scale S    interactive render scale, 0.25 .. 1.0 (default: 1.0, or less on displays\n"
         "               taller than 1440 lines so the render stays at 1440p)\n"
         "  --vsync 0|1  vertical sync (interactive default 1)\n"
         "  --help       show this message\n");
@@ -86,6 +89,8 @@ bool parseOptions(int argc, char** argv, Options& out, std::string& error) {
             out.outputPath = value;
             out.vsync = 0;
             ++modeCount;
+        } else if (arg == "--benchmark-path") {
+            out.benchmarkPath = true;
         } else if (arg == "--windowed") {
             out.windowed = true;
         } else if (arg == "--scale") {
@@ -119,6 +124,10 @@ bool parseOptions(int argc, char** argv, Options& out, std::string& error) {
         error = "--capture / --record / --benchmark are mutually exclusive";
         return false;
     }
+    if (out.benchmarkPath && out.mode != Options::Mode::Benchmark) {
+        error = "--benchmark-path requires --benchmark";
+        return false;
+    }
     if (out.mode == Options::Mode::Interactive && out.windowed && !sizeGiven) {
         out.width = 1920;
         out.height = 1080;
@@ -135,7 +144,7 @@ bool parseOptions(int argc, char** argv, Options& out, std::string& error) {
         error = "--view must be 0.." + std::to_string(kViewCount - 1);
         return false;
     }
-    if (out.scale < 0.25f || out.scale > 1.0f) {
+    if (!std::isfinite(out.scale) || out.scale < 0.25f || out.scale > 1.0f) {
         error = "--scale must be 0.25..1.0";
         return false;
     }

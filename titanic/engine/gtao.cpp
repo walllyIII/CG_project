@@ -121,7 +121,6 @@ void Gtao::apply(GLuint sceneTexture, GLuint depthTexture, int width, int height
     m_applyShader.setInt("uScene", 0);
     m_applyShader.setInt("uAo", 1);
     m_applyShader.setInt("uDepth", 2);
-    m_applyShader.setVec2("uFullRes", glm::vec2((float)m_width, (float)m_height));
     m_applyShader.setVec2("uHalfRes", glm::vec2((float)m_halfWidth, (float)m_halfHeight));
     m_applyShader.setFloat("uStrength", clampf(strength, 0.0f, 1.0f));
     m_fullscreen.draw();

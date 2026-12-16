@@ -1,8 +1,8 @@
 // =============================================================================
 // common.glsl - shared by the surface / fog / snow shaders (included, never
 // compiled on its own):
-//   * the light rig (two ROV lamps + the Argus overhead flood)
-//   * shadow lookups in a 3-layer depth array that stores LINEAR depth (z / far)
+//   * the helmet lamps and the Argus key and fill lights
+//   * shadow lookups in an array of perspective depth maps
 //   * the spectral water transmittance table
 //   * the particle phase function
 // =============================================================================
@@ -39,7 +39,8 @@ vec3 waterTransmittance(float d) {
 // Henyey-Greenstein lobe, normalised over the sphere.
 float hgPhase(float cosTheta, float g) {
     float g2 = g * g;
-    return (1.0 - g2) / (4.0 * kPi * pow(max(1.0 + g2 - 2.0 * g * cosTheta, 1e-4), 1.5));
+    float inv = inversesqrt(max(1.0 + g2 - 2.0 * g * cosTheta, 1e-4));
+    return ((1.0 - g2) / (4.0 * kPi)) * inv * inv * inv;
 }
 
 // Residual (delta-Eddington scaled) phase function of oceanic particles: a broad
@@ -74,6 +75,12 @@ vec2 vogelDisk(int k, int n, float rotation) {
     return r * vec2(cos(a), sin(a));
 }
 
+// Map light-axis metres to the OpenGL depth range. Keep all bias and
+// penumbra calculations in metres, including the PCSS blocker search.
+float shadowDepth(float z, float nearZ, float farZ) {
+    return clamp((farZ / (farZ - nearZ)) * (1.0 - nearZ / max(z, nearZ)), 0.0, 1.0);
+}
+
 // One hardware-PCF tap; used by the volumetrics and the particles.
 float shadowSimple(int i, vec3 P) {
     if (uShadowsOn == 0 || uLightShadow[i] < 0.5) return 1.0;
@@ -81,7 +88,7 @@ float shadowSimple(int i, vec3 P) {
     if (c.w <= uLightCone[i].z) return 1.0;
     vec2 uv = c.xy / c.w * 0.5 + 0.5;
     if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return 1.0;
-    float ref = min((c.w - 0.06) / uLightCone[i].w, 1.0);
+    float ref = shadowDepth(c.w - 0.06, uLightCone[i].z, uLightCone[i].w);
     return texture(uShadowCmp, vec4(uv, float(i), ref));
 }
 
@@ -96,6 +103,7 @@ float shadowPCSS(int i, vec3 P, vec3 N, float rotation) {
     float sourceRadius = uLightPosRadius[i].w;
     vec3 axis = uLightDirTan[i].xyz;
     float tanHalf = uLightDirTan[i].w;
+    float nearZ = uLightCone[i].z;
     float farZ = uLightCone[i].w;
 
     float z0 = dot(P - lightPos, axis);
@@ -127,7 +135,8 @@ float shadowPCSS(int i, vec3 P, vec3 N, float rotation) {
     float blockerCount = 0.0;
     for (int k = 0; k < PCSS_BLOCKER_TAPS; ++k) {
         vec2 o = vogelDisk(k, PCSS_BLOCKER_TAPS, rotation) * searchUv;
-        float d = texture(uShadowTex, vec3(uv + o, float(i))).r * farZ;
+        float depth = texture(uShadowTex, vec3(uv + o, float(i))).r;
+        float d = (nearZ * farZ) / (nearZ + (1.0 - depth) * (farZ - nearZ));
         if (d < z + dot(grad, o) - bias) {
             blockerSum += d;
             blockerCount += 1.0;
@@ -144,7 +153,7 @@ float shadowPCSS(int i, vec3 P, vec3 N, float rotation) {
     float lit = 0.0;
     for (int k = 0; k < PCSS_FILTER_TAPS; ++k) {
         vec2 o = vogelDisk(k, PCSS_FILTER_TAPS, rotation + 1.7) * filterUv;
-        float ref = min((z + dot(grad, o) - bias) / farZ, 1.0);
+        float ref = shadowDepth(z + dot(grad, o) - bias, nearZ, farZ);
         lit += texture(uShadowCmp, vec4(uv + o, float(i), ref));
     }
     return lit / float(PCSS_FILTER_TAPS);

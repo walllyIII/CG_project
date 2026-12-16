@@ -10,13 +10,12 @@ layout(location = 0) out vec4 oColor;
 uniform sampler2D uScene;
 uniform sampler2D uAo;
 uniform sampler2D uDepth;
-uniform vec2 uFullRes;
 uniform vec2 uHalfRes;
 uniform float uStrength;
 
 void main() {
     float d0 = texture(uDepth, vUv).r;
-    vec2 halfCoord = vUv * uFullRes * 0.5 - 0.5;
+    vec2 halfCoord = vUv * uHalfRes - 0.5;
     vec2 base = floor(halfCoord);
     vec2 f = halfCoord - base;
 

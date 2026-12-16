@@ -19,6 +19,17 @@ Use **WASD** and the mouse to explore, **Space** to swim up and **Left Ctrl** to
 
 This prototype still has incomplete collision coverage inside the wreck. The safe puzzle remains planned. The original game's controls and save system below apply to `wrecklight.exe`.
 
+**Titanic performance checks** use the same Release executable and shader directory as the game. The fixed view measures a stationary camera with reusable shadow maps. Add `--benchmark-path` to move the camera and lights along the recording route. The route spans the measured frames, so keep the frame count and warmup identical across runs.
+
+```powershell
+.\build\titanic.exe --benchmark build\fixed.csv --view 1 --width 1920 --height 1080 --frames 600 --warmup 120
+.\build\titanic.exe --benchmark build\path.csv --benchmark-path --width 1920 --height 1080 --frames 600 --warmup 120
+```
+
+Both runs use offscreen rendering with VSync off and `glFinish` per frame. The CSV includes wall-clock FPS and frame-time percentiles. The scene count includes resident seabed chunks and dynamic objects before culling. For interactive play, use **F1** to change render scale, **F8** for free camera, **F9** for direct lighting and shadows, and **F5** to return to the final image.
+
+Run `.\titanic\tools\verify.ps1` from the repository root for CLI validation, odd-resolution rendering, both benchmark modes and the scripted four-item recovery check. Pass `-Exe` and `-OutDir` to use a different build directory.
+
 ## Original night dive
 
 A first-person night dive for CG 100433, Track 2, built with C++17, OpenGL, GLSL and GLFW. Follow a half-buried anchor chain to a pirate wreck, search the broken gun room with a hand torch and bring four artifacts back to the entry point. A separate combat prototype takes place on an open sand shelf.

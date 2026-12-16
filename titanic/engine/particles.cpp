@@ -52,6 +52,9 @@ bool g_ready = false;
 std::vector<GpuSpawn> g_spawns;      // per-frame CPU staging
 int g_spawnCount = 0;
 uint32_t g_writeCursor = 0;
+// Slots above this high-water mark are still zero from allocation. Once the
+// ring wraps we must keep simulating the tail until those particles expire.
+uint32_t g_usedSlots = 0;
 uint32_t g_frameSeed = 1u;
 float g_snowOpacity = 1.0f;
 
@@ -137,6 +140,16 @@ bool ensureBuffers() {
 
 int maxParticles() { return kMaxParticles; }
 
+static void bindComputePrograms() {
+    g_spawnCountLoc = glGetUniformLocation(g_spawnProgram, "uSpawnCount");
+    g_spawnBaseLoc = glGetUniformLocation(g_spawnProgram, "uSpawnBase");
+    g_maxParticlesLoc = glGetUniformLocation(g_spawnProgram, "uMaxParticles");
+    g_simDtLoc = glGetUniformLocation(g_simProgram, "uDt");
+    g_simTimeLoc = glGetUniformLocation(g_simProgram, "uTime");
+    g_cameraWrapLoc = glGetUniformLocation(g_simProgram, "uCameraWrap");
+    g_currentLoc = glGetUniformLocation(g_simProgram, "uCurrent");
+}
+
 bool init() {
     if (g_ready) return true;
     g_spawnProgram = compileCompute("particles_spawn.comp");
@@ -149,13 +162,7 @@ bool init() {
         return false;
     }
     ensureBuffers();
-    g_spawnCountLoc = glGetUniformLocation(g_spawnProgram, "uSpawnCount");
-    g_spawnBaseLoc = glGetUniformLocation(g_spawnProgram, "uSpawnBase");
-    g_maxParticlesLoc = glGetUniformLocation(g_spawnProgram, "uMaxParticles");
-    g_simDtLoc = glGetUniformLocation(g_simProgram, "uDt");
-    g_simTimeLoc = glGetUniformLocation(g_simProgram, "uTime");
-    g_cameraWrapLoc = glGetUniformLocation(g_simProgram, "uCameraWrap");
-    g_currentLoc = glGetUniformLocation(g_simProgram, "uCurrent");
+    bindComputePrograms();
     logger::info("particles: %d slots, spawn+sim compute, billboard draw", kMaxParticles);
     return true;
 }
@@ -170,16 +177,24 @@ void shutdown() {
     g_spawns.clear();
     g_spawnCount = 0;
     g_writeCursor = 0;
+    g_usedSlots = 0;
     g_ready = false;
 }
 
 void reloadShaders() {
+    const GLuint spawn = compileCompute("particles_spawn.comp");
+    const GLuint sim = compileCompute("particles_sim.comp");
+    if (!spawn || !sim || !g_drawShader.reload()) {
+        if (spawn) glDeleteProgram(spawn);
+        if (sim) glDeleteProgram(sim);
+        return;
+    }
     if (g_spawnProgram) glDeleteProgram(g_spawnProgram);
     if (g_simProgram) glDeleteProgram(g_simProgram);
-    g_spawnProgram = compileCompute("particles_spawn.comp");
-    g_simProgram = compileCompute("particles_sim.comp");
-    g_drawShader.reload();
-    g_ready = g_spawnProgram != 0 && g_simProgram != 0 && g_drawShader.valid();
+    g_spawnProgram = spawn;
+    g_simProgram = sim;
+    bindComputePrograms();
+    g_ready = true;
 }
 
 bool ready() { return g_ready; }
@@ -199,7 +214,8 @@ void seedMarineSnow(int count, uint32_t seed) {
     }
     glNamedBufferSubData(g_particleBuffer, 0, (GLsizeiptr)(snow.size() * sizeof(GpuParticle)), snow.data());
     // make sure the ring cursor does not immediately overwrite the snow population
-    g_writeCursor = (uint32_t)count;
+    g_usedSlots = std::max(g_usedSlots, (uint32_t)count);
+    g_writeCursor = (uint32_t)count % kMaxParticles;
     logger::info("particles: seeded %d marine snow particles", count);
 }
 
@@ -301,25 +317,29 @@ void update(const View& view) {
         const GLuint groups = (GLuint)((g_spawnCount + 63) / 64);
         glDispatchCompute(groups, 1, 1);
         glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
-        g_writeCursor = (uint32_t)((g_writeCursor + (uint32_t)g_spawnCount) % (uint32_t)kMaxParticles);
+        const uint32_t end = g_writeCursor + (uint32_t)g_spawnCount;
+        g_usedSlots = std::max(g_usedSlots, std::min(end, (uint32_t)kMaxParticles));
+        g_writeCursor = end % kMaxParticles;
     }
-    // integration pass (all slots; dead ones early-out)
+    ++g_frameSeed;
+    if (!g_usedSlots) return;
+    // The last partial group only touches zeroed slots inside the allocation.
+    static_assert(kMaxParticles % 64 == 0);
     glUseProgram(g_simProgram);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, g_particleBuffer);
     glUniform1f(g_simDtLoc, std::min(std::max(view.dt, 0.0f), 0.1f));
     glUniform1f(g_simTimeLoc, g_simTime);
     glUniform4f(g_cameraWrapLoc, view.cameraPos.x, view.cameraPos.y, view.cameraPos.z, 18.0f);
     glUniform4f(g_currentLoc, 0.022f, -0.006f, 0.011f, 0.0f);
-    glDispatchCompute((GLuint)((kMaxParticles + 63) / 64), 1, 1);
+    glDispatchCompute((g_usedSlots + 63) / 64, 1, 1);
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, 0);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, 0);
     g_spawns.clear();
-    ++g_frameSeed;
 }
 
 void draw(const View& view, const LightEnv& env, GLuint dstFbo, int width, int height, float amount) {
-    if (!g_ready || !g_particleBuffer || amount <= 0.0f) return;
+    if (!g_ready || !g_usedSlots || !g_particleBuffer || amount <= 0.0f) return;
     glBindFramebuffer(GL_FRAMEBUFFER, dstFbo);
     glViewport(0, 0, width, height);
     glEnable(GL_DEPTH_TEST);
@@ -343,7 +363,7 @@ void draw(const View& view, const LightEnv& env, GLuint dstFbo, int width, int h
     g_drawShader.setFloat("uGain", amount);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, g_particleBuffer);
     glBindVertexArray(g_emptyVao);
-    glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, kMaxParticles);
+    glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, g_usedSlots);
     glBindVertexArray(0);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, 0);
     glDepthMask(GL_TRUE);

@@ -24,6 +24,7 @@ private:
     int runCapture();
     int runRecord();
     int runBenchmark();
+    void setPathPose(int frame, int totalFrames);
 
     void applyEnvOverrides();
     void applyView(int index);
@@ -70,10 +71,13 @@ private:
     bool m_timeFrozen = false;
     bool m_cameraCut = true;
     float m_time = 0.0f;
-    float m_lightSepTarget = 0.85f;
+    float m_lightSepTarget = 0.16f;
     float m_fps = 0.0f;
     int m_viewIndex = 1;
     float m_renderScale = 1.0f;
+    float m_pendingScale = 1.0f;
+    float m_panelExposure = 1.0f;
+    double m_nextExposureRead = 0.0;
     float m_mouseSensitivity = 0.0019f;   // radians per pixel of mouse travel
     bool m_invertY = false;
     std::string m_toast;

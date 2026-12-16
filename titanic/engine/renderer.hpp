@@ -20,7 +20,7 @@
 #include <vector>
 
 // Frame graph (all scene-linear RGBA16F until the camera chain):
-//   1. shadow maps      3 x 2048^2 linear-depth layers (port lamp, starboard lamp, Argus)
+//   1. shadow maps      4 active 2048^2 depth layers (helmet pair and Argus pair)
 //   2. opaque           PBR surfaces, PCSS shadows, spectral water attenuation  -> scene
 //   3. volumetrics      half-res single scattering                              -> fog
 //   4. composite        scene + fog, camera white balance                       -> composite
@@ -45,8 +45,7 @@ public:
     // Reads the final LDR RGBA8 target, rows top-down.
     void captureRGBA8(std::vector<uint8_t>& pixels);
 
-    // Range (m) to whatever is under the centre of the frame, one or two frames old
-    // (asynchronous readback, never stalls the pipeline). 0 = open water.
+    // Last completed centre-depth sample in metres. 0 = open water or pending.
     float centerRangeMeters() const { return m_centerRange; }
     // Exposure multiplier in use (GPU readback: debug panel / logs only).
     float currentExposure() const { return m_post.currentExposure(m_params); }
@@ -66,7 +65,8 @@ private:
     void shadowPass(const Scene& scene);
     void opaquePass(const Scene& scene, const RenderParams& params);
     void temporalPass(int mode);
-    void updateCenterRange();
+    void updateCenterRange(bool interactive);
+    void resetCenterRange();
 
     int m_width = 0, m_height = 0;
 
@@ -87,10 +87,17 @@ private:
     Framebuffer m_shadowFbo[kMaxLights];
     GLuint m_shadowCompareSampler = 0;
     GLuint m_shadowRawSampler = 0;
+    struct ShadowCaster {
+        uint64_t uploadId;
+        glm::mat4 model;
+    };
+    std::vector<ShadowCaster> m_shadowCasters;
+    std::array<glm::mat4, kMaxLights> m_shadowMatrices{};
+    std::array<bool, kMaxLights> m_shadowValid{};
 
-    GLuint m_rangePbo[2] = {0, 0};
-    int m_rangeIndex = 0;
-    int m_rangeFrames = 0;
+    GLuint m_rangePbo = 0;
+    GLsync m_rangeFence = nullptr;
+    float m_rangeNear = 0.0f, m_rangeFar = 0.0f;
     float m_centerRange = 0.0f;
 
     Shader m_shadowShader;
