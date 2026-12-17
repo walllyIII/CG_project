@@ -204,7 +204,8 @@ bool App::init() {
 
     applyView(m_options.view);
     bool tour=false;
-    if(interactive && m_freecam && envFlag("TITANIC_FLYBY",tour) && tour) m_surveyShot=1;
+    if(interactive && m_freecam && envFlag("TITANIC_FLYBY",tour) && tour)
+        m_surveyShot=isCabinShot(m_viewIndex)?m_viewIndex:1;
     logger::info("app initialised: mode=%d view=%d render=%dx%d", (int)m_options.mode, m_options.view,
                  renderWidth, renderHeight);
     return true;
@@ -241,6 +242,7 @@ void App::applyEnvOverrides() {
     envFlag("TITANIC_TAA", m_params.taaOn);
     envFlag("TITANIC_GRAIN", m_params.grainOn);
     envFlag("TITANIC_LENS", m_params.lensOn);
+    envFlag("TITANIC_LASER", m_params.laserOn);
     envNumber("TITANIC_EV", m_params.exposureComp);
     if (envNumber("TITANIC_LOCK_EV", m_params.manualEV)) m_params.autoExposure = false;
     envNumber("TITANIC_LIGHTI", m_params.lampIntensity);
@@ -674,8 +676,11 @@ void App::handleHotkeys(bool keyboard) {
         toast("PORTAL %s   Q descends, E ascends",room.name);
         logger::info("ROV: portal %s, centre %.2f %.2f %.2f",room.name,centre.x,centre.y,centre.z);
     }
-    if (input.pressed(GLFW_KEY_Y) && m_freecam) {
-        m_surveyShot=m_surveyShot?0:1;
+    if ((input.pressed(GLFW_KEY_Y) || input.pressed(GLFW_KEY_U)) && m_freecam) {
+        const bool cabin=input.pressed(GLFW_KEY_U);
+        const bool sameTour=m_surveyShot!=0 && cabin==isCabinShot(m_surveyShot);
+        m_surveyShot=sameTour ? 0 : (cabin?kCabinFirst:1);
+        if (m_surveyShot) m_viewIndex=cabin?kCabinFirst:19;
         m_surveyElapsed=0.f;
         m_cameraCut=true;
         m_lightSepTarget=kLampsOut;
@@ -697,6 +702,11 @@ void App::handleHotkeys(bool keyboard) {
     if (input.pressed(GLFW_KEY_R)) {
         m_renderer.reloadShaders();
         toast("SHADERS RELOADED");
+    }
+    if (input.pressed(GLFW_KEY_K)) {
+        m_params.laserOn=!m_params.laserOn;
+        m_cameraCut=true;
+        toast("SCALING LASERS %s",m_params.laserOn ? "ON" : "OFF");
     }
     if (input.pressed(GLFW_KEY_L)) {
         m_params.lightsOn = !m_params.lightsOn;
@@ -889,8 +899,8 @@ void App::drawUi(float dt) {
                 "Space / Ctrl   ascend / descend      suit: E recover, Q scan\n"
                 "Shift          thruster boost   Alt        fine control\n"
                 "ROV: Q / E  down / up   RMB  zoom    wheel  thruster gain\n"
-                "ROV: Y  auto survey    I  hatch    J  room    Suit: RMB  water jet\n"
-                "Z              depth hold       X          level the camera\n"
+                "ROV: Y  bow tour   U  cabin tour   I  hatch   J  room    Suit: RMB  jet\n"
+                "Z  depth hold    X  level the camera    K  scaling lasers\n"
                 "\n"
                 "L  ROV lamps      G  Argus flood     B  lamps beside the lens (backscatter)\n"
                 "V  scattering     N  marine snow     H  shadows      T  AgX / ACES\n"
@@ -1000,15 +1010,21 @@ void App::runInteractive() {
 
         handleHotkeys(!typing);
         if (m_surveyShot && (input.down(GLFW_KEY_W) || input.down(GLFW_KEY_S) ||
-            input.down(GLFW_KEY_A) || input.down(GLFW_KEY_D))) m_surveyShot=0;
+            input.down(GLFW_KEY_A) || input.down(GLFW_KEY_D) ||
+            input.down(GLFW_KEY_Q) || input.down(GLFW_KEY_E) || input.down(GLFW_KEY_C) ||
+            input.down(GLFW_KEY_LEFT_CONTROL) || input.down(GLFW_KEY_SPACE))) m_surveyShot=0;
         if (m_freecam && m_surveyShot) {
             readPilot(false);  // discard accumulated mouse deltas
-            if(m_surveyElapsed>=kSurveySeconds) {
-                m_surveyElapsed-=kSurveySeconds;
-                m_surveyShot=m_surveyShot%kSurveyShots+1;
+            const bool cabin=isCabinShot(m_surveyShot);
+            const float duration=cabin?kCabinSeconds:kSurveySeconds;
+            if(m_surveyElapsed>=duration) {
+                m_surveyElapsed-=duration;
+                m_surveyShot=nextTourShot(m_surveyShot);
                 m_cameraCut=true;
             }
-            const auto pose=bowTourPose(m_surveyShot,m_surveyElapsed/kSurveySeconds);
+            if(cabin) m_viewIndex=m_surveyShot;
+            const float t=m_surveyElapsed/duration;
+            const auto pose=cabin ? cabinTourPose(m_surveyShot,t) : bowTourPose(m_surveyShot,t);
             m_rov.setPose(pose.position,pose.yawDeg,pose.pitchDeg);
             if(!m_timeFrozen && !m_panelVisible) m_surveyElapsed+=dt;
         } else if (m_freecam) {
@@ -1224,7 +1240,8 @@ int App::runRecord() {
     envNumber("TITANIC_TOUR",shot);
     auto pose = [&](int frame) {
         const float u = totalFrames > 1 ? (float)frame / (float)(totalFrames - 1) : 0.0f;
-        const ViewPose p = shot>=1 && shot<=kSurveyShots ? bowTourPose(int(shot),u) : recordPathPose(u);
+        const ViewPose p = shot>=kCabinFirst && shot<=kCabinLast ? cabinTourPose(int(shot),u) :
+                           shot>=1 && shot<=kSurveyShots ? bowTourPose(int(shot),u) : recordPathPose(u);
         if(m_freecam) m_rov.setPose(p.position,p.yawDeg,p.pitchDeg);
         else setActivePose(p.position, p.yawDeg, p.pitchDeg);
         m_params.lightSeparation = p.lightSeparation;

@@ -105,6 +105,26 @@ void checkPortal(const Room& r) {
     float floor;
     require(collision::roomFloorAt(preset.position,floor) && preset.position.y>=floor+.85f,
             std::string("room camera outside: ")+r.name);
+    // Inside the actual triangle mesh the inspection camera must not
+    // cross any portal beams, props or lines between sample points.
+    const int shot=r.roomId==5?kCabinLast:20+r.roomId;
+    require(isCabinShot(shot),"missing tour");
+    auto last=cabinTourPose(shot,0.f);
+    float arc=0.f;
+    for(int i=1; i<=90; ++i) {
+        auto now=cabinTourPose(shot,i/90.f);
+        require(finite(now.position) && std::isfinite(now.yawDeg) && std::isfinite(now.pitchDeg),
+                std::string("invalid cabin view: ")+r.name);
+        require(collision::roomFloorAt(now.position,floor) && now.position.y>floor+.29f,
+                std::string("cabin camera outside: ")+r.name);
+        auto dir=now.position-last.position;
+        const float step=glm::length(dir);
+        require(step>0.f && step<.25f,"unexpected step");
+        require(!hit(r.mesh,-1,last.position,dir/step,0,step),std::string("shot through prop: ")+r.name);
+        arc+=step;
+        last=now;
+    }
+    std::printf("PASS interior tour %d: %.2f m, 90 unobstructed camera segments\n",shot,arc);
     float end=std::max(center.y-3.1f,r.boundsMin.y+.51f);
     vec3 pos(center.x,start,center.z);
     for(int leg=0;leg<2;++leg) {
@@ -140,6 +160,8 @@ void checkPortal(const Room& r) {
     collision::clearCarvedRooms();
 }
 void track() {
+    require(nextTourShot(3)==1 && nextTourShot(21)==22 && nextTourShot(24)==21,
+            "room and deck cycles must stay separate");
     for(int shot=1;shot<=kSurveyShots;++shot) for(int i=0;i<=480;++i) {
         auto p=bowTourPose(shot,float(i)/480.f);
         require(finite(p.position)&&std::isfinite(p.yawDeg)&&std::isfinite(p.pitchDeg),"invalid survey path");

@@ -65,6 +65,7 @@ uniform float uLaserExtinction;
 #define KIND_TIMBER 14
 #define KIND_ANCHOR 15
 #define KIND_RAIL 16
+#define KIND_BRONZE 17
 
 // Must match scene/hull.hpp (hull::shape).
 const float kHullZ0 = -6.0;
@@ -461,6 +462,18 @@ void main() {
             albedo=vWear>.99?vec3(.0017):vec3(.052,.045,.033);
             rough=.24;
         }
+    } else if (kind==KIND_BRONZE) {
+        // Fine copper windings, gauge rims and ornate fittings. Non-metallic
+        // turquoise deposits interrupt the more reflective copper surface.
+        float roughCast=fbm3(P*vec3(5.2,4.9,6.8)+vWear*1.12,3);
+        float bloom=smoothstep(.53,.795,.77*roughCast+.20*vnoise3(P*32.)+.17*vWear);
+        albedo=mix(vec3(.097,.044,.012),vec3(.028,.074,.055),bloom);
+        albedo*=mix(vec3(1.),detailTint,.79)*(.61+.75*roughCast);
+        f0=mix(.113,.021,bloom);
+        rough=mix(.46,.86,bloom);
+        height=.00065*vnoise3(P*55.)*nearFade;
+        siltMax=.26;
+        suitDamping=.8;
     } else if (kind == KIND_EMISSIVE) {
         // ---------------- lamp lenses / glowing heads ----------------
         // These are the light sources themselves. The colour is warm-white LED / HMI,
@@ -549,7 +562,15 @@ void main() {
         E *= waterTransmittance(lightDist + viewDist);
         // The broad lights on the carrier have no depth maps. Do not
         // let these two sources shine straight through the deck plate.
-        if (uRoomId>0 && i<4) E*= (i<2?.65:.005);
+        if (uRoomId>0) {
+            if(i<4) E*=(i<2?.53:0.);
+            // The pair of work lights is offset from the lens. Keep a
+            // stronger key on one side so the shadows model the subject.
+            else {
+                float reach=mix(1.,uRoomId==3?3.4:2.25,smoothstep(1.5,6.5,lightDist));
+                E*=reach*(i==4?1.28:.58);
+            }
+        }
         fillSum += E;
         float NdotL = dot(N, L);
         if (NdotL <= 0.0 || dot(Ng, L) <= 0.0) continue;
@@ -590,7 +611,16 @@ void main() {
     } else if (kind==KIND_STEEL || kind==KIND_DECK || kind==KIND_SUIT_AMBER) {
         interiorAmbient=vec3(.012,.022,.024)*uInteriorFill;
     }
-    vec3 radiance = (albedo * (diffuseSum + fillSum * (uFill / kPi) + probeAmbient(P, Ng) + interiorAmbient) + specularSum) * suitDamping + emission;
+    vec3 ambient=probeAmbient(P,Ng);
+    if(uRoomId>0) {
+        // The probe lattice spans decks. Reject the strong unoccluded light
+        // leaking through the ceiling at the edge of a room.
+        float occ=uRoomId==3 ? .71 : (uRoomId==1?.78:.56);
+        ambient*=occ;
+        fillSum*=.78;
+        interiorAmbient*=uRoomId==3 ? 1.66 : (uRoomId==5?.78:1.32);
+    }
+    vec3 radiance = (albedo * (diffuseSum + fillSum * (uFill / kPi) + ambient + interiorAmbient) + specularSum) * suitDamping + emission;
 
     // ---------------- twin scaling lasers (10 cm apart, red, 650 nm) ----------------
     if (uLaserOn != 0) {

@@ -20,3 +20,14 @@ ViewPose recordPathPose(float u);
 constexpr int kSurveyShots = 3;
 constexpr int kSurveySeconds = 8;
 ViewPose bowTourPose(int shot, float u);
+
+// Four interior inspection shots, sharing their numbers with fixed views.
+// These are cuts between rooms, separate from the continuous recovery route.
+constexpr int kCabinFirst = 21;
+constexpr int kCabinLast = 24;
+constexpr int kCabinSeconds = 6;
+constexpr bool isCabinShot(int shot) { return shot>=kCabinFirst && shot<=kCabinLast; }
+constexpr int nextTourShot(int shot) {
+    return isCabinShot(shot) ? (shot==kCabinLast?kCabinFirst:shot+1) : shot%kSurveyShots+1;
+}
+ViewPose cabinTourPose(int shot, float u);

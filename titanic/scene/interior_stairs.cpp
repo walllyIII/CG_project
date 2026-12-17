@@ -340,8 +340,7 @@ void skylightDrum(MeshData& m) {
     const int seg = 6;
     m.kind = surface_kind::kSteel;
     // four sides facing into the opening
-    for (int side = 0; side < 4; ++side) {
-        const bool alongX = side < 2;
+    for (int side = 0; side < 2; ++side) {
         const float fixed = (side % 2 == 0) ? -kBreachX : kBreachX;
         const glm::vec3 n = (side % 2 == 0) ? V(1.0f, 0.0f, 0.0f) : V(-1.0f, 0.0f, 0.0f);
         for (int i = 0; i < seg; ++i) {
@@ -352,7 +351,6 @@ void skylightDrum(MeshData& m) {
             flatQuad(m, V(fixed, yLo, a), V(fixed, yLo, b), V(fixed, yo1, b), V(fixed, yo0, a), n,
                      wearAt(fixed, yHi, 0.5f * (a + b)));
         }
-        (void)alongX;
     }
     for (int side = 0; side < 2; ++side) {
         const float fixed = side == 0 ? kBreachZ0 : kBreachZ1;
@@ -399,6 +397,66 @@ glm::vec2 breachRim(float a) {
     const float tz = std::abs(sn) > 1e-4f ? (0.5f * (kBreachZ1 - kBreachZ0)) / std::abs(sn) : 1e9f;
     const float t = std::min(tx, tz);
     return glm::vec2(c * t, kZCentre + sn * t);
+}
+
+
+// The iron fretwork under the torn skylight survives in sections. The
+// same vertical axis and lip as the actual shaft keep it out of the hole.
+void skylightTrim(MeshData& m) {
+    geo::Rng rng(13034u);
+    const auto up=V(0,1,0);
+    const float bottom=kA-.30f;
+    for(int side=0;side<4;++side) {
+        const bool longWall=side<2;
+        const float sign=(side&1)?1.f:-1.f;
+        const float half=longWall ? (kBreachZ1-kBreachZ0)*.5f : kBreachX;
+        const auto tangent=longWall?V(0,0,1):V(1,0,0);
+        const auto inward=longWall?V(-sign,0,0):V(0,0,-sign);
+        const auto p=V(0,bottom,kZCentre)-inward*(longWall?kBreachX:(kBreachZ1-kBreachZ0)*.5f);
+        auto at=[&](float u,float h,float z){return p+tangent*u+up*h+inward*z;};
+        m.kind=surface_kind::kShackle;
+        for(float h:{.04f,.165f,.84f,1.42f}) {
+            auto a=at(-half,h,.061f);
+            auto b=at(half,h,.061f);
+            geo::cylinder(m,a,b,h<.075f?.066f:.032f,h<.075f?.066f:.032f,8,.54f);
+        }
+        const int count=longWall ? 15 : 13;
+        const float span=2.f*half/count;
+        for(int i=0;i<count;++i) {
+            const float u=-half+i*span;
+            const auto start=at(u,.154f,.07f);
+            m.kind=surface_kind::kAnchor;
+            boxEdges(m,start-.034f*tangent-.068f*inward,tangent*.068f,up*1.27f,inward*.136f,.47f);
+            for(float h:{.25f,.72f,1.23f}) {
+                auto a=at(u,h,.113f);
+                geo::cylinder(m,a,a+inward*.049f,.027f,.025f,7,.53f);
+            }
+            // Thin arches, with unmatched ends where a strip broke away.
+            if (rng.next()>.19f) {
+                m.kind=surface_kind::kShackle;
+                std::vector<glm::vec3> curve;
+                int stop=rng.next()<.18f ? 6:12;
+                for(int j=0;j<=stop;++j) {
+                    float t=geo::kTwoPi*.5f*j/12.f;
+                    float sag=stop==6 ? .01f*j*j : 0.f;
+                    curve.push_back(at(u+span*(.5f-.47f*std::cos(t)),.29f+.45f*std::sin(t)-sag,.112f+.31f*sag));
+                }
+                geo::tube(m,curve,.019f,5,.42f);
+            }
+            if(rng.next()>.62f) continue;
+            m.kind=surface_kind::kRusticle;
+            float uStart=u+span*rng.range(.05f,.56f);
+            const float mean=rng.range(.07f,.37f);
+            for(int j=0;j<6;++j) {
+                auto root=at(uStart+.038f*j,.052f,.081f);
+                float h=mean*rng.range(.38f,1.56f);
+                float r=.012f+h*.052f;
+                geo::tube(m,{root,root-up*(.38f*h)+.017f*inward,
+                              root-up*(.8f*h)+.009f*inward,root-up*h+tangent*(rng.signedUnit()*.027f)},
+                              {r*1.44f,r,r*.63f,.002f},5,.54f,false,true,true);
+            }
+        }
+    }
 }
 
 void dome(MeshData& m) {
@@ -525,8 +583,8 @@ void stairFlight(MeshData& m, float yTop, float yBot, float xTop, float xBot, fl
             const float y = yTop - rise * (float)i + 0.95f;
             rail.push_back(V(x, y, z));
         }
-        m.kind = surface_kind::kVoid;
-        geo::tube(m, rail, 0.045f, 4, 0.4f);
+        m.kind = surface_kind::kTimber;
+        geo::tube(m, rail, 0.051f, 8, 0.4f);
         m.kind = surface_kind::kSteel;
         for (int i = 0; i <= std::min(intact, 12); i += 4) {
             const float x = xTop + run * (float)i;
@@ -559,6 +617,7 @@ void balustradeRun(MeshData& m, const glm::vec3& a, const glm::vec3& b, float fl
     const glm::vec3 dir = d / len;
     const int count = std::max(2, (int)std::round(len / 0.85f));
     const float h = 1.06f;
+    m.kind=surface_kind::kShackle;
     // posts (corroded iron) - some missing
     std::vector<float> present;
     for (int i = 0; i <= count; ++i) {
@@ -576,7 +635,26 @@ void balustradeRun(MeshData& m, const glm::vec3& a, const glm::vec3& b, float fl
         if (geo::hash1((float)s * 5.1f + (float)seed * 1.7f) < 0.28f) continue;
         const glm::vec3 p0 = a + dir * (len * u0), p1 = a + dir * (len * u1);
         const float sag = 0.05f * (geo::hash1((float)s + (float)seed) - 0.3f);
-        m.kind = surface_kind::kVoid;
+        // Fragments of curved wrought iron still attached below the rail.
+        m.kind=surface_kind::kShackle;
+        float span=glm::length(p1-p0);
+        if(span<1.3f) {
+            for(int k=0;k<3;++k) {
+                if(geo::hash1(k*9.89f+float(s)+seed)<.23f) continue;
+                const auto root=p0+dir*((k+.5f)*span/3.f)+V(0,floorY,0);
+                geo::tube(m,{root,root+V(0,.37f,0)+.016f*dir,root+V(0,.58f,0)},.015f,5,.5f);
+                for(float hand:{-1.f,1.f}) {
+                    std::vector<glm::vec3> curl;
+                    for(int j=0;j<=11;++j) {
+                        float a=j*.39f;
+                        float off=(.097f-.002f*j)*std::sin(a);
+                        curl.push_back(root+dir*(hand*off)+V(0,.735f-.172f*std::cos(a),0));
+                    }
+                    geo::tube(m,curl,.011f,5,.48f);
+                }
+            }
+        }
+        m.kind = surface_kind::kTimber;
         geo::tube(m, {V(p0.x, floorY + h + sag, p0.z), V(0.5f * (p0.x + p1.x), floorY + h + sag * 1.5f, 0.5f * (p0.z + p1.z)),
                       V(p1.x, floorY + h + sag, p1.z)},
                   0.055f, 4, 0.2f, false);
@@ -636,8 +714,34 @@ void chandelier(MeshData& m) {
         return q;
     };
     auto large=frame(centre,V(.24f,1,.17f)),small=frame(lower,V(.20f,1,.22f));
+    m.kind=surface_kind::kBronze;
     geo::ring(m,large,.76f,.79f,.027f,40,7,.63f);
     geo::ring(m,small,.441f,.486f,.020f,32,6,.59f);
+    geo::lathe(m,geo::frameFromY(hub-up*1.32f,up,V(1,0,0)),
+               {{.008f,.0f},{.061f,.065f},{.089f,.105f},{.036f,.171f},{.125f,.208f},
+                {.143f,.232f},{.11f,.257f},{.081f,.305f}},16,.49f);
+    auto rim=large;
+    rim.o+=up*.058f;
+    geo::ring(m,rim,.751f,.78f,.014f,40,6,.42f);
+    for(int i=0;i<18;++i) {
+        const float t=geo::kTwoPi*i/18.f;
+        if(i==5 || i==13 || i==14) continue;
+        const float h=.08f+.08f*geo::hash1(i+1.5f);
+        std::vector<glm::vec3> curve;
+        for(int j=0;j<=9;++j) {
+            float u=j/9.f;
+            float a=t+u*geo::kTwoPi/18.f;
+            auto v=large.point(V(.76f*std::cos(a),.79f*std::sin(a),0))-up*(h*std::sin(3.141593f*u));
+            curve.push_back(v);
+            if(j==4 && i%3!=1) {
+                m.kind=surface_kind::kSteel;
+                geo::lathe(m,geo::frameFromY(v-.105f*up,up,V(1,0,0)),
+                           {{.003f,0},{.025f,.058f},{.018f,.079f},{.007f,.104f}},7,.65f);
+            }
+        }
+        m.kind=surface_kind::kShackle;
+        geo::tube(m,curve,.009f,5,.53f);
+    }
     geo::Rng rng(427u);
     for(int i=0;i<12;++i) {
         float t=geo::kTwoPi*i/12.f;
@@ -653,6 +757,7 @@ void chandelier(MeshData& m) {
         auto end=a+out*.124f+up*(.083f+rng.signedUnit()*.094f);
         m.kind=surface_kind::kSteel;
         geo::tube(m,{a,a+out*.091f-up*.024f,end},.018f,6,.44f);
+        m.kind=surface_kind::kBronze;
         geo::cylinder(m,end,end+up*.074f,.046f,.059f,9,.58f);
         geo::cylinder(m,end+up*.074f,end+up*.098f,.061f,.036f,9,.52f);
         m.kind=surface_kind::kShackle;
@@ -896,6 +1001,7 @@ Room build() {
 
     // ---- skylight drum, dome and glass ----------------------------------
     skylightDrum(m);
+    skylightTrim(m);
     dome(m);
 
     // ---- the bell, the chandelier, the debris ---------------------------

@@ -209,3 +209,45 @@ ViewPose bowTourPose(int shot, float u) {
     return makeView("survey",catmullRom(a.from,b.from,c.from,d.from,t),
                     catmullRom(a.aim,b.aim,c.aim,d.aim,t),kLampsOut);
 }
+
+ViewPose cabinTourPose(int shot, float u) {
+    struct Point { glm::vec3 eye, look; };
+    static const Point path[kCabinLast-kCabinFirst+1][5] = {
+        { // Descend alongside the cargo ladder, ending on the radiator.
+            {{0.350f,5.800f,42.100f},{0.220f,-1.320f,47.150f}},
+            {{0.670f,4.340f,42.160f},{0.100f,-1.080f,47.400f}},
+            {{1.130f,2.200f,42.650f},{0.090f,-0.860f,47.720f}},
+            {{1.530f,0.790f,43.650f},{0.300f,-0.780f,48.300f}},
+            {{2.100f,0.270f,44.920f},{0.250f,-0.770f,48.110f}}
+        },
+        { // Rise beneath the broken steps, toward the chandelier.
+            {{-3.110f,15.030f,86.100f},{-0.400f,17.460f,82.430f}},
+            {{-2.970f,15.780f,85.730f},{0.260f,17.520f,82.750f}},
+            {{-2.850f,16.300f,85.500f},{0.680f,17.600f,82.720f}},
+            {{-2.680f,16.570f,85.170f},{0.780f,17.620f,83.490f}},
+            {{-2.330f,16.730f,84.950f},{0.680f,17.480f,84.140f}}
+        },
+        { // Inspect the furnace doors from the aft firing bay.
+            {{-0.240f,9.910f,121.500f},{2.950f,8.750f,119.080f}},
+            {{0.270f,9.650f,121.630f},{2.700f,8.640f,119.080f}},
+            {{1.150f,9.300f,121.850f},{2.530f,8.530f,119.080f}},
+            {{2.120f,8.920f,121.770f},{2.220f,8.470f,119.080f}},
+            {{2.760f,8.720f,121.230f},{2.210f,8.530f,119.080f}}
+        },
+        { // Sweep from the wireless panel to the induction coil.
+            {{0.050f,22.350f,131.140f},{1.750f,22.330f,134.150f}},
+            {{0.680f,22.420f,131.550f},{1.810f,22.340f,134.150f}},
+            {{1.620f,22.430f,131.970f},{1.820f,22.320f,134.280f}},
+            {{2.320f,22.470f,132.310f},{1.740f,22.300f,134.320f}},
+            {{2.940f,22.550f,132.690f},{1.710f,22.340f,134.340f}}
+        }
+    };
+    const auto& k=path[isCabinShot(shot) ? shot-kCabinFirst : 0];
+    u=clampf(u,0.f,1.f);
+    float t=4.f*(.73f*u+.27f*smoothstep01(u));
+    int i=t>=4.f ? 3 : static_cast<int>(t);
+    t-=i;
+    const Point &a=k[i>0?i-1:0], &b=k[i], &c=k[i+1], &d=k[i<3?i+2:4];
+    return makeView("cabin",catmullRom(a.eye,b.eye,c.eye,d.eye,t),
+                    catmullRom(a.look,b.look,c.look,d.look,t),kLampsOut);
+}

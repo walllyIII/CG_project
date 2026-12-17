@@ -23,6 +23,7 @@ constexpr float kEmissive = 8.0f;   // light-source surfaces (lamp lenses): shad
 constexpr float kSeabed = 9.0f;     // chunked-LOD seabed: sediment shading + deformation displacement
 constexpr float kSuit = 10.0f;      // ADS suit/gear: dark cloth+armour, damped response to the helmet lights
 constexpr float kAnchor = 15.0f;    // granular cast iron under dense dark oxides
+constexpr float kBronze = 17.0f;    // non-ferrous castings, instrument rims and coils
 constexpr float kRail = 16.0f;      // narrow, fragile tubing
 constexpr float kDrift = 13.0f;     // exposed pockets of silt on deck
 constexpr float kTimber = 14.0f;    // splintered boards
