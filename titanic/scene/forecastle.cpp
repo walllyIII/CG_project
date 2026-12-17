@@ -140,7 +140,7 @@ void addCowlVentStanding(MeshData& m, float s, float x, float yaw) {
         path.push_back(f.point(glm::vec3(0.05f * std::sin(t * 2.0f), 0.24f + 1.78f * t, 0.10f * t * t)));
         radius.push_back(0.30f - 0.012f * t);
     }
-    geo::tube(m, path, radius, 12, 0.55f, false, false);
+    geo::tube(m, path, radius, 24, 0.55f, false, false);
 
     // elbow continues aft; the mouth flares open (lathe without a top cap)
     const glm::vec3 mouthBase = path.back();
@@ -178,10 +178,18 @@ void addCowlVentToppled(MeshData& m, float s, float x, float yaw) {
     for (int i = 0; i <= steps; ++i) {
         const float t = (float)i / (float)steps;
         const float rise = 0.75f * std::sin(std::min(1.0f, t * 1.8f) * 1.5707963f) * (1.0f - 0.72f * t);
-        path.push_back(f.point(glm::vec3(0.10f * t * t, 0.22f + rise, 0.16f + 2.75f * t)));
+        path.push_back(f.point(glm::vec3(0.10f * t * t, 0.22f + rise, 0.05f + 2.86f * t)));
         radius.push_back(0.30f - 0.020f * t);
     }
-    geo::tube(m, path, radius, 12, 0.62f, false, false);
+    path.insert(path.begin(),f.point({0,.109f,-.014f}));
+    radius.insert(radius.begin(),.319f);
+    geo::tube(m, path, radius, 22, 0.62f, false, false);
+    geo::lathe(m,f,{{.36f,.195f},{.378f,.233f},{.347f,.263f},{.28f,.257f}},24,.78f,false);
+    for(int j=0;j<14;++j) {
+        const float a=geo::kTwoPi*j/14.f;
+        glm::vec3 p=f.point({.343f*std::cos(a),.232f,.343f*std::sin(a)});
+        geo::cylinder(m,p,p+f.y*.039f,.021f,.02f,6,.62f);
+    }
 
     // crushed mouth: flattened loft lying on the deck
     const glm::vec3 heel = path.back();

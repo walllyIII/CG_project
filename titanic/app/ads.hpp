@@ -76,6 +76,7 @@ public:
     glm::vec3 right() const;
     glm::vec3 up() const;
     const AdsState& state() const { return m_state; }
+    static constexpr float eyeHeight() { return 1.72f; }
 
     // Called on every footfall (App routes it to silt particles + deformation footprints).
     std::function<void(const glm::vec3& footWorldPosition, float radius)> onFootstep;

@@ -8,7 +8,7 @@ MeshData build();
 
 constexpr float kSpacing = 1.52f;     // stanchion pitch (5 ft)
 constexpr float kFirstS = 0.62f;      // first / last stanchion, metres aft of the stem head
-constexpr float kLastS = 44.6f;
+constexpr float kLastS = 33.98f; // avoid floating above the well deck
 constexpr int kCourses = 4;           // three bars + the top rail
 
 // Centre of bar `course` (0 = lowest, kCourses - 1 = top rail) at station s.

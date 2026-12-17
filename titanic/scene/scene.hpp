@@ -30,6 +30,14 @@ public:
     void build();
     void destroy();
     int triangleCount() const;
+    // Scan textures are world-anchored. Moving suits, fish and artifacts keep
+    // their own materials. Chunked terrain and static debris share the deck maps.
+    bool weatherable(size_t index) const {
+        if (index >= m_opaque.size()-m_dynamicItems.size()) return false;
+        const Mesh* mesh = m_opaque[index].mesh;
+        return mesh==&m_wreck || mesh==&m_rusticles || mesh==&m_debris ||
+               mesh==&m_seabed || index>=m_baseItems.size();
+    }
     const std::vector<DrawItem>& opaqueItems() const { return m_opaque; }
     const MaterialLibrary& materials() const { return m_materials; }
     // The DSV ARGONAUT hovers above the pilot: its model matrix is refreshed every frame

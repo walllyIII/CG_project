@@ -17,6 +17,10 @@ float groundHeight(float x, float z);
 // whether a column means "deck above" or "floor below").
 float groundHeight(const glm::vec3& feet);
 
+// Physical floor within a carved room or its entry prism. Outside a
+// room this returns false so the ROV can use its own exterior clearance.
+bool roomFloorAt(const glm::vec3& p,float& floor);
+
 // Moves a capsule (radius 0.6 m, height 2.1 m, feet at \p position) out of the wreck and
 // above the sediment; keeps the tangential velocity. Returns true when it was pushed.
 bool resolveCapsule(glm::vec3& position, glm::vec3& velocity, float radius, float height,

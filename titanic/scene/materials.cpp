@@ -234,6 +234,7 @@ void MaterialLibrary::build() {
     sediment.normalTex = uploadNormal(sedimentTexels, tileMeters, "sediment");
 
     m_materials = {corrosion, sediment};
+    loadSurveyMaps();
     for (Material& m : m_materials) {
         enableAnisotropy(m.albedoTex);
         enableAnisotropy(m.normalTex);
@@ -241,6 +242,8 @@ void MaterialLibrary::build() {
 }
 
 void MaterialLibrary::destroy() {
+    tex::destroy(m_surface);
+    tex::destroy(m_relief);
     for (Material& m : m_materials) {
         tex::destroy(m.albedoTex);
         tex::destroy(m.normalTex);

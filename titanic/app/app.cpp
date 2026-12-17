@@ -41,7 +41,8 @@ std::string parentDirOf(const std::string& path) {
 
 bool writePngFile(const std::string& path, int width, int height, const std::vector<uint8_t>& rgba) {
     const int wideLen = MultiByteToWideChar(CP_ACP, 0, path.c_str(), -1, nullptr, 0);
-    std::wstring widePath(wideLen > 0 ? (size_t)wideLen - 1 : 0, L'\0');
+    if(wideLen<=0) return false;
+    std::wstring widePath((size_t)wideLen, L'\0');
     MultiByteToWideChar(CP_ACP, 0, path.c_str(), -1, widePath.data(), wideLen);
     FILE* file = _wfopen(widePath.c_str(), L"wb");
     if (!file) {
@@ -177,6 +178,8 @@ bool App::init() {
     }
 
     // Dev: TITANIC_FREECAM=1 starts in the ROV free camera (interior verification captures).
+    envFlag("TITANIC_NOHUD", m_hideHud);
+    if (m_hideHud) m_helpVisible = false;
     bool freecamEnv = false;
     if (envFlag("TITANIC_FREECAM", freecamEnv) && freecamEnv) {
         m_freecam = true;
@@ -200,6 +203,8 @@ bool App::init() {
     m_ads.onToolImpact = [](const glm::vec3& origin, const glm::vec3& dir) { silt_blow::jetImpact(origin, dir); };
 
     applyView(m_options.view);
+    bool tour=false;
+    if(interactive && m_freecam && envFlag("TITANIC_FLYBY",tour) && tour) m_surveyShot=1;
     logger::info("app initialised: mode=%d view=%d render=%dx%d", (int)m_options.mode, m_options.view,
                  renderWidth, renderHeight);
     return true;
@@ -225,6 +230,7 @@ void App::shutdown() {
 //   TITANIC_EV (exposure compensation), TITANIC_LIGHTI, TITANIC_ARGUSI, TITANIC_TURB,
 //   TITANIC_SEP, TITANIC_DEBUG (debug view index), TITANIC_TONEMAP (0 AgX, 1 ACES)
 void App::applyEnvOverrides() {
+    envFlag("TITANIC_SURVEY", m_params.surveyOn);
     envFlag("TITANIC_FOG", m_params.fogOn);
     envFlag("TITANIC_SNOW", m_params.snowOn);
     envFlag("TITANIC_SHADOWS", m_params.shadowsOn);
@@ -236,6 +242,7 @@ void App::applyEnvOverrides() {
     envFlag("TITANIC_GRAIN", m_params.grainOn);
     envFlag("TITANIC_LENS", m_params.lensOn);
     envNumber("TITANIC_EV", m_params.exposureComp);
+    if (envNumber("TITANIC_LOCK_EV", m_params.manualEV)) m_params.autoExposure = false;
     envNumber("TITANIC_LIGHTI", m_params.lampIntensity);
     envNumber("TITANIC_LAMPRISE", m_params.lampRise);
     envNumber("TITANIC_LAMPINNER", m_params.lampInnerDeg);
@@ -272,8 +279,10 @@ void App::applyEnvOverrides() {
 
 void App::applyView(int index) {
     if (index < 0 || index >= kViewCount) return;
+    m_surveyShot = 0;
     const ViewPose pose = fixedView(index);
     setActivePose(pose.position, pose.yawDeg, pose.pitchDeg);
+    if(index>=21 && !m_freecam) m_ads.setPose(pose.position-glm::vec3(0,Ads::eyeHeight(),0),pose.yawDeg,pose.pitchDeg);
     m_params.lightSeparation = pose.lightSeparation;
     m_lightSepTarget = pose.lightSeparation;
     m_viewIndex = index;
@@ -292,6 +301,11 @@ float App::probeRange(float maxRange) const {
     const glm::vec3 direction = cam.forward();
     for (float t = 0.5f; t < maxRange; t += 0.25f) {
         const glm::vec3 p = origin + direction * t;
+        float floor;
+        if(collision::roomFloorAt(p,floor)) {
+            if(p.y<floor) return t;
+            continue;
+        }
         if (p.y < noise::seabedHeight(p.x, p.z) || hull::shape::insideSolid(p, 0.0f)) return t;
     }
     return maxRange;
@@ -318,7 +332,7 @@ void App::updateArgus(float dt, bool snap) {
     else m_subjectRange += (probed - m_subjectRange) * (1.0f - std::exp(-dt / 0.45f));
     const float range = clampf(m_subjectRange, 3.0f, 16.0f);
 
-    float dimFar = 0.15f, dimNear = 4.0f, dimEnd = 9.5f;
+    float dimFar = 0.12f, dimNear = 3.1f, dimEnd = 8.5f;
     envNumber("TITANIC_LAMPFAR", dimFar);    // dev: dimmer floor and ramp
     envNumber("TITANIC_LAMPNEAR", dimNear);
     envNumber("TITANIC_LAMPEND", dimEnd);
@@ -327,6 +341,9 @@ void App::updateArgus(float dt, bool snap) {
         const float t = clampf((m_subjectRange - dimNear) / std::max(0.1f, dimEnd - dimNear), 0.0f, 1.0f);
         wantDimmer = 1.0f + (dimFar - 1.0f) * t * t * (3.0f - 2.0f * t);
     }
+    float floor;
+    if (m_params.lampAuto && collision::roomFloorAt(cam.position,floor))
+        wantDimmer=std::max(wantDimmer,.64f);
     if (snap) m_params.lampDimmer = wantDimmer;
     else m_params.lampDimmer += (wantDimmer - m_params.lampDimmer) * (1.0f - std::exp(-dt / 0.6f));
 
@@ -341,7 +358,7 @@ void App::updateArgus(float dt, bool snap) {
         else m_params.whiteBalanceDistance += (wantWb - m_params.whiteBalanceDistance) * (1.0f - std::exp(-dt / 1.2f));
     }
 
-    float height = 9.0f, lead = 0.5f;
+    float height = 7.7f, lead = 0.5f;
     envNumber("TITANIC_ARGUSH", height);     // dev: placement experiments
     envNumber("TITANIC_ARGUSLEAD", lead);
     const glm::vec3 subject = cam.position + viewForward * range;
@@ -361,6 +378,10 @@ void App::updateArgus(float dt, bool snap) {
     }
     wantPosition.y = std::max(wantPosition.y, noise::seabedHeight(wantPosition.x, wantPosition.z) + 6.0f);
 
+    // During recovery, hold the rendezvous point instead of keeping the
+    // hook 7.7 m above every ascent. The basket accepts contact at 6 m.
+    if (!snap && !m_freecam && m_gameplay.collected()>=4)
+        wantPosition=m_argusPosition;
     if (snap) {
         m_argusPosition = wantPosition;
         m_argusTarget = wantTarget;
@@ -381,6 +402,7 @@ void App::renderFrame(float time, float dt, bool cameraCut, bool still, bool ove
     frame.rovRight = cam.right();
     frame.rovUp = cam.up();
     frame.argusPosition = m_argusPosition;
+    frame.lampDim = m_params.lampDimmer;
     frame.argusTarget = m_argusTarget;
     frame.time = time;
     frame.dt = dt;
@@ -431,7 +453,7 @@ void App::renderFrame(float time, float dt, bool cameraCut, bool still, bool ove
     m_scene.setGearVisible(m_gearVisible && !m_freecam);
     m_scene.update(cam.position);
     deformation::uploadIfDirty();
-    fauna::update(frame.dt, time, cam.position, cam.forward());
+    fauna::update((still || m_timeFrozen) ? 0.0f : frame.dt, time, cam.position, cam.forward());
     m_scene.setDynamicItems(fauna::items());
 
     {
@@ -444,7 +466,7 @@ void App::renderFrame(float time, float dt, bool cameraCut, bool still, bool ove
     }
     m_renderer.render(frame, m_scene, m_params);
 
-    if (overlay) {
+    if (overlay && !m_hideHud) {
         m_renderer.beginOverlay();
         OsdData data;
         fillOsd(data, time);
@@ -456,7 +478,10 @@ void App::renderFrame(float time, float dt, bool cameraCut, bool still, bool ove
 void App::fillOsd(OsdData& data, float time) const {
     const Camera cam = activeCamera();
     data.depthMeters = kSeaLevelY - cam.position.y;
-    data.altitudeMeters = std::max(0.0f, cam.position.y - deformation::heightAt(cam.position.x, cam.position.z));
+    float insideFloor;
+    const float bed=collision::roomFloorAt(cam.position,insideFloor)
+        ? insideFloor : deformation::heightAt(cam.position.x,cam.position.z);
+    data.altitudeMeters = std::max(0.0f,cam.position.y-bed);
     data.headingDeg = std::fmod(cam.yaw * kRadToDeg + 720.0f, 360.0f);
     data.pitchDeg = cam.pitch * kRadToDeg;
     data.rangeMeters = m_renderer.centerRangeMeters();
@@ -556,7 +581,7 @@ void App::setActivePose(const glm::vec3& position, float yawDegrees, float pitch
 void App::syncControllers(bool toFreecam) {
     const Camera cam = toFreecam ? m_ads.camera() : m_rov.camera();
     m_rov.setPose(cam.position, cam.yaw * kRadToDeg, cam.pitch * kRadToDeg);
-    m_ads.setPose(cam.position, cam.yaw * kRadToDeg, cam.pitch * kRadToDeg);
+    if(!toFreecam) m_ads.setPose(cam.position-glm::vec3(0,Ads::eyeHeight(),0), cam.yaw * kRadToDeg, cam.pitch * kRadToDeg);
 }
 
 AdsInput App::readAds(bool keyboard) {
@@ -608,7 +633,9 @@ void App::handleHotkeys(bool keyboard) {
         m_helpTimer = m_helpVisible ? 1.0e9f : 0.0f;
     }
     if (input.pressed(GLFW_KEY_F8)) {
+        m_surveyShot = 0;
         m_freecam = !m_freecam;
+        m_params.debugView=0;
         syncControllers(m_freecam);
         toast(m_freecam ? "FREECAM - ROV FLIGHT (F8)" : "ADS PILOT MODE (F8)");
         m_cameraCut = true;
@@ -619,7 +646,8 @@ void App::handleHotkeys(bool keyboard) {
     }
     if (input.pressed(GLFW_KEY_F12)) saveScreenshot();
     for (int i = 0; i < 4; ++i) {
-        if (input.pressed(GLFW_KEY_F5 + i)) {
+        if (input.pressed(i==3 ? GLFW_KEY_F9 : GLFW_KEY_F5+i)) {
+            m_cameraCut=true;
             m_params.debugView = i;
             const char* names[4] = {"FINAL IMAGE", "DEBUG: ALBEDO", "DEBUG: NORMALS", "DEBUG: DIRECT LIGHT + SHADOWS"};
             toast("%s", names[i]);
@@ -627,6 +655,45 @@ void App::handleHotkeys(bool keyboard) {
     }
     if (!keyboard) return;
 
+    if (input.pressed(GLFW_KEY_J) && m_freecam) {
+        applyView((m_viewIndex<21 || m_viewIndex>=kViewCount-1) ? 21 : m_viewIndex+1);
+        toast("ROOM %d/4  %s",m_viewIndex-20,fixedView(m_viewIndex).name);
+    }
+    if (input.pressed(GLFW_KEY_I) && m_freecam && !m_scene.rooms().empty()) {
+        m_surveyShot=0;
+        m_viewIndex=-1;
+        const auto& rooms=m_scene.rooms();
+        const auto& room=rooms[m_nextRoom++%rooms.size()];
+        glm::vec3 centre(0);
+        for(int j=0;j<4;++j) centre+=.25f*glm::vec3(room.portal[j]);
+        const auto d=(room.boundsMin+room.boundsMax)*.5f-centre;
+        const float yaw=glm::length(glm::vec2(d.x,d.z))>.25f ? std::atan2(d.x,-d.z)*kRadToDeg : 180.f;
+        setActivePose(centre+glm::vec3(0,2.37f,0),yaw,-69.f);
+        m_cameraCut=true;
+        m_lightSepTarget=kLampsOut;
+        toast("PORTAL %s   Q descends, E ascends",room.name);
+        logger::info("ROV: portal %s, centre %.2f %.2f %.2f",room.name,centre.x,centre.y,centre.z);
+    }
+    if (input.pressed(GLFW_KEY_Y) && m_freecam) {
+        m_surveyShot=m_surveyShot?0:1;
+        m_surveyElapsed=0.f;
+        m_cameraCut=true;
+        m_lightSepTarget=kLampsOut;
+    }
+    if (input.pressed(GLFW_KEY_O)) {
+        m_hideHud = !m_hideHud;
+        m_helpVisible = false;
+        m_toastTimer = 0.f;
+    }
+    if (input.pressed(GLFW_KEY_M)) {
+        m_params.surveyOn = !m_params.surveyOn;
+        m_cameraCut = true;
+        toast(m_params.surveyOn && m_scene.materials().surveyColor() ? "CC0 SCAN LAYERS" : "PROCEDURAL MATERIALS");
+    }
+    if (input.pressed(GLFW_KEY_0)) {
+        applyView((m_viewIndex<15 || m_viewIndex>=20) ? 15 : m_viewIndex+1);
+        toast("BOW SURVEY %d/6  %s",m_viewIndex-14,fixedView(m_viewIndex).name);
+    }
     if (input.pressed(GLFW_KEY_R)) {
         m_renderer.reloadShaders();
         toast("SHADERS RELOADED");
@@ -681,10 +748,11 @@ void App::handleHotkeys(bool keyboard) {
         toast("EXPOSURE %+.2f EV", m_params.exposureComp);
     }
     if (input.pressed(GLFW_KEY_BACKSPACE)) {
-        m_params.exposureComp = 0.0f;
+        m_params.exposureComp = RenderParams{}.exposureComp;
         toast("EXPOSURE AUTO");
     }
-    for (int i = 0; i < kViewCount; ++i) {
+    // Only the physical digit row. Beyond 9 GLFW tokens include '=' and letters.
+    for (int i = 0; i < 9; ++i) {
         if (input.pressed(GLFW_KEY_1 + i)) {
             applyView(i);
             toast("CAMERA PRESET %d: %s", i + 1, fixedView(i).name);
@@ -729,6 +797,9 @@ void App::drawPanel() {
         if (ImGui::Button(label)) applyView(i);
     }
 
+    if (ImGui::Checkbox("CC0 scan layers (M)",&m_params.surveyOn)) m_cameraCut=true;
+    ImGui::SameLine();
+    ImGui::Checkbox("Hide HUD (O)",&m_hideHud);
     ImGui::SeparatorText("Lights");
     ImGui::Checkbox("ROV lamps (L)", &m_params.lightsOn);
     ImGui::SameLine();
@@ -777,7 +848,7 @@ void App::drawPanel() {
     ImGui::SameLine();
     ImGui::Checkbox("Scaling lasers", &m_params.laserOn);
     ImGui::SliderFloat("Glare strength", &m_params.bloomStrength, 0.0f, 0.2f, "%.3f");
-    ImGui::Combo("View (F5-F8)", &m_params.debugView, "Final image\0Albedo\0Normals\0Direct light + shadows\0");
+    ImGui::Combo("View (F5-F7,F9)", &m_params.debugView, "Final image\0Albedo\0Normals\0Direct light + shadows\0");
 
     ImGui::SeparatorText("Pilot");
     float sensitivity = m_mouseSensitivity * 1000.0f;
@@ -809,20 +880,22 @@ void App::drawUi(float dt) {
                                 ImGuiCond_Always, ImVec2(0.0f, 1.0f));
         ImGui::SetNextWindowBgAlpha(0.66f);
         if (ImGui::Begin("##help", nullptr, cardFlags)) {
-            ImGui::TextUnformatted("ABYSS SALVAGE  -  PILOT CONTROLS");
+            ImGui::TextUnformatted("WRECKLIGHT   /   PILOT CONTROLS");
             ImGui::Separator();
             ImGui::TextUnformatted(
                 "Mouse          look around (camera head)\n"
                 "W / S          thrust forward / back, along the view\n"
                 "A / D          slide left / right\n"
-                "Space / E      ascend           Ctrl / Q   descend\n"
+                "Space / Ctrl   ascend / descend      suit: E recover, Q scan\n"
                 "Shift          thruster boost   Alt        fine control\n"
-                "Mouse wheel    thruster gain    Right btn  zoom\n"
+                "ROV: Q / E  down / up   RMB  zoom    wheel  thruster gain\n"
+                "ROV: Y  auto survey    I  hatch    J  room    Suit: RMB  water jet\n"
                 "Z              depth hold       X          level the camera\n"
                 "\n"
                 "L  ROV lamps      G  Argus flood     B  lamps beside the lens (backscatter)\n"
                 "V  scattering     N  marine snow     H  shadows      T  AgX / ACES\n"
-                "1-6  camera presets     - / =  exposure     F5-F8  debug views\n"
+                "1-9  presets    0  cycle bow    - / =  exposure    F5/6/7/9  debug\n"
+                "F8  free camera / suit    M  scan layers    O  HUD     P  pause water\n"
                 "F1 or Tab  systems panel     F12  screenshot     F11  fullscreen\n"
                 "Esc  release the mouse (again: quit)          F2  show / hide this card");
         }
@@ -839,7 +912,7 @@ void App::drawUi(float dt) {
         ImGui::End();
     }
 
-    if (m_toastTimer > 0.0f) {
+    if (m_toastTimer > 0.0f && !m_hideHud) {
         m_toastTimer -= dt;
         ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x + 0.5f * viewport->Size.x, viewport->Pos.y + 0.80f * viewport->Size.y),
                                 ImGuiCond_Always, ImVec2(0.5f, 0.5f));
@@ -863,7 +936,12 @@ void App::runInteractive() {
     m_hint = "F2 CONTROLS";
 
     // Start flying straight away; the panel (F1) is the only thing that needs a cursor.
-    setCaptured(!m_panelVisible);
+    bool hidden=false;
+    envFlag("TITANIC_HIDDEN",hidden);
+    float smokeFrames=0;
+    int framesDone=0;
+    if(hidden) envNumber("TITANIC_SMOKE_FRAMES",smokeFrames);
+    setCaptured(!m_panelVisible && !hidden);
 
     // Dev: TITANIC_INPUTLOG=1 prints once a second what the input layer received and
     // what the vehicle did with it (the interactive smoke test reads this).
@@ -921,13 +999,24 @@ void App::runInteractive() {
         }
 
         handleHotkeys(!typing);
-        if (m_freecam) {
+        if (m_surveyShot && (input.down(GLFW_KEY_W) || input.down(GLFW_KEY_S) ||
+            input.down(GLFW_KEY_A) || input.down(GLFW_KEY_D))) m_surveyShot=0;
+        if (m_freecam && m_surveyShot) {
+            readPilot(false);  // discard accumulated mouse deltas
+            if(m_surveyElapsed>=kSurveySeconds) {
+                m_surveyElapsed-=kSurveySeconds;
+                m_surveyShot=m_surveyShot%kSurveyShots+1;
+                m_cameraCut=true;
+            }
+            const auto pose=bowTourPose(m_surveyShot,m_surveyElapsed/kSurveySeconds);
+            m_rov.setPose(pose.position,pose.yawDeg,pose.pitchDeg);
+            if(!m_timeFrozen && !m_panelVisible) m_surveyElapsed+=dt;
+        } else if (m_freecam) {
             m_rov.update(dt, readPilot(!typing));
         } else {
             const AdsInput adsInput = readAds(!typing);
             m_ads.update(dt, adsInput);
             m_ads.setRescuePoint(m_argusPosition);
-            m_params.lampDimmer = m_ads.state().lampDim;
             const Camera cam = activeCamera();
             const bool atArgus = glm::length(cam.position - m_argusPosition) < 6.0f;
             m_gameplay.update(dt, cam, input.pressed(GLFW_KEY_E), input.pressed(GLFW_KEY_Q), atArgus);
@@ -985,6 +1074,14 @@ void App::runInteractive() {
             m_imgui->endFrame();
         }
         m_window->swapBuffers();
+        if(smokeFrames>0 && ++framesDone>=smokeFrames) {
+            checkGLError("smoke",framesDone,"interactive");
+            const auto cam=activeCamera();
+            logger::info("interactive smoke OK: %d frames, freecam=%d hud=%d survey shot=%d position=(%.3f,%.3f,%.3f)",
+                         framesDone,int(m_freecam),int(!m_hideHud),m_surveyShot,
+                         cam.position.x,cam.position.y,cam.position.z);
+            break;
+        }
 
         ++frameCounter;
         if (now - fpsTimer >= 0.5) {
@@ -1013,8 +1110,8 @@ int App::runCapture() {
             logger::info("TITANIC_CAM override: pos=(%.1f %.1f %.1f) yaw=%.1f pitch=%.1f", x, y, z, yaw, pitch);
         }
     }
-    // Dev: TITANIC_AUTOPLAY=1 runs the W4 quest chain headlessly (walk up + E on each
-    // mainline artifact, then hook the basket at the ARGONAUT) and logs the result.
+    // Headless interaction probe. Positions the camera near each object
+    // and checks the hook distance. Does not test traversal between rooms.
     bool autoplay = false;
     if (envFlag("TITANIC_AUTOPLAY", autoplay) && autoplay) {
         auto revealedByName = [](const std::string& name) {
@@ -1061,7 +1158,7 @@ int App::runCapture() {
             logger::info("autoplay: %-18s collected=%d", item.name.c_str(), ok ? 1 : 0);
         }
         cam.position = m_argusPosition + glm::vec3(0.0f, 0.0f, 2.0f);
-        m_gameplay.update(1.0f / 60.0f, cam, false, false, true);
+        m_gameplay.update(1.0f / 60.0f, cam, false, false,glm::length(cam.position-m_argusPosition)<6.f);
         logger::info("autoplay: %d/4 artifacts, %d revealed by jet, basket hooked=%d, objective='%s'", reached,
                      sprayed, m_gameplay.complete() ? 1 : 0, m_gameplay.objective());
     }
@@ -1123,10 +1220,13 @@ int App::runRecord() {
     logger::info("record: %d frames -> %s (%dx%d @ %d fps)", totalFrames, m_options.outputPath.c_str(),
                  m_renderer.width(), m_renderer.height(), m_options.fps);
 
+    float shot=0;
+    envNumber("TITANIC_TOUR",shot);
     auto pose = [&](int frame) {
         const float u = totalFrames > 1 ? (float)frame / (float)(totalFrames - 1) : 0.0f;
-        const ViewPose p = recordPathPose(u);
-        setActivePose(p.position, p.yawDeg, p.pitchDeg);
+        const ViewPose p = shot>=1 && shot<=kSurveyShots ? bowTourPose(int(shot),u) : recordPathPose(u);
+        if(m_freecam) m_rov.setPose(p.position,p.yawDeg,p.pitchDeg);
+        else setActivePose(p.position, p.yawDeg, p.pitchDeg);
         m_params.lightSeparation = p.lightSeparation;
     };
 

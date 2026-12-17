@@ -58,4 +58,23 @@ set_target_properties(titanic PROPERTIES
 add_custom_command(TARGET titanic POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             ${TITANIC_DIR}/shaders $<TARGET_FILE_DIR:titanic>/shaders
-    COMMENT "staging shaders next to titanic.exe (needed when the exe is shipped)")
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            ${TITANIC_DIR}/assets/salvage $<TARGET_FILE_DIR:titanic>/assets/salvage
+    COMMENT "Staging shaders and CC0 maps for offline exploration")
+
+if(BUILD_TESTING)
+    add_executable(bow_survey tests/bow_survey.cpp app/rov.cpp app/views.cpp
+        engine/log.cpp engine/noise.cpp
+        scene/hull.cpp scene/hulltrim.cpp scene/bow_openings.cpp scene/anchors.cpp scene/bow_gear.cpp
+        scene/bow_weather.cpp scene/railings.cpp scene/rusticles.cpp scene/wreckbreak.cpp
+        scene/collision.cpp scene/stern.cpp scene/interior_boiler.cpp scene/interior_cargo.cpp
+        scene/interior_marconi.cpp scene/interior_stairs.cpp)
+    target_include_directories(bow_survey PRIVATE ${TITANIC_DIR}
+        ${TITANIC_DIR}/third_party/glad/include ${TITANIC_DIR}/third_party/glm)
+    target_compile_features(bow_survey PRIVATE cxx_std_17)
+    target_compile_definitions(bow_survey PRIVATE GLM_ENABLE_EXPERIMENTAL NOMINMAX WIN32_LEAN_AND_MEAN)
+    if(MINGW)
+        target_link_options(bow_survey PRIVATE -static -static-libstdc++ -static-libgcc)
+    endif()
+    add_test(NAME bow_survey COMMAND bow_survey)
+endif()

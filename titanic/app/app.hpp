@@ -65,6 +65,7 @@ private:
     float m_subjectRange = 8.0f;     // smoothed range to whatever Hercules is looking at (m)
 
     bool m_panelVisible = false;
+    bool m_hideHud = false;
     bool m_helpVisible = true;
     float m_helpTimer = 16.0f;       // the start-up help card hides itself
     bool m_timeFrozen = false;
@@ -73,6 +74,9 @@ private:
     float m_lightSepTarget = 0.85f;
     float m_fps = 0.0f;
     int m_viewIndex = 1;
+    int m_surveyShot = 0;
+    float m_surveyElapsed = 0.f;
+    size_t m_nextRoom = 0;
     float m_renderScale = 1.0f;
     float m_mouseSensitivity = 0.0019f;   // radians per pixel of mouse travel
     bool m_invertY = false;

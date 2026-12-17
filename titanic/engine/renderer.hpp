@@ -64,7 +64,7 @@ private:
     void updateLights(const FrameInput& frame, const RenderParams& params);
     void bakeProbes(const RenderParams& params);
     void shadowPass(const Scene& scene);
-    void opaquePass(const Scene& scene, const RenderParams& params);
+    void opaquePass(const Scene& scene, const RenderParams& params, float time);
     void temporalPass(int mode);
     void updateCenterRange();
 
@@ -94,6 +94,7 @@ private:
     float m_centerRange = 0.0f;
 
     Shader m_shadowShader;
+    Shader m_prepassShader;
     Shader m_surfaceShader;
     Shader m_temporalShader;
     GLuint m_whiteTexture = 0;

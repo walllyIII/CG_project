@@ -37,6 +37,7 @@ uniform float uFill;            // multiply-scattered fill, fraction of the dire
 uniform sampler2D uAlbedoTex;   // rgb = 0.5 * modulation, a = roughness detail
 uniform sampler2D uNormalTex;
 uniform float uTiling;          // 1 / (tile size in metres)
+uniform int uRoomId;          // static room draw only, 0 outside
 uniform float uInteriorFill;    // 1 when the camera is inside a room: interior ambient fill
 
 // Sediment deformation heightfield (must match surface.vert / scene/deformation.hpp).
@@ -59,6 +60,11 @@ uniform float uLaserExtinction;
 #define KIND_SEABED 9
 #define KIND_SUIT 10
 #define KIND_SUIT_AMBER 11
+#define KIND_SHACKLE 12
+#define KIND_DRIFT 13
+#define KIND_TIMBER 14
+#define KIND_ANCHOR 15
+#define KIND_RAIL 16
 
 // Must match scene/hull.hpp (hull::shape).
 const float kHullZ0 = -6.0;
@@ -216,6 +222,8 @@ float hullFootprintDistance(vec3 P) {
     return length(vec2(max(abs(P.x) - halfWidth, 0.0), s - sc));
 }
 
+#include "survey.glsl"
+
 void main() {
     vec3 P = vWorldPos;
     vec3 Ng = normalize(vNormal);
@@ -238,6 +246,7 @@ void main() {
     float rough = 0.85;
     float f0 = 0.03;
     float height = 0.0;       // procedural relief (m) -> bump
+    float aperture = 0.0;
     float siltBias = 0.0;     // how readily silt settles on this material
     float siltMax = 0.88;
     vec3 emission = vec3(0.0);   // light-source surfaces add their own radiance
@@ -280,7 +289,7 @@ void main() {
         vec4 dB = drip(s + 0.05, fs, 0.085, k * 5.7 + 9.5, 0.85, min(1.0, density + 0.2), px);
         vec4 dr = dA.x * dA.z >= dB.x * dB.z ? dA : dB;
         float grain = 0.75 + 0.5 * vnoise2(vec2(s * 90.0, drop * 22.0));
-        albedo = mix(albedo, rusticleColour(dr.y, dr.w) * grain, dr.x * (0.55 + 0.45 * dr.z));
+        albedo = mix(albedo, rusticleColour(dr.y, dr.w) * grain, dr.x * (0.55 + 0.45 * dr.z) * (uSurveyReady==0?1.:.36));
         float bumpFade = clamp(0.035 / max(px, 1e-4), 0.0, 1.0);
         height += 0.022 * dr.x * dr.z * (1.0 - 0.75 * dr.y) * bumpFade;
 
@@ -328,7 +337,7 @@ void main() {
         float cell = floor((s - rowStart) / kPortPitch + 0.5);
         float centreS = rowStart + cell * kPortPitch;
         float portHash = hash12(vec2(cell, row * 19.0 + 3.0));
-        float present = step(-0.5, cell) * step(centreS, rowEnd) * step(0.20, portHash);
+        float present = step(33.65,centreS) * step(-0.5, cell) * step(centreS, rowEnd) * step(0.20, portHash);
         vec2 q = vec2(s - centreS, drop - rowDrop);
         float dq = length(q);
         float edge = max(0.012, 1.5 * px);
@@ -348,8 +357,9 @@ void main() {
 
         albedo *= mix(vec3(1.0), detailTint, 1.0 - glass);
         rough = clamp(rough * (0.85 + 0.3 * detailRough), 0.05, 1.0);
+        aperture = glass;
         N = normalize(mix(N, Ng, glass));
-    } else if (kind == KIND_SEDIMENT || kind == KIND_SEABED) {
+    } else if (kind == KIND_SEDIMENT || kind == KIND_SEABED || kind == KIND_DRIFT) {
         // ---------------- abyssal ooze ----------------
         float macro = fbm2(P.xz * 0.05, 3);
         float mid = fbm2(P.xz * 0.7 + 9.0, 3);
@@ -412,7 +422,7 @@ void main() {
         rough = 0.93;
         f0 = 0.02;
         siltBias = -0.35;
-    } else if (kind == KIND_DECK) {
+    } else if (kind == KIND_DECK || kind == KIND_TIMBER) {
         // ---------------- forecastle / well deck: steel under what is left of the pine planking ----------------
         albedo = corrodedSteel(P, 0.4 * vWear) * detailTint;
         const float plankWidth = 0.127;
@@ -439,6 +449,18 @@ void main() {
         rough = mix(0.9, 0.55, coal);
         f0 = mix(0.03, 0.045, coal);
         siltBias = mix(0.18, -0.10, coal);
+    } else if(kind==KIND_BIO) {
+        float back=smoothstep(-.6,.65,Ng.y);
+        albedo=mix(vec3(.052,.059,.047),vec3(.006,.013,.015),back);
+        albedo*=mix(.63,1.14,smoothstep(.28,.87,vUv.x));
+        rough=.53;
+        f0=.009;
+        N=Ng;
+        siltMax=0.;
+        if(vWear>.89) {
+            albedo=vWear>.99?vec3(.0017):vec3(.052,.045,.033);
+            rough=.24;
+        }
     } else if (kind == KIND_EMISSIVE) {
         // ---------------- lamp lenses / glowing heads ----------------
         // These are the light sources themselves. The colour is warm-white LED / HMI,
@@ -485,7 +507,8 @@ void main() {
         rough = clamp(0.82 * (0.85 + 0.3 * detailRough), 0.05, 1.0);
     }
 
-    if (kind != KIND_SEDIMENT && siltMax > 0.0) {
+    surveyWeather(P, Ng, kind, viewDist, vWear, aperture, albedo, N, rough, f0, height);
+    if (uSurveyReady == 0 && kind != KIND_SEDIMENT && siltMax > 0.0) {
         // Marine snow settles on everything that faces up.
         float up = smoothstep(0.25, 0.85, Ng.y);
         float siltNoise = fbm3(P * 1.3 + 40.0, 3);
@@ -524,6 +547,9 @@ void main() {
         vec3 E = lightIrradiance(i, P, L, lightDist);
         if (max(E.r, max(E.g, E.b)) < 1e-7) continue;
         E *= waterTransmittance(lightDist + viewDist);
+        // The broad lights on the carrier have no depth maps. Do not
+        // let these two sources shine straight through the deck plate.
+        if (uRoomId>0 && i<4) E*= (i<2?.65:.005);
         fillSum += E;
         float NdotL = dot(N, L);
         if (NdotL <= 0.0 || dot(Ng, L) <= 0.0) continue;
@@ -547,7 +573,23 @@ void main() {
     }
     // Interior fill: flooded wreck rooms still scatter light around (suspended silt,
     // painted bulkheads); this keeps the inside readable without touching the exterior.
-    vec3 interiorAmbient = vec3(0.55, 0.58, 0.63) * uInteriorFill * (0.30 + 0.70 * max(Ng.y, 0.0));
+    vec3 interiorAmbient=vec3(0.);
+    if (uRoomId>0) {
+        // Cold scattered light under each breach, fading away from its
+        // projected footprint. Primary highlights still use PCSS.
+        vec3 mouth = uRoomId==1 ? vec3(0,8.98,42.9) : uRoomId==2 ? vec3(0,21.19,84.) :
+                     uRoomId==3 ? vec3(0,18.98,95.) : vec3(0,23.1,130.8);
+        vec3 d = mouth - P;
+        vec2 radius = uRoomId==2 ? vec2(4.8,5.1) : (uRoomId==5 ? vec2(1.97,1.84) : vec2(2.97,2.5));
+        float key=exp(-length(d.xz/(radius+.20*abs(d.y))))*exp(-.073*abs(d.y));
+        float facing=clamp(dot(Ng,d/max(.05,length(d))),0.,1.);
+        float bounce=.22+.78*facing;
+        interiorAmbient=vec3(.008,.017,.021)*(.38+.62*max(Ng.y,0.)) +
+            vec3(.032,.115,.17)*key*bounce;
+        interiorAmbient*=waterTransmittance(viewDist);
+    } else if (kind==KIND_STEEL || kind==KIND_DECK || kind==KIND_SUIT_AMBER) {
+        interiorAmbient=vec3(.012,.022,.024)*uInteriorFill;
+    }
     vec3 radiance = (albedo * (diffuseSum + fillSum * (uFill / kPi) + probeAmbient(P, Ng) + interiorAmbient) + specularSum) * suitDamping + emission;
 
     // ---------------- twin scaling lasers (10 cm apart, red, 650 nm) ----------------

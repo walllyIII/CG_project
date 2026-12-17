@@ -19,7 +19,7 @@ struct Options {
     bool help = false;
 };
 
-constexpr int kViewCount = 15;
+constexpr int kViewCount = 25;
 
 bool parseOptions(int argc, char** argv, Options& out, std::string& error);
 void printUsage();

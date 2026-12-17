@@ -1,0 +1,114 @@
+{
+  "gravelly_sand": {
+    "author": "Dario Barresi",
+    "source": "https://polyhaven.com/a/gravelly_sand",
+    "license": "CC0-1.0",
+    "maps": {
+      "Diffuse": {
+        "filename": "gravelly_sand_Diffuse.jpg",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/gravelly_sand/gravelly_sand_diff_2k.jpg",
+        "md5": "b90aa766dac59af8c136321149ca86bc",
+        "size": 4402825,
+        "sha256": "cdab7130a67bc70f8c241b9ab2cd41b731d2baf1ec533939a333573b80070dd6"
+      },
+      "nor_gl": {
+        "filename": "gravelly_sand_nor_gl.jpg",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/gravelly_sand/gravelly_sand_nor_gl_2k.jpg",
+        "md5": "cad65c6ba322bbd7f89e72f00d9508cf",
+        "size": 5955314,
+        "sha256": "191985454de9403961aab2a6ffd33b6ca1e4c2715712e03f3c928a8140322719"
+      },
+      "arm": {
+        "filename": "gravelly_sand_arm.jpg",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/gravelly_sand/gravelly_sand_arm_2k.jpg",
+        "md5": "ada1448787709e295ea5cb6d87d075a6",
+        "size": 3413124,
+        "sha256": "ebbb750c2112813901f424e83c901a0bb103276755beb4fb9b7df7ab0e0732fc"
+      }
+    }
+  },
+  "metal_plate_02": {
+    "author": "Rob Tuytel",
+    "source": "https://polyhaven.com/a/metal_plate_02",
+    "license": "CC0-1.0",
+    "maps": {
+      "Diffuse": {
+        "filename": "metal_plate_02_Diffuse.jpg",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/metal_plate_02/metal_plate_02_diff_2k.jpg",
+        "md5": "519b43cf88b4b6ea74bd259e976f2170",
+        "size": 2604239,
+        "sha256": "2bf77bbcf18c862bf1e1501d1953ce9d511e80df6305b46e2f38b788bd37b581"
+      },
+      "nor_gl": {
+        "filename": "metal_plate_02_nor_gl.jpg",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/metal_plate_02/metal_plate_02_nor_gl_2k.jpg",
+        "md5": "59a2c571e7dd601276f0efbd9c75bb3a",
+        "size": 565185,
+        "sha256": "1da6ddb0f455d53636754b3b629942e6aec2f77fafaf6a53cee102ec107854c1"
+      },
+      "arm": {
+        "filename": "metal_plate_02_arm.jpg",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/metal_plate_02/metal_plate_02_arm_2k.jpg",
+        "md5": "4034385b453f33877eb7619bb834a8ea",
+        "size": 4445975,
+        "sha256": "7224eb8f7563ba0822fc882dff8d287049929a5cb17299f08004b1a3c3fe9e55"
+      }
+    }
+  },
+  "rust_coarse_01": {
+    "author": "Dimitrios Savva (photography), Rico Cilliers (processing)",
+    "source": "https://polyhaven.com/a/rust_coarse_01",
+    "license": "CC0-1.0",
+    "maps": {
+      "Diffuse": {
+        "filename": "rust_coarse_01_Diffuse.jpg",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rust_coarse_01/rust_coarse_01_diff_2k.jpg",
+        "md5": "c1f3d0f3e8ea08bfed17bd27a5bb4a45",
+        "size": 3519719,
+        "sha256": "5b8801674fa53ff1b6f7853300f50aa7a1b31e69278554803bd957fe9fa7e392"
+      },
+      "nor_gl": {
+        "filename": "rust_coarse_01_nor_gl.jpg",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rust_coarse_01/rust_coarse_01_nor_gl_2k.jpg",
+        "md5": "70e8ba5a8244cffb052b9ba194610867",
+        "size": 3685688,
+        "sha256": "495d3c87da059827ffaf49dae59f967cb3e0b187f4426ab0a47088c3fa83e50b"
+      },
+      "arm": {
+        "filename": "rust_coarse_01_arm.jpg",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rust_coarse_01/rust_coarse_01_arm_2k.jpg",
+        "md5": "85be306b28a377c9a60217d107c3dcdf",
+        "size": 3527204,
+        "sha256": "22f10597662e8d5268f79960d23c4a03790a2083f9f05d0680c3535152b26843"
+      }
+    }
+  },
+  "rusty_metal_sheet": {
+    "author": "Amal Kumar",
+    "source": "https://polyhaven.com/a/rusty_metal_sheet",
+    "license": "CC0-1.0",
+    "maps": {
+      "Diffuse": {
+        "filename": "rusty_metal_sheet_Diffuse.jpg",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rusty_metal_sheet/rusty_metal_sheet_diff_2k.jpg",
+        "md5": "a7af114ffca2ec2b363acc7d55007439",
+        "size": 2802519,
+        "sha256": "1bba003f3da47728b7108fb54a8f51fec17b3d62d89eefb2bf711688e2e929b6"
+      },
+      "nor_gl": {
+        "filename": "rusty_metal_sheet_nor_gl.jpg",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rusty_metal_sheet/rusty_metal_sheet_nor_gl_2k.jpg",
+        "md5": "62d002f82b62d442569f9b60e18fe256",
+        "size": 2058355,
+        "sha256": "dbcdb93c3cd9d332ed29e144540ef81798f637a8c5ccd057e52cad28b60f3750"
+      },
+      "arm": {
+        "filename": "rusty_metal_sheet_arm.jpg",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rusty_metal_sheet/rusty_metal_sheet_arm_2k.jpg",
+        "md5": "64c3603dd9964da32b93b0df95a6dc11",
+        "size": 2531236,
+        "sha256": "74b60652855d424870baf353cc1535ad85602b6889ea1f0e064b00886b333ce9"
+      }
+    }
+  }
+}

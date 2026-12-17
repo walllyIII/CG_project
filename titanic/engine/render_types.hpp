@@ -56,50 +56,51 @@ struct RenderParams {
     // --- lights ---------------------------------------------------------------
     bool lightsOn = true;            // the two ROV lamps
     bool argusOn = true;             // overhead Argus flood
-    float lampIntensity = 9.0f;      // per lamp, see units above
+    bool surveyOn = true;            // layered oxide and sediment scan maps
+    float lampIntensity = 5.6f;      // per lamp, see units above
     bool lampAuto = true;            // the pilot aid that dims the lamps when nothing is in their reach
     float lampDimmer = 1.0f;         // 0..1, set by the app every frame (1 = full power)
-    float argusIntensity = 650.0f;   // a bank of HMI heads, far brighter than the vehicle lamps
+    float argusIntensity = 900.0f;   // a bank of HMI heads, far brighter than the vehicle lamps
     float lightSeparation = 0.85f;   // lateral offset of each lamp from the lens (m)
     float lampRise = 0.87f;          // how far above the lens the lamp bar sits with the outriggers out (m)
     float lampInnerDeg = 22.0f;      // beam: full intensity inside this half-angle ...
     float lampOuterDeg = 38.0f;      // ... and nothing outside this one
-    float argusInnerDeg = 27.0f;     // Argus flood beam: a pool of light around the subject, darkness beyond
-    float argusOuterDeg = 50.0f;
+    float argusInnerDeg = 14.0f;     // Argus flood beam: a pool of light around the subject, darkness beyond
+    float argusOuterDeg = 41.0f;
     bool shadowsOn = true;
 
     // --- water ----------------------------------------------------------------
-    float turbidity = 0.008f;        // effective particle scattering coefficient b (1/m)
+    float turbidity = 0.0036f;        // effective particle scattering coefficient b (1/m)
     float cdom = 0.010f;             // dissolved organics absorption at 440 nm (1/m)
     float whiteBalanceDistance = 3.0f;   // the camera is white-balanced for a target at this range
     bool wbAuto = true;              // auto white balance: follow the light that is actually on the subject
-    float wbNear = 3.0f;             // ... lamp-lit close work
-    float wbFar = 4.6f;              // ... Argus-lit wide shots (long, blue light paths)
+    float wbNear = 1.5f;             // ... lamp-lit close work
+    float wbFar = 2.15f;              // ... Argus-lit wide shots (long, blue light paths)
     bool fogOn = true;               // volumetric single scattering
     bool snowOn = true;              // marine snow particles
     float snowAmount = 1.0f;
 
     // --- camera ---------------------------------------------------------------
     bool autoExposure = true;
-    float exposureComp = 0.0f;       // EV added on top of the metered exposure
+    float exposureComp = -0.43f;       // EV added on top of the metered exposure
     float manualEV = 5.0f;           // used when autoExposure is off: exposure = 2^EV
     float maxGain = 40.0f;           // auto exposure never amplifies more than this (open water stays dark)
-    int tonemapper = 0;              // 0 = AgX, 1 = ACES (Hill fit)
+    int tonemapper = 1;              // 0 = AgX, 1 = ACES (Hill fit)
     bool tonemapOn = true;           // off = plain exposure + display gamma (debug)
     bool taaOn = true;
     bool bloomOn = true;
-    float bloomStrength = 0.045f;    // fraction of the image energy spread by lens glare
+    float bloomStrength = 0.027f;    // fraction of the image energy spread by lens glare
     bool lensOn = true;              // dome-port barrel distortion + lateral chromatic aberration
     bool vignetteOn = true;
-    bool grainOn = true;             // gain-dependent sensor noise
+    bool grainOn = false;             // gain-dependent sensor noise
     bool laserOn = true;             // twin scaling lasers, 10 cm apart, drawn in-world
     bool decalsOn = true;            // W6 deferred decals (rust/silt/drag/footprints); TITANIC_DECAL=0
     bool siltOn = true;              // GPU particles: silt clouds / dust / bubbles (v2 9.4); TITANIC_SILT=0
 
     // --- ambient occlusion (W6) -----------------------------------------------
     bool aoOn = true;                // GTAO pass (TITANIC_AO=0 for A/B comparisons)
-    float aoStrength = 0.85f;        // 0 = off, 1 = full AO product
-    float aoRadius = 1.0f;           // world-space horizon search radius (m)
+    float aoStrength = 0.98f;        // 0 = off, 1 = full AO product
+    float aoRadius = 1.25f;           // world-space horizon search radius (m)
 
     // --- depth of field (W6) ---------------------------------------------------
     bool dofOn = true;               // auto: only kicks in during close work (focus < ~3.5 m)
@@ -117,8 +118,8 @@ struct RenderParams {
 
     // --- screen-space reflections (W6) -----------------------------------------
     bool ssrOn = true;               // G-buffer SSR on wet/low-roughness surfaces (TITANIC_SSR=0 for A/B)
-    float ssrStrength = 0.8f;        // reflection intensity (Fresnel-weighted)
-    float ssrMaxRoughness = 0.95f;   // upper bound of the soft wetness mask (silt/sediment >=0.95 stays dry)
+    float ssrStrength = 0.24f;        // reflection intensity (Fresnel-weighted)
+    float ssrMaxRoughness = 0.75f;   // upper bound of the soft wetness mask (silt/sediment >=0.95 stays dry)
 
     // --- lens flare (W6) -------------------------------------------------------
     bool flareOn = true;

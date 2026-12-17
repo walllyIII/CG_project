@@ -16,9 +16,9 @@ using namespace hull::shape;
 
 constexpr float kTwoPi = geo::kTwoPi;
 constexpr uint32_t kSeed = 0x0FA0A5u;
-constexpr int kFishCount = 64;
 constexpr int kFishA = 40;          // shoal 1: over the well deck, in view from preset 6
-constexpr int kFishB = 24;          // shoal 2: off the starboard shell, in view from preset 13
+constexpr int kFishB = 12;          // shoal 2: off the starboard shell, in view from preset 13
+constexpr int kFishCount = kFishA + kFishB;
 constexpr int kShrimpClusters = 20;
 constexpr int kLilyCount = 16;
 constexpr int kCrabCount = 5;
@@ -130,7 +130,7 @@ glm::mat4 surfaceMatrix(const glm::vec3& p, const glm::vec3& normal, float scale
 // ---- mesh builders --------------------------------------------------------
 MeshData makeFishMesh() {
     MeshData m;
-    m.kind = surface_kind::kRock;   // dark deep-sea body (no bio branch in the shader yet)
+    m.kind = surface_kind::kBio;
     const float zs[6] = {0.52f, 0.34f, 0.10f, -0.14f, -0.36f, -0.52f};
     const float ws[6] = {0.016f, 0.070f, 0.090f, 0.072f, 0.038f, 0.010f};
     const float hs[6] = {0.040f, 0.130f, 0.155f, 0.125f, 0.062f, 0.016f};
@@ -140,7 +140,7 @@ MeshData makeFishMesh() {
         path.push_back(glm::vec3(0.0f, 0.0f, zs[i]));
         half.push_back(glm::vec2(ws[i], hs[i]));
     }
-    geo::loft(m, path, half, glm::vec3(1.0f, 0.0f, 0.0f), 7, 0.15f, true, true, 2.0f);
+    geo::loft(m, path, half, glm::vec3(1.0f, 0.0f, 0.0f), 14, 0.24f, true, true, 2.0f);
     auto tri = [&](const glm::vec3& a, const glm::vec3& b, const glm::vec3& c) {
         glm::vec3 n = glm::cross(b - a, c - a);
         const float len = glm::length(n);
@@ -149,6 +149,7 @@ MeshData makeFishMesh() {
                        geo::vertex(c, n, glm::vec2(0.0f, 1.0f), 0.15f), n);
     };
     // forked tail
+    m.kind = surface_kind::kBio;
     tri({0.0f, 0.0f, -0.46f}, {0.0f, 0.19f, -0.62f}, {0.0f, 0.05f, -0.50f});
     tri({0.0f, 0.0f, -0.46f}, {0.0f, -0.05f, -0.50f}, {0.0f, -0.16f, -0.58f});
     // dorsal + anal
@@ -157,6 +158,11 @@ MeshData makeFishMesh() {
     // pectorals
     tri({0.05f, 0.0f, 0.10f}, {0.19f, -0.03f, -0.02f}, {0.06f, -0.04f, 0.0f});
     tri({-0.05f, 0.0f, 0.10f}, {-0.19f, -0.03f, -0.02f}, {-0.06f, -0.04f, 0.0f});
+    for(float sign:{-1.f,1.f}) {
+        const glm::vec3 eye(.065f*sign,.039f,.346f);
+        geo::blob(m,eye,{.014f,.026f,.029f},.04f,524,5,7,.94f);
+        geo::blob(m,eye+glm::vec3(.011f*sign,.006f,.006f),{.005f,.014f,.016f},.04f,129,4,6,1.f);
+    }
     return m;
 }
 
@@ -432,7 +438,7 @@ void build() {
         f.p = home + glm::vec3(rng.signedUnit() * 3.5f, rng.signedUnit() * 1.2f, rng.signedUnit() * 3.5f);
         f.v = glm::vec3(rng.signedUnit() * 0.4f, rng.signedUnit() * 0.1f, rng.signedUnit() * 0.4f) +
               glm::vec3(0.25f, 0.0f, 0.0f);
-        f.scale = rng.range(0.55f, 0.85f);
+        f.scale = rng.range(0.26f, 0.62f);
         f.phase = rng.range(0.0f, kTwoPi);
         pushItem(&g_fishMesh, basisMatrix(f.v, f.p, f.scale), material_id::kCorrosion, false);
     }
@@ -445,7 +451,7 @@ void build() {
         const float y = fcTop(s) - rng.range(0.12f, 0.95f);
         const glm::vec3 n = hullNormal(s, y, side);
         const glm::vec3 p = hullPoint(s, y, side) + n * 0.015f;
-        pushItem(&g_shrimpMesh, surfaceMatrix(p, n, 1.7f + 0.35f * (float)(c % 3)), material_id::kSediment, false);
+        pushItem(&g_shrimpMesh, surfaceMatrix(p, n, .66f + 0.17f * (float)(c % 3)), material_id::kSediment, false);
     }
 
     // ---- sea lilies: near the bow and out in the debris field --------------

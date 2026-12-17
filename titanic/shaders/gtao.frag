@@ -79,7 +79,7 @@ void main() {
     }
     vec3 P = worldAtSmooth(clampUv);
     vec3 toCamera = uCameraPos - P;
-    float viewDepth = max(dot(toCamera, uCameraForward), 0.05);
+    float viewDepth = max(dot(-toCamera, uCameraForward), 0.05);
 
     // Normal from the reconstructed position; fall back to the view vector if the
     // derivatives are degenerate (single-pixel silhouettes).
@@ -129,5 +129,5 @@ void main() {
     }
 
     float ao = clamp(1.0 - uIntensity * occlusion / float(AO_DIRECTIONS), 0.0, 1.0);
-    oAo = vec4(ao, 0.0, 0.0, 1.0);
+    oAo = vec4(pow(ao, 1.6), 0.0, 0.0, 1.0);
 }

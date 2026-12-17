@@ -232,7 +232,7 @@ inline glm::vec3 coilPos() {
 void radioBench(MeshData& m) {
     const float x0 = 0.05f, x1 = 3.30f, z0 = 133.98f, z1 = 134.88f;
     const float top = floorY(134.4f, 1.4f) + 0.90f;
-    m.kind = surface_kind::kDeck;
+    m.kind = surface_kind::kTimber;
     boxAB(m, V(x0, top - 0.07f, z0), V(x1, top, z1), 0.35f);       // bench top
     boxAB(m, V(x0 + 0.06f, top - 0.58f, z0 + 0.05f), V(x1 - 0.06f, top - 0.52f, z1 - 0.05f), 0.4f);
     m.kind = surface_kind::kSteel;
@@ -244,6 +244,36 @@ void radioBench(MeshData& m) {
                      V(0.0f, top - 0.02f - floorY(z, x), 0.0f), V(0.0f, 0.0f, 0.06f), 0.5f);
         }
     }
+    // Mount the gauges on the front face as well as the surviving
+    // vertical panel. Add a flanged, bolted tray and cloth-covered leads.
+    m.kind=surface_kind::kShackle;
+    boxAB(m,V(.17f,top+.009f,134.03f),V(1.45f,top+.066f,134.76f),.63f);
+    for(int i=0;i<3;++i) {
+        float x=.437f+.363f*i;
+        glm::vec3 face(x,top+.302f,134.069f);
+        glm::vec3 n(0,0,-1);
+        geo::cylinder(m,face-.026f*n,face+.017f*n,.116f,.108f,26,.39f);
+        m.kind=surface_kind::kVoid;
+        geo::cylinder(m,face+.016f*n,face+.023f*n,.086f,.086f,26,.68f);
+        m.kind=surface_kind::kSteel;
+        for(int j=0;j<11;++j) {
+            float a=.35f+2.45f*j/10.f;
+            auto d=V(std::cos(a),std::sin(a),0);
+            geo::tube(m,{face+.026f*n+d*.062f,face+.026f*n+d*.08f},.0037f,4,.61f);
+        }
+        geo::tube(m,{face+.028f*n,face+.03f*n+V(.04f-.04f*i,.055f,0)},.005f,5,.68f);
+        geo::cylinder(m,face+.031f*n,face+.046f*n,.012f,.011f,6,.42f);
+        m.kind=surface_kind::kShackle;
+        geo::cylinder(m,face-V(0,.173f,0),face-V(0,.173f,0)+n*.067f,.047f,.034f,9,.47f);
+    }
+    for(int i=0;i<4;++i) {
+        const float x=1.07f+i*.07f;
+        geo::tube(m,{V(x,top+.13f,134.09f),V(x+.08f,top+.06f,134.f),
+                     V(x+.125f,top-.105f,133.91f),V(x+.19f,top-.195f-.06f*i,133.97f),
+                     V(x+.36f,top-.111f,133.95f),V(x+.42f,top+.03f,134.f),
+                     V(x+.63f,top+.036f,134.42f)},.011f,6,.74f);
+    }
+    m.kind=surface_kind::kRail;
     // spark-gap transmitter: cabinet, upright dial panel facing the cabin, two spheres
     boxEdges(m, V(0.22f, top, 134.08f), V(1.18f, 0.0f, 0.0f), V(0.0f, 0.48f, 0.0f), V(0.0f, 0.0f, 0.66f), 0.5f);
     boxEdges(m, V(0.20f, top + 0.44f, 134.72f), V(1.22f, 0.0f, 0.0f), V(0.0f, 0.50f, 0.0f), V(0.0f, 0.0f, 0.09f),

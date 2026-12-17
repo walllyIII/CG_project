@@ -57,9 +57,9 @@ void Scene::build() {
     const MeshData argusData = argonaut::build();
     const MeshData gearData = ads_gear::build();
 
-    m_wreck.upload(wreck.vertices, wreck.indices);
-    m_rusticles.upload(rusticleData.vertices, rusticleData.indices);
-    m_debris.upload(debrisData.vertices, debrisData.indices);
+    m_wreck.upload(wreck.vertices, wreck.indices,GL_TRIANGLES,9.f);
+    m_rusticles.upload(rusticleData.vertices, rusticleData.indices,GL_TRIANGLES,5.f);
+    m_debris.upload(debrisData.vertices, debrisData.indices,GL_TRIANGLES,10.f);
     m_seabed.upload(seabedData.vertices, seabedData.indices);
     m_argus.upload(argusData.vertices, argusData.indices);
     m_gear.upload(gearData.vertices, gearData.indices);
@@ -134,7 +134,7 @@ void Scene::buildBaseItems() {
         if (mesh && mesh->valid()) m_baseItems.push_back(DrawItem{mesh, glm::mat4(1.0f), material, castShadow});
     };
     add(&m_seabed, material_id::kSediment, false);
-    if (add, m_baseItems.size() > 0) m_seabedItem = (int)m_baseItems.size() - 1;
+    if (!m_baseItems.empty()) m_seabedItem = (int)m_baseItems.size() - 1;
     add(&m_wreck, material_id::kCorrosion, true);
     add(&m_rusticles, material_id::kCorrosion, true);
     add(&m_debris, material_id::kCorrosion, true);

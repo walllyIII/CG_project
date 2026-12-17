@@ -14,3 +14,9 @@ ViewPose fixedView(int index);
 
 // Scripted camera path for --record: u in [0,1] over the clip.
 ViewPose recordPathPose(float u);
+
+// Three independent inspection shots, parameterised over [0,1].
+// Interactive playback and lossless frame export follow the same paths.
+constexpr int kSurveyShots = 3;
+constexpr int kSurveySeconds = 8;
+ViewPose bowTourPose(int shot, float u);

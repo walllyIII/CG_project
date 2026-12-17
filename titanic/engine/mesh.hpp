@@ -18,9 +18,15 @@ constexpr float kRusticle = 3.0f;   // uv.y = 0 at the root .. 1 at the tip, wea
 constexpr float kDeck = 4.0f;       // silt-covered deck plating
 constexpr float kRock = 5.0f;       // boulders, coal, debris
 constexpr float kVoid = 6.0f;       // openings into the dark interior (hawse pipes, shafts)
+constexpr float kBio = 7.0f;        // small shoaling fish
 constexpr float kEmissive = 8.0f;   // light-source surfaces (lamp lenses): shader outputs radiance directly
 constexpr float kSeabed = 9.0f;     // chunked-LOD seabed: sediment shading + deformation displacement
 constexpr float kSuit = 10.0f;      // ADS suit/gear: dark cloth+armour, damped response to the helmet lights
+constexpr float kAnchor = 15.0f;    // granular cast iron under dense dark oxides
+constexpr float kRail = 16.0f;      // narrow, fragile tubing
+constexpr float kDrift = 13.0f;     // exposed pockets of silt on deck
+constexpr float kTimber = 14.0f;    // splintered boards
+constexpr float kShackle = 12.0f;   // dark cast iron, recessed tubes and chain links
 constexpr float kSuitAmber = 11.0f; // warm painted accents on the rig (tool housings, bezels)
 }  // namespace surface_kind
 
@@ -40,8 +46,11 @@ public:
     Mesh& operator=(const Mesh&) = delete;
 
     void upload(const std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices,
-                GLenum mode = GL_TRIANGLES);
+                GLenum mode = GL_TRIANGLES, float cellSize = 0.f);
     void draw() const;
+    // Conservative local AABBs. Cells contain whole triangles, including any
+    // part overhanging a boundary, so no seams or duplicated geometry.
+    void drawVisible(const glm::mat4& localToClip) const;
     void destroy();
     uint32_t indexCount() const { return m_indexCount; }
     GLuint vao() const { return m_vao; }
@@ -49,6 +58,11 @@ public:
     GLenum mode() const { return m_mode; }
 
 private:
+    struct Cell {
+        glm::vec3 center, half;
+        uint32_t first, count;
+    };
+    std::vector<Cell> m_cells;
     GLuint m_vao = 0, m_vbo = 0, m_ebo = 0;
     uint32_t m_indexCount = 0;
     GLenum m_mode = GL_TRIANGLES;

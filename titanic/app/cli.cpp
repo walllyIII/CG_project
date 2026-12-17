@@ -10,17 +10,20 @@ void printUsage() {
         "Usage:\n"
         "  titanic.exe                           explore in the diving suit (F2 = controls)\n"
         "  titanic.exe --windowed [--width W --height H]\n"
-        "  titanic.exe --capture <out.png> --view <0-14> --width W --height H  converged still\n"
+        "  titanic.exe --capture <out.png> --view <0-24> --width W --height H  converged still\n"
         "  titanic.exe --record <dir> --seconds 25 --fps 60 --width W --height H   PNG sequence + mp4\n"
         "  titanic.exe --benchmark <out.csv> --frames 600 --warmup 120          wall-clock benchmark\n"
         "Options:\n"
-        "  --view N     camera preset: 0 silhouette 48 m, 1 bow approach, 2 stem + anchor,\n"
+        "  --view N     camera preset: 0 silhouette 24 m, 1 bow approach, 2 stem + anchor,\n"
         "               3 anchor / backscatter, 4 forecastle deck, 5 hull plating,\n"
         "               6 well deck / foremast, 7 boat deck / davits, 8 torn break, 9 DSV ARGONAUT\n"
+        "               10-14 deck and ADS, 15-20 bow detail survey (cycle with 0)\n"
+        "               21-24 cabin survey (J in free flight), I cycles entry hatches\n"
         "  --width W / --height H   render size (offscreen modes) or window size (--windowed)\n"
         "  --scale S    interactive render scale, 0.5 .. 1.0 (default: 1.0, or less on displays\n"
         "               taller than 1440 lines so the render stays at 1440p)\n"
         "  --vsync 0|1  vertical sync (interactive default 1)\n"
+        "  Y            loop the 24 s bow survey in free flight (F8), WASD or Y to exit\n"
         "  --help       show this message\n");
 }
 

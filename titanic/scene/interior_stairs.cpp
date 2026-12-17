@@ -488,7 +488,7 @@ void stairFlight(MeshData& m, float yTop, float yBot, float xTop, float xBot, fl
     const int steps = 16;
     const float run = (xBot - xTop) / (float)steps;
     const float rise = (yTop - yBot) / (float)steps;
-    m.kind = surface_kind::kSteel;
+    m.kind = surface_kind::kTimber;
     for (int i = 0; i < intact; ++i) {
         const float xa = xTop + run * (float)i;
         const float xb = xa + run;
@@ -499,6 +499,7 @@ void stairFlight(MeshData& m, float yTop, float yBot, float xTop, float xBot, fl
         boxAB(m, V(xb - 0.04f, yt - rise, z0 + 0.04f), V(xb + 0.04f, yt - 0.06f, z1 - 0.04f),
               wearAt(xb, yt - rise, z0));
     }
+    m.kind = surface_kind::kShackle;
     // two stringers along the flight, ending (and drooping) wherever the steps stop
     for (int k = -1; k <= 1; k += 2) {
         const float z = 0.5f * (z0 + z1) + (float)k * (0.5f * (z1 - z0) - 0.12f);
@@ -607,36 +608,59 @@ void bell(MeshData& m) {
 // collapsed chandelier hanging into the well
 // ---------------------------------------------------------------------------
 void chandelier(MeshData& m) {
-    m.kind = surface_kind::kSteel;
-    const glm::vec3 top(0.0f, kBoatDeckY + 1.30f, kZCentre - 0.4f);
-    const glm::vec3 hang(0.35f, 17.35f, kZCentre + 0.6f);
-    // chain, hanging in a lazy curve
-    std::vector<glm::vec3> chain;
-    for (int i = 0; i <= 9; ++i) {
-        const float t = (float)i / 9.0f;
-        glm::vec3 p = glm::mix(top, hang, t);
-        p.x += 0.35f * std::sin(t * 3.1f);
-        p.z += 0.30f * std::sin(t * 2.2f + 1.0f);
-        chain.push_back(p);
+    // The frame hangs to one side of the opening so a submersible can
+    // descend through the centre. The links terminate at the hub.
+    const auto top=V(.56f,kBoatDeckY+1.96f,kZCentre+.30f);
+    const auto hub=V(.91f,17.97f,kZCentre+1.21f);
+    const auto up=V(0,1,0);
+    auto point=[&](float t) {
+        return glm::mix(top,hub,t)+V(.16f,0,.07f)*std::sin(t*3.141593f);
+    };
+    m.kind=surface_kind::kShackle;
+    geo::cylinder(m,top+.085f*up,top-.074f*up,.086f,.068f,10,.53f);
+    for(int k=0;k<44;++k) {
+        auto a=point(k/44.f),b=point((k+1)/44.f);
+        geo::chainLink(m,.5f*(a+b),b-a,k%2 ? V(1,0,0) : V(0,0,1),
+                       glm::length(b-a)+.044f,.090f,.013f,.52f);
     }
-    geo::tube(m, chain, 0.032f, 4, 0.5f);
-    // bent bronze frame: two tilted rings plus broken arms
-    geo::Frame rf = geo::frameFromY(hang, glm::normalize(V(0.25f, 1.0f, 0.12f)), V(1.0f, 0.0f, 0.0f));
-    geo::ring(m, rf, 0.85f, 0.85f, 0.045f, 16, 4, 0.4f);
-    geo::Frame rf2 = geo::frameFromY(hang + V(0.1f, -0.35f, -0.05f), glm::normalize(V(-0.4f, 1.0f, 0.3f)),
-                                     V(1.0f, 0.0f, 0.0f));
-    geo::ring(m, rf2, 0.58f, 0.58f, 0.040f, 12, 4, 0.45f);
-    for (int i = 0; i < 8; ++i) {
-        const float a = 6.2831853f * (float)i / 8.0f;
-        const glm::vec3 dir(std::cos(a), 0.0f, std::sin(a));
-        const glm::vec3 s = hang + dir * 0.58f;
-        const glm::vec3 e = s + dir * 0.22f + V(0.0f, (geo::hash1((float)i) - 0.5f) * 0.5f, 0.0f);
-        geo::tube(m, {s, e}, 0.026f, 4, 0.5f);
-        // glass drops (a few survive as dark shards)
-        if (geo::hash1((float)i * 2.7f) > 0.4f) {
-            m.kind = surface_kind::kVoid;
-            boxEdges(m, e, dir * 0.06f + V(0.0f, 0.0f, 0.0f), V(0.0f, 0.16f, 0.0f), V(0.04f, 0.0f, 0.04f), 0.1f);
-            m.kind = surface_kind::kSteel;
+    geo::cylinder(m,hub+.045f*up,hub-1.15f*up,.041f,.025f,10,.67f);
+    for(float h:{0.f,.36f,.69f,1.12f}) {
+        glm::vec3 p=hub-up*h;
+        geo::cylinder(m,p+up*.058f,p-up*.048f,.09f,.064f,12,.48f);
+    }
+    auto centre=hub-up*.63f;
+    auto lower=centre+V(.018f,-.32f,-.05f);
+    auto frame=[&](glm::vec3 o,glm::vec3 n) {
+        auto q=geo::frameFromY(o,glm::normalize(n),V(1,0,0));
+        std::swap(q.y,q.z); q.z=-q.z;
+        return q;
+    };
+    auto large=frame(centre,V(.24f,1,.17f)),small=frame(lower,V(.20f,1,.22f));
+    geo::ring(m,large,.76f,.79f,.027f,40,7,.63f);
+    geo::ring(m,small,.441f,.486f,.020f,32,6,.59f);
+    geo::Rng rng(427u);
+    for(int i=0;i<12;++i) {
+        float t=geo::kTwoPi*i/12.f;
+        auto a=large.point(V(.76f*std::cos(t),.79f*std::sin(t),0));
+        auto b=small.point(V(.441f*std::cos(t),.486f*std::sin(t),0));
+        auto out=glm::normalize(a-centre);
+        if(i%3==0) {
+            geo::tube(m,{hub,hub+out*.25f-up*.23f,a},.018f,6,.64f);
+            geo::tube(m,{centre,a,b,lower},.018f,6,.53f);
+        } else geo::tube(m,{a,b},.009f,5,.76f);
+        if(i==2 || i==5 || i==6 || i==10) continue;
+        // Collapsed lamp holders and short strings of encrusted pendants.
+        auto end=a+out*.124f+up*(.083f+rng.signedUnit()*.094f);
+        m.kind=surface_kind::kSteel;
+        geo::tube(m,{a,a+out*.091f-up*.024f,end},.018f,6,.44f);
+        geo::cylinder(m,end,end+up*.074f,.046f,.059f,9,.58f);
+        geo::cylinder(m,end+up*.074f,end+up*.098f,.061f,.036f,9,.52f);
+        m.kind=surface_kind::kShackle;
+        for(auto p:{a,b}) {
+            float length=rng.range(.083f,.34f);
+            geo::tube(m,{p,p-up*length},.007f,4,.64f);
+            for(float h=.038f;h<length;h+=.047f)
+                geo::blob(m,p-h*up,{.019f,.025f,.019f},.16f,rng.nextU32(),4,5,.5f);
         }
     }
 }

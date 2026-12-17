@@ -5,7 +5,7 @@
 //   lens      : slight barrel distortion + lateral chromatic aberration, glare
 //               (bloom), natural vignetting
 //   sensor    : exposure from the meter, gain-dependent shot/read noise
-//   display   : AgX (default) or ACES tone mapping, display encoding, dither
+//   display   : AgX or ACES (default) tone mapping, display encoding, dither
 // =============================================================================
 in vec2 vUv;
 layout(location = 0) out vec4 oColor;
@@ -139,7 +139,7 @@ void main() {
         float t = clamp(uGradeTemperature, -1.0, 1.0);
         g *= vec3(1.0 + 0.06 * t, 1.0, 1.0 - 0.06 * t);
         float l = dot(g, vec3(0.2126, 0.7152, 0.0722));
-        vec3 shadowTint = vec3(-0.030, 0.008, 0.045);   // cool teal in the shadows
+        vec3 shadowTint = vec3(-0.023, 0.012, 0.026) * smoothstep(0.0, 0.08, l);   // cool teal in the shadows
         vec3 highTint = vec3(0.055, 0.020, -0.030);     // warm amber in the highlights
         g += uGradeSplit * (shadowTint * (1.0 - smoothstep(0.0, 0.50, l)) +
                             highTint * smoothstep(0.40, 0.95, l));
