@@ -124,6 +124,7 @@ bool App::init() {
         m_renderScale = std::max(0.5f, 1440.0f / (float)m_window->framebufferHeight());
         logger::info("render scale %.2f (display is %d lines tall)", m_renderScale, m_window->framebufferHeight());
     }
+    m_pendingScale = m_renderScale;
     if (interactive) {
         renderWidth = (int)std::lround((float)m_window->framebufferWidth() * m_renderScale);
         renderHeight = (int)std::lround((float)m_window->framebufferHeight() * m_renderScale);
@@ -341,6 +342,10 @@ void App::updateArgus(float dt, bool snap) {
         else m_params.whiteBalanceDistance += (wantWb - m_params.whiteBalanceDistance) * (1.0f - std::exp(-dt / 1.2f));
     }
 
+    // Hold station for the hand-off. Following the diver 9 m overhead would
+    // keep moving the recovery point out of the 6 m interaction range.
+    if (m_gameplay.collected() >= 4 && !m_gameplay.complete()) return;
+
     float height = 9.0f, lead = 0.5f;
     envNumber("TITANIC_ARGUSH", height);     // dev: placement experiments
     envNumber("TITANIC_ARGUSLEAD", lead);
@@ -388,6 +393,7 @@ void App::renderFrame(float time, float dt, bool cameraCut, bool still, bool ove
     frame.height = m_renderer.height();
     frame.cameraCut = cameraCut;
     frame.still = still;
+    frame.interactive = m_options.mode == Options::Mode::Interactive;
     {
         static float dofFocus = -1.0f;
         static bool dofParsed = false;
@@ -461,7 +467,7 @@ void App::fillOsd(OsdData& data, float time) const {
     data.pitchDeg = cam.pitch * kRadToDeg;
     data.rangeMeters = m_renderer.centerRangeMeters();
     data.lampsOn = m_params.lightsOn;
-    data.lampPercent = (int)std::lround(100.0f * m_params.lampDimmer);
+    data.lampPercent = (int)std::lround(100.0f * (m_freecam ? 1.0f : m_params.lampDimmer * m_ads.state().lampDim));
     data.argusOn = m_params.argusOn;
     data.secondsOfDayUtc = kMissionEpochSeconds + (double)time;
     data.reticle = m_params.debugView == 0;
@@ -572,6 +578,7 @@ AdsInput App::readAds(bool keyboard) {
         ads.pitchKeys = axis(input.down(GLFW_KEY_UP), input.down(GLFW_KEY_DOWN));
         ads.boost = input.down(GLFW_KEY_LEFT_SHIFT) || input.down(GLFW_KEY_RIGHT_SHIFT);
         ads.swim = input.down(GLFW_KEY_SPACE);
+        ads.interact = input.pressed(GLFW_KEY_E);
         ads.scan = input.pressed(GLFW_KEY_Q);
     }
     if (input.cursorCaptured()) {
@@ -618,8 +625,9 @@ void App::handleHotkeys(bool keyboard) {
         m_cameraCut = true;
     }
     if (input.pressed(GLFW_KEY_F12)) saveScreenshot();
+    constexpr int debugKeys[] = {GLFW_KEY_F5, GLFW_KEY_F6, GLFW_KEY_F7, GLFW_KEY_F9};
     for (int i = 0; i < 4; ++i) {
-        if (input.pressed(GLFW_KEY_F5 + i)) {
+        if (input.pressed(debugKeys[i])) {
             m_params.debugView = i;
             const char* names[4] = {"FINAL IMAGE", "DEBUG: ALBEDO", "DEBUG: NORMALS", "DEBUG: DIRECT LIGHT + SHADOWS"};
             toast("%s", names[i]);
@@ -684,8 +692,8 @@ void App::handleHotkeys(bool keyboard) {
         m_params.exposureComp = 0.0f;
         toast("EXPOSURE AUTO");
     }
-    for (int i = 0; i < kViewCount; ++i) {
-        if (input.pressed(GLFW_KEY_1 + i)) {
+    for (int i = 0; i < 10; ++i) {
+        if (input.pressed(i == 9 ? GLFW_KEY_0 : GLFW_KEY_1 + i)) {
             applyView(i);
             toast("CAMERA PRESET %d: %s", i + 1, fixedView(i).name);
         }
@@ -719,7 +727,14 @@ void App::drawPanel() {
     }
     ImGui::Text("%.1f FPS  (%.2f ms)   %d x %d   %d k triangles", m_fps, m_fps > 0.01f ? 1000.0f / m_fps : 0.0f,
                 m_renderer.width(), m_renderer.height(), m_scene.triangleCount() / 1000);
-    ImGui::Text("camera gain x%.1f   range %.2f m", m_renderer.currentExposure(), m_renderer.centerRangeMeters());
+    // Reading the exposure texture synchronises the GPU. Sample it only
+    // while the panel is visible and at a readable refresh rate.
+    const double now = m_window->time();
+    if (now >= m_nextExposureRead) {
+        m_panelExposure = m_renderer.currentExposure();
+        m_nextExposureRead = now + 0.5;
+    }
+    ImGui::Text("camera gain x%.1f   range %.2f m", m_panelExposure, m_renderer.centerRangeMeters());
 
     ImGui::SeparatorText("Camera presets");
     for (int i = 0; i < kViewCount; ++i) {
@@ -777,16 +792,15 @@ void App::drawPanel() {
     ImGui::SameLine();
     ImGui::Checkbox("Scaling lasers", &m_params.laserOn);
     ImGui::SliderFloat("Glare strength", &m_params.bloomStrength, 0.0f, 0.2f, "%.3f");
-    ImGui::Combo("View (F5-F8)", &m_params.debugView, "Final image\0Albedo\0Normals\0Direct light + shadows\0");
+    ImGui::Combo("View (F5-F7, F9)", &m_params.debugView, "Final image\0Albedo\0Normals\0Direct light + shadows\0");
 
     ImGui::SeparatorText("Pilot");
     float sensitivity = m_mouseSensitivity * 1000.0f;
     if (ImGui::SliderFloat("Mouse sensitivity", &sensitivity, 0.4f, 6.0f, "%.2f")) m_mouseSensitivity = sensitivity / 1000.0f;
     ImGui::Checkbox("Invert mouse Y", &m_invertY);
-    float scale = m_renderScale;
-    ImGui::SliderFloat("Render scale", &scale, 0.5f, 1.0f, "%.2f");
-    if (ImGui::IsItemDeactivatedAfterEdit() || (!ImGui::IsItemActive() && scale != m_renderScale)) m_renderScale = scale;
-    else if (ImGui::IsItemActive()) ImGui::SetTooltip("release to apply (%.2f)", scale);
+    ImGui::SliderFloat("Render scale", &m_pendingScale, 0.25f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+    if (ImGui::IsItemActive()) ImGui::SetTooltip("release to apply (%.2f)", m_pendingScale);
+    else m_renderScale = m_pendingScale;
     if (ImGui::Button("Reload shaders (R)")) m_renderer.reloadShaders();
     ImGui::SameLine();
     if (ImGui::Button("Screenshot (F12)")) saveScreenshot();
@@ -815,14 +829,15 @@ void App::drawUi(float dt) {
                 "Mouse          look around (camera head)\n"
                 "W / S          thrust forward / back, along the view\n"
                 "A / D          slide left / right\n"
-                "Space / E      ascend           Ctrl / Q   descend\n"
+                "Space          ascend           Ctrl / C   descend\n"
                 "Shift          thruster boost   Alt        fine control\n"
-                "Mouse wheel    thruster gain    Right btn  zoom\n"
-                "Z              depth hold       X          level the camera\n"
+                "ADS            Q scan    Right btn clear silt    E recover\n"
+                "Middle btn     aim hand lamp    F8         toggle freecam\n"
+                "Freecam        Wheel gain   Right btn zoom   Z depth hold   X level\n"
                 "\n"
                 "L  ROV lamps      G  Argus flood     B  lamps beside the lens (backscatter)\n"
                 "V  scattering     N  marine snow     H  shadows      T  AgX / ACES\n"
-                "1-6  camera presets     - / =  exposure     F5-F8  debug views\n"
+                "1-9, 0  camera presets     - / =  exposure     F5-F7, F9  debug views\n"
                 "F1 or Tab  systems panel     F12  screenshot     F11  fullscreen\n"
                 "Esc  release the mouse (again: quit)          F2  show / hide this card");
         }
@@ -927,17 +942,18 @@ void App::runInteractive() {
             const AdsInput adsInput = readAds(!typing);
             m_ads.update(dt, adsInput);
             m_ads.setRescuePoint(m_argusPosition);
-            m_params.lampDimmer = m_ads.state().lampDim;
             const Camera cam = activeCamera();
             const bool atArgus = glm::length(cam.position - m_argusPosition) < 6.0f;
-            m_gameplay.update(dt, cam, input.pressed(GLFW_KEY_E), input.pressed(GLFW_KEY_Q), atArgus);
+            m_gameplay.update(dt, cam, adsInput.interact, adsInput.scan, atArgus);
             if (m_gameplay.justChanged()) {
                 for (int i = 0; i < m_scene.pickupCount(); ++i) {
                     m_scene.setPickupVisible(i, !m_gameplay.collectedAt(i));
                 }
             }
             const char* message = m_gameplay.lastMessage();
-            if (message && m_lastGameplayMessage != message) {
+            if (!message) {
+                m_lastGameplayMessage.clear();
+            } else if (m_lastGameplayMessage != message) {
                 m_lastGameplayMessage = message;
                 toast("%s", message);
             }
@@ -1123,21 +1139,14 @@ int App::runRecord() {
     logger::info("record: %d frames -> %s (%dx%d @ %d fps)", totalFrames, m_options.outputPath.c_str(),
                  m_renderer.width(), m_renderer.height(), m_options.fps);
 
-    auto pose = [&](int frame) {
-        const float u = totalFrames > 1 ? (float)frame / (float)(totalFrames - 1) : 0.0f;
-        const ViewPose p = recordPathPose(u);
-        setActivePose(p.position, p.yawDeg, p.pitchDeg);
-        m_params.lightSeparation = p.lightSeparation;
-    };
-
     // Pre-roll on the first pose so the temporal history, Argus and the exposure
     // meter are settled before frame 0.
-    pose(0);
+    setPathPose(0, totalFrames);
     updateArgus(0.0f, true);
     for (int i = 0; i < 24; ++i) renderFrame(0.0f, dt, i == 0, false, false);
 
     for (int i = 0; i < totalFrames; ++i) {
-        pose(i);
+        setPathPose(i, totalFrames);
         updateArgus(dt, false);
         renderFrame((float)i * dt, dt, false, false, true);
         m_renderer.captureRGBA8(pixels);
@@ -1162,10 +1171,21 @@ int App::runRecord() {
     return 0;
 }
 
+void App::setPathPose(int frame, int totalFrames) {
+    const float u = totalFrames > 1 ? (float)frame / (float)(totalFrames - 1) : 0.0f;
+    const ViewPose p = recordPathPose(u);
+    setActivePose(p.position, p.yawDeg, p.pitchDeg);
+    m_params.lightSeparation = p.lightSeparation;
+}
+
 int App::runBenchmark() {
     m_window->setVsync(false);
     const float dt = 1.0f / 60.0f;
 
+    if (m_options.benchmarkPath) {
+        setPathPose(0, m_options.frames);
+        updateArgus(0.0f, true);
+    }
     for (int i = 0; i < m_options.warmup; ++i) renderFrame(10.0f + dt * (float)i, dt, i == 0, false, false);
     glFinish();
 
@@ -1174,7 +1194,11 @@ int App::runBenchmark() {
     const double tStart = wallSeconds();
     for (int i = 0; i < m_options.frames; ++i) {
         const double t0 = wallSeconds();
-        renderFrame(10.0f + dt * (float)(m_options.warmup + i), dt, false, false, false);
+        if (m_options.benchmarkPath) {
+            setPathPose(i, m_options.frames);
+            updateArgus(dt, false);
+        }
+        renderFrame(10.0f + dt * (float)(m_options.warmup + i), dt, i == 0 && !m_options.warmup, false, false);
         glFinish();
         samples.push_back((wallSeconds() - t0) * 1000.0);
     }
@@ -1200,7 +1224,7 @@ int App::runBenchmark() {
     }
     csv << "# titanic benchmark; wall clock, vsync off, glFinish per frame\n";
     csv << "# resolution=" << m_renderer.width() << "x" << m_renderer.height() << " frames=" << m_options.frames
-        << " warmup=" << m_options.warmup << " view=" << m_options.view << "\n";
+        << " warmup=" << m_options.warmup << " view=" << (m_options.benchmarkPath ? "path" : std::to_string(m_options.view)) << "\n";
     csv << "# scene=" << m_scene.triangleCount() << " triangles\n";
     csv << "frame,ms\n";
     for (int i = 0; i < (int)samples.size(); ++i) csv << i << "," << samples[(size_t)i] << "\n";
@@ -1213,8 +1237,8 @@ int App::runBenchmark() {
     csv << "# average_fps=" << averageFps << "\n";
     csv.close();
 
-    logger::info("benchmark: %dx%d frames=%d warmup=%d view=%d", m_renderer.width(), m_renderer.height(),
-                 m_options.frames, m_options.warmup, m_options.view);
+    logger::info("benchmark: %dx%d frames=%d warmup=%d view=%s", m_renderer.width(), m_renderer.height(),
+                 m_options.frames, m_options.warmup, m_options.benchmarkPath ? "path" : fixedView(m_options.view).name);
     logger::info("  average FPS = %.2f (frames / wall-clock seconds)", averageFps);
     logger::info("  mean %.3f ms | p50 %.3f | p95 %.3f | p99 %.3f | max %.3f", avgMs, p50, p95, p99, maxMs);
     logger::info("  csv: %s", m_options.outputPath.c_str());

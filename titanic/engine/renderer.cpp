@@ -73,7 +73,8 @@ bool Renderer::init(int width, int height) {
     if (!m_surfaceShader.load("surface.vert", "surface.frag")) return false;
     if (!m_temporalShader.load("fullscreen.vert", "taa.frag")) return false;
 
-    // --- shadow maps: one array texture, one layer per light, linear depth ------
+    // --- shadow maps: one array texture, one layer per light ------
+    m_shadowValid.fill(false);
     glCreateTextures(GL_TEXTURE_2D_ARRAY, 1, &m_shadowArray);
     glTextureStorage3D(m_shadowArray, 1, GL_DEPTH_COMPONENT32F, kShadowMapSize, kShadowMapSize, kMaxLights);
     glTextureParameteri(m_shadowArray, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -115,16 +116,12 @@ bool Renderer::init(int width, int height) {
     m_whiteTexture = tex::create2D(1, 1, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, grey, false, true);
     m_flatNormalTexture = tex::create2D(1, 1, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, flatNormal, false, true);
 
-    glCreateBuffers(2, m_rangePbo);
-    for (int i = 0; i < 2; ++i) {
-        const float zero = 1.0f;
-        glNamedBufferData(m_rangePbo[i], sizeof(float), &zero, GL_STREAM_READ);
-    }
+    glCreateBuffers(1, &m_rangePbo);
+    glNamedBufferData(m_rangePbo, sizeof(float), nullptr, GL_STREAM_READ);
 
     if (!createTargets(width, height)) return false;
 
-    m_atmosphere.init(width, height);
-    m_post.init(width, height);
+    if (!m_atmosphere.init(width, height) || !m_post.init(width, height)) return false;
     m_water.update(m_params.cdom, m_params.turbidity, kWhiteBalanceReference);
     m_probes.init();
     m_gtao.init(width, height);
@@ -199,7 +196,7 @@ bool Renderer::createTargets(int width, int height) {
 
     m_historyValid = false;
     m_stillSamples = 0;
-    m_rangeFrames = 0;
+    resetCenterRange();
     return true;
 }
 
@@ -235,7 +232,8 @@ void Renderer::shutdown() {
     tex::destroy(m_shadowArray);
     if (m_shadowCompareSampler) { glDeleteSamplers(1, &m_shadowCompareSampler); m_shadowCompareSampler = 0; }
     if (m_shadowRawSampler) { glDeleteSamplers(1, &m_shadowRawSampler); m_shadowRawSampler = 0; }
-    if (m_rangePbo[0]) { glDeleteBuffers(2, m_rangePbo); m_rangePbo[0] = m_rangePbo[1] = 0; }
+    resetCenterRange();
+    if (m_rangePbo) { glDeleteBuffers(1, &m_rangePbo); m_rangePbo = 0; }
     tex::destroy(m_whiteTexture);
     tex::destroy(m_flatNormalTexture);
     m_shadowShader.destroy();
@@ -258,6 +256,8 @@ void Renderer::resize(int width, int height) {
 void Renderer::reloadShaders() {
     logger::info("hot reload: recompiling all shaders");
     m_shadowShader.reload();
+    m_shadowValid.fill(false);
+    m_historyValid = false;
     m_surfaceShader.reload();
     m_temporalShader.reload();
     m_atmosphere.reloadShaders();
@@ -336,7 +336,7 @@ void Renderer::updateLights(const FrameInput& frame, const RenderParams& params)
         const float side = i == 4 ? -1.0f : 1.0f;
         const bool hand = (i == 5 && frame.handLampOn);
         SpotLight& light = m_lights[i];
-        light.position = lens + right * (side * 0.16f) + up * 0.06f - forward * 0.08f;
+        light.position = lens + right * (side * params.lightSeparation) + up * 0.06f - forward * 0.08f;
         light.direction = hand ? glm::normalize(frame.handLampDir) : forward;
         light.intensity = helmetColor * (hand ? 2.2f : 1.0f);
         light.cosInner = std::cos((hand ? 10.0f : 18.0f) * kDegToRad);
@@ -367,6 +367,26 @@ void Renderer::bakeProbes(const RenderParams& params) {
 }
 
 void Renderer::shadowPass(const Scene& scene) {
+    // Only casters affect shadow depth. Animation of non-casting fish, the
+    // vehicle and camera jitter must not invalidate a stationary light.
+    size_t count = 0;
+    for (const DrawItem& item : scene.opaqueItems()) {
+        if (!item.castShadow || !item.mesh || !item.mesh->valid()) continue;
+        const ShadowCaster caster{item.mesh->uploadId(), item.model};
+        if (count == m_shadowCasters.size()) {
+            m_shadowCasters.push_back(caster);
+            m_shadowValid.fill(false);
+        } else if (m_shadowCasters[count].uploadId != caster.uploadId || m_shadowCasters[count].model != caster.model) {
+            m_shadowCasters[count] = caster;
+            m_shadowValid.fill(false);
+        }
+        ++count;
+    }
+    if (count != m_shadowCasters.size()) {
+        m_shadowCasters.resize(count);
+        m_shadowValid.fill(false);
+    }
+
     glDisable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);
     glDepthMask(GL_TRUE);
@@ -375,16 +395,18 @@ void Renderer::shadowPass(const Scene& scene) {
     m_shadowShader.use();
     for (int i = 0; i < kMaxLights; ++i) {
         if (!m_lights[i].enabled || m_lights[i].shadowStrength <= 0.0f) continue;
+        if (m_shadowValid[i] && m_shadowMatrices[i] == m_lights[i].viewProj) continue;
         m_shadowFbo[i].bindForDraw();
         glClearDepth(1.0);
         glClear(GL_DEPTH_BUFFER_BIT);
         m_shadowShader.setMat4("uLightViewProj", m_lights[i].viewProj);
-        m_shadowShader.setFloat("uLightFar", m_lights[i].farZ);
         for (const DrawItem& item : scene.opaqueItems()) {
             if (!item.castShadow || !item.mesh || !item.mesh->valid()) continue;
             m_shadowShader.setMat4("uModel", item.model);
-            item.mesh->draw();
+            item.mesh->drawVisible(m_lights[i].viewProj * item.model);
         }
+        m_shadowMatrices[i] = m_lights[i].viewProj;
+        m_shadowValid[i] = true;
     }
 }
 
@@ -479,17 +501,21 @@ void Renderer::opaquePass(const Scene& scene, const RenderParams& params) {
     };
 
     const auto& items = scene.opaqueItems();
+    int boundMaterial = -1;
     for (size_t itemIndex = 0; itemIndex < items.size(); ++itemIndex) {
         const DrawItem& item = items[itemIndex];
         if (!item.mesh || !item.mesh->valid()) continue;
         const int roomIndex = itemInRoom(itemIndex);
         if (roomIndex >= 0 && !roomVisible(rooms[(size_t)roomIndex])) continue;
-        const Material& material = scene.materials().get(item.material);
         s.setMat4("uModel", item.model);
-        s.setFloat("uTiling", material.tiling);
-        glBindTextureUnit(2, material.albedoTex ? material.albedoTex : m_whiteTexture);
-        glBindTextureUnit(3, material.normalTex ? material.normalTex : m_flatNormalTexture);
-        item.mesh->draw();
+        if (boundMaterial != item.material) {
+            const Material& material = scene.materials().get(item.material);
+            s.setFloat("uTiling", material.tiling);
+            glBindTextureUnit(2, material.albedoTex ? material.albedoTex : m_whiteTexture);
+            glBindTextureUnit(3, material.normalTex ? material.normalTex : m_flatNormalTexture);
+            boundMaterial = item.material;
+        }
+        item.mesh->drawVisible(m_viewProj * item.model);
     }
 }
 
@@ -512,37 +538,42 @@ void Renderer::temporalPass(int mode) {
     s.setMat4("uPrevViewProj", m_prevViewProjNoJitter);
     s.setVec2("uTexel", glm::vec2(1.0f / (float)m_width, 1.0f / (float)m_height));
     s.setInt("uMode", mode);
+    s.setInt("uStationary", m_viewProjNoJitter == m_prevViewProjNoJitter);
     s.setInt("uSampleIndex", m_stillSamples);
     m_fullscreen.draw();
     m_historyIndex = write;
 }
 
-// Sonar-style range to whatever sits under the centre of the frame. The depth
-// texel is read through a pixel-pack buffer and collected one frame later, so the
-// render thread never waits for the GPU.
-void Renderer::updateCenterRange() {
-    const int write = m_rangeIndex;
-    const int read = 1 - m_rangeIndex;
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, m_sceneFbo.fbo);
-    glBindBuffer(GL_PIXEL_PACK_BUFFER, m_rangePbo[write]);
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glReadPixels(m_width / 2, m_height / 2, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
-    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+void Renderer::resetCenterRange() {
+    if (m_rangeFence) glDeleteSync(m_rangeFence);
+    m_rangeFence = nullptr;
+    m_centerRange = 0.0f;
+}
 
-    if (m_rangeFrames > 0) {
+void Renderer::updateCenterRange(bool interactive) {
+    if (m_rangeFence) {
+        // Offline frames require deterministic one-frame latency. In play,
+        // keep the last reading if the previous depth pass is still in flight.
+        if (interactive && glClientWaitSync(m_rangeFence, 0, 0) == GL_TIMEOUT_EXPIRED) return;
+        glDeleteSync(m_rangeFence);
         float depth = 1.0f;
-        glGetNamedBufferSubData(m_rangePbo[read], 0, sizeof(float), &depth);
+        glGetNamedBufferSubData(m_rangePbo, 0, sizeof(float), &depth);
         if (depth >= 0.9999995f || !std::isfinite(depth)) {
             m_centerRange = 0.0f;
         } else {
             const float ndc = depth * 2.0f - 1.0f;
-            const float n = m_camera.nearZ, f = m_camera.farZ;
+            const float n = m_rangeNear, f = m_rangeFar;
             m_centerRange = 2.0f * n * f / (f + n - ndc * (f - n));
         }
     }
-    m_rangeIndex = read;
-    ++m_rangeFrames;
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, m_sceneFbo.fbo);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, m_rangePbo);
+    glReadPixels(m_width / 2, m_height / 2, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    m_rangeFence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+    m_rangeNear = m_camera.nearZ;
+    m_rangeFar = m_camera.farZ;
 }
 
 void Renderer::render(const FrameInput& frame, const Scene& scene, const RenderParams& userParams) {
@@ -562,11 +593,18 @@ void Renderer::render(const FrameInput& frame, const Scene& scene, const RenderP
         params.manualEV = 0.0f;
         params.exposureComp = 0.0f;
         params.tonemapOn = false;
+        params.ssrOn = false;
+        params.decalsOn = false;
+        params.siltOn = false;
+        params.dofOn = false;
+        params.gradeOn = false;
     }
+    if (params.debugView != m_params.debugView || params.taaOn != m_params.taaOn) m_historyValid = false;
     m_params = params;
     m_camera = frame.camera;
 
     if (frame.cameraCut) {
+        resetCenterRange();
         m_historyValid = false;
         m_stillSamples = 0;
     }
@@ -611,7 +649,7 @@ void Renderer::render(const FrameInput& frame, const Scene& scene, const RenderP
 
     // 2. opaque surfaces
     opaquePass(scene, params);
-    updateCenterRange();
+    updateCenterRange(frame.interactive);
 
     // 2a. deferred decals: rust run-off, silt piles, drag grooves, footprints. They
     // multiply the lit colour, so they inherit the local lighting and vanish in the dark.
@@ -626,7 +664,7 @@ void Renderer::render(const FrameInput& frame, const Scene& scene, const RenderP
     // 2b. ambient occlusion (GTAO on the depth buffer, applied before the fog composite
     // so the occlusion is part of the lit image).
     GLuint sceneForAtmosphere = m_sceneColor;
-    if (params.aoOn && !debug && m_gtao.ready()) {
+    if (params.aoOn && params.aoStrength > 0.0f && !debug && m_gtao.ready()) {
         m_gtao.render(m_sceneDepth, m_invViewProj, m_camera.position, m_camera.forward(), m_camera.right(),
                       m_camera.fovY, m_width, m_height, m_frameIndex, params.aoRadius, 1.0f);
         m_gtao.apply(m_sceneColor, m_sceneDepth, m_width, m_height, params.aoStrength);
@@ -634,7 +672,7 @@ void Renderer::render(const FrameInput& frame, const Scene& scene, const RenderP
     }
 
     // 2c. screen-space reflections on wet metal/glass (roughness-masked, miss = probe GI).
-    if (params.ssrOn && m_ssr.ready()) {
+    if (params.ssrOn && params.ssrStrength > 0.0f && m_ssr.ready()) {
         m_ssr.render(sceneForAtmosphere, m_sceneDepth, m_gbuffer, m_invViewProj, m_viewProj,
                      m_camera.position, m_camera.forward(), m_width, m_height, m_frameIndex,
                      params.ssrMaxRoughness, params.ssrStrength);

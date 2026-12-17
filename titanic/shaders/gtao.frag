@@ -79,7 +79,7 @@ void main() {
     }
     vec3 P = worldAtSmooth(clampUv);
     vec3 toCamera = uCameraPos - P;
-    float viewDepth = max(dot(toCamera, uCameraForward), 0.05);
+    float viewDepth = max(dot(-toCamera, uCameraForward), 0.05);
 
     // Normal from the reconstructed position; fall back to the view vector if the
     // derivatives are degenerate (single-pixel silhouettes).

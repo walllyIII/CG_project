@@ -137,7 +137,7 @@ void Osd::buildLayout(const OsdData& data) {
     const int h = data.screenHeight;
 
     // Integer font scale keeps every stroke a crisp quad: 2 at 720p, 3 at 1080p, 4 at 1440p.
-    const int fontScale = std::max(2, (int)std::lround((float)h / 360.0f));
+    const int fontScale = std::max(1, std::min(w / 360, (int)std::lround((float)h / 360.0f)));
     const int charW = 6 * fontScale;
     const int linePitch = (int)std::lround(12.0f * (float)fontScale * 1.10f);
     const int marginX = std::max(10, (int)std::lround((float)w * 0.018f));
@@ -313,7 +313,7 @@ void Osd::buildAdsHud(const OsdData& data, int fontScale, int linePitch) {
     {
         const float cx = fw * 0.5f;
         const float halfW = 0.19f * fw;
-        const float baseY = fh - (float)marginY - 4.6f * (float)fontScale;
+        const float baseY = fh - (float)marginY - 2.0f * linePitch;
         const float span = 70.0f;   // degrees each side
         emitQuad(cx - halfW, baseY, cx + halfW, baseY + std::max(1.0f, 0.30f * (float)fontScale),
                  glm::vec4(0.70f, 0.77f, 0.80f, 0.26f));
@@ -330,7 +330,7 @@ void Osd::buildAdsHud(const OsdData& data, int fontScale, int linePitch) {
             const float delta = wrapDegrees((float)(i * 45) - data.headingDeg);
             if (std::fabs(delta) > span) continue;
             const float x = cx + (delta / span) * halfW;
-            textCentered(x, baseY - 3.6f * (float)fontScale, kCardinals[i], kAdsSubtle);
+            textCentered(x, baseY + 2.0f * fontScale, kCardinals[i], kAdsSubtle);
         }
         // centre caret marks the exact facing; the numeric heading sits above it
         const float caret = 0.5f * (float)fontScale;
@@ -341,7 +341,7 @@ void Osd::buildAdsHud(const OsdData& data, int fontScale, int linePitch) {
         int heading = ((int)std::lround(data.headingDeg)) % 360;
         if (heading < 0) heading += 360;
         std::snprintf(row, sizeof(row), "%03d", heading);
-        textCentered(cx, baseY - 6.4f * (float)fontScale, row, kAdsText);
+        textCentered(cx, baseY - 13.0f * fontScale, row, kAdsText);
     }
 
     // ---------- bottom-left: current objective --------------------------------
@@ -352,15 +352,15 @@ void Osd::buildAdsHud(const OsdData& data, int fontScale, int linePitch) {
         if (data.taskProgress > 0.001f) {
             const int recovered = (int)std::lround(clampf(data.taskProgress, 0.0f, 1.0f) * 4.0f);
             std::snprintf(row, sizeof(row), "%d/4", recovered);
-            textRight((float)(marginX + textWidthPx(task, fontScale) + 3.0f * (float)charW), y, row, kAdsSubtle);
+            textRight(fw - marginX, y, row, kAdsSubtle);
         }
         if (data.hint && data.hint[0] != '\0') {
-            text((float)marginX, y - 1.6f * (float)linePitch, data.hint, kAdsSubtle);
+            text((float)marginX, y - (float)linePitch, data.hint, kAdsSubtle);
         }
     }
 
     // ---------- reticle: small ring + dot -------------------------------------
-    {
+    if (data.reticle) {
         const float cx = 0.5f * fw;
         const float cy = 0.5f * fh;
         const float r = 0.014f * fh;

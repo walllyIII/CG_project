@@ -56,10 +56,6 @@ void Gameplay::update(float dt, const Camera& camera, bool interact, bool scan, 
         bool buriedHit = false;
         for (int i = 0; i < m_count; ++i) {
             if (m_items[i].collected || m_items[i].sideQuest) continue;
-            if (m_revealed && !m_revealed(m_items[i].name)) {
-                buriedHit = true;
-                continue;   // still under the silt: the claw cannot reach it yet
-            }
             const glm::vec3 to = m_items[i].position - origin;
             const float dist = glm::length(to);
             if (dist > 1.8f + m_items[i].radius) continue;
@@ -68,6 +64,10 @@ void Gameplay::update(float dt, const Camera& camera, bool interact, bool scan, 
             glm::vec3 normal;
             const float hit = collision::raycast(origin, to / std::max(dist, 1.0e-4f), dist - m_items[i].radius * 0.5f, &normal);
             if (hit > 0.0f) continue;
+            if (m_revealed && !m_revealed(m_items[i].name)) {
+                buriedHit = true;
+                continue;
+            }
             if (dist < bestDist) { bestDist = dist; best = i; }
         }
         if (best >= 0) {
@@ -97,8 +97,8 @@ void Gameplay::update(float dt, const Camera& camera, bool interact, bool scan, 
 const char* Gameplay::objective() const {
     if (m_basketHooked) return "MISSION COMPLETE - SAFE TO SURFACE";
     if (collected() >= 4) return "ALL 4 ARTIFACTS RECOVERED - RETURN TO THE ARGONAUT HOOK";
-    if (collected() == 0) return "RECOVER THE SHIP'S BELL - GRAND STAIRCASE";
-    if (collected() == 1) return "RECOVER THE BOILER NAMEPLATE - BOILER ROOM";
-    if (collected() == 2) return "RECOVER THE TELEGRAPH COIL - MARCONI ROOM";
+    if (!collectedAt(0)) return "RECOVER THE SHIP'S BELL - GRAND STAIRCASE";
+    if (!collectedAt(1)) return "RECOVER THE BOILER NAMEPLATE - BOILER ROOM";
+    if (!collectedAt(2)) return "RECOVER THE TELEGRAPH COIL - MARCONI ROOM";
     return "RECOVER THE COMPASS BINNACLE - COMPASS PLATFORM";
 }

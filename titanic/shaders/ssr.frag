@@ -24,7 +24,6 @@ uniform mat4 uInvViewProj;
 uniform mat4 uViewProj;
 uniform vec3 uCameraPos;
 uniform vec3 uCameraForward;
-uniform vec2 uResolution;
 uniform float uMaxRoughness;
 uniform float uStrength;
 uniform int uFrameIndex;
@@ -109,7 +108,7 @@ void main() {
         oColor = vec4(hitColor * hitWeight, hitWeight);
     } else {
         // Depth-aware bilateral upsample of the premultiplied reflection.
-        vec2 halfRes = uResolution * 0.5;
+        vec2 halfRes = vec2(textureSize(uReflection, 0));
         vec2 coord = vUv * halfRes - 0.5;
         vec2 base = floor(coord);
         vec2 f = coord - base;

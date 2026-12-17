@@ -143,6 +143,7 @@ void brush(float x, float z, float radiusMeters, float depthMeters, float streng
     const float r = std::max(radiusMeters, kTexelWorld);
     const int x0 = std::max(0, texelOfX(x - r) - 1), x1 = std::min(kResolution - 1, texelOfX(x + r) + 1);
     const int z0 = std::max(0, texelOfZ(z - r) - 1), z1 = std::min(kResolution - 1, texelOfZ(z + r) + 1);
+    if (x0 > x1 || z0 > z1) return;
     for (int tz = z0; tz <= z1; ++tz) {
         const float wz = kMinZ + ((float)tz + 0.5f) * kTexelWorld;
         for (int tx = x0; tx <= x1; ++tx) {
@@ -155,9 +156,11 @@ void brush(float x, float z, float radiusMeters, float depthMeters, float streng
             v = std::max(v, target);
         }
     }
+    g_dirtyMinX = g_dirty ? std::min(g_dirtyMinX, x0) : x0;
+    g_dirtyMaxX = g_dirty ? std::max(g_dirtyMaxX, x1) : x1;
+    g_dirtyMinZ = g_dirty ? std::min(g_dirtyMinZ, z0) : z0;
+    g_dirtyMaxZ = g_dirty ? std::max(g_dirtyMaxZ, z1) : z1;
     g_dirty = true;
-    g_dirtyMinX = std::min(g_dirtyMinX, x0); g_dirtyMaxX = std::max(g_dirtyMaxX, x1);
-    g_dirtyMinZ = std::min(g_dirtyMinZ, z0); g_dirtyMaxZ = std::max(g_dirtyMaxZ, z1);
 }
 
 void footprint(const glm::vec3& footWorld, float radius, float depth) {
@@ -237,15 +240,11 @@ float heightAt(float x, float z) { return noise::seabedHeight(x, z) - sample(x, 
 void uploadIfDirty() {
     if (!g_dirty || !g_texture) return;
     const int w = g_dirtyMaxX - g_dirtyMinX + 1, h = g_dirtyMaxZ - g_dirtyMinZ + 1;
-    std::vector<float> patch((size_t)w * h);
-    for (int z = 0; z < h; ++z)
-        for (int x = 0; x < w; ++x)
-            patch[(size_t)z * w + x] = g_depth[(size_t)(g_dirtyMinZ + z) * kResolution + (g_dirtyMinX + x)];
-    glBindTexture(GL_TEXTURE_2D, g_texture);
-    glTexSubImage2D(GL_TEXTURE_2D, 0, g_dirtyMinX, g_dirtyMinZ, w, h, GL_RED, GL_FLOAT, patch.data());
-    glBindTexture(GL_TEXTURE_2D, 0);
+    const float* patch = g_depth.data() + (size_t)g_dirtyMinZ * kResolution + g_dirtyMinX;
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, kResolution);
+    glTextureSubImage2D(g_texture, 0, g_dirtyMinX, g_dirtyMinZ, w, h, GL_RED, GL_FLOAT, patch);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
     g_dirty = false;
-    g_dirtyMinX = g_dirtyMaxX = g_dirtyMinZ = g_dirtyMaxZ = 0;
 }
 
 }  // namespace deformation

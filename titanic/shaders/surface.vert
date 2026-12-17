@@ -26,11 +26,12 @@ void main() {
     if (uDeformOn == 1 && aKind > 8.5 && aKind < 9.5) {
         vec2 uv = (world.xz - uDeformRect.xy) / uDeformRect.zw;
         float depth = texture(uDeformTex, uv).r;
-        float texel = uDeformRect.z / 1024.0;
-        float ex = (texture(uDeformTex, uv + vec2(texel, 0.0)).r -
-                    texture(uDeformTex, uv - vec2(texel, 0.0)).r) / texel;
-        float ez = (texture(uDeformTex, uv + vec2(0.0, texel)).r -
-                    texture(uDeformTex, uv - vec2(0.0, texel)).r) / texel;
+        vec2 texel = 1.0 / vec2(textureSize(uDeformTex, 0));
+        vec2 span = 2.0 * texel * uDeformRect.zw;
+        float ex = (textureOffset(uDeformTex, uv, ivec2(1, 0)).r -
+                    textureOffset(uDeformTex, uv, ivec2(-1, 0)).r) / span.x;
+        float ez = (textureOffset(uDeformTex, uv, ivec2(0, 1)).r -
+                    textureOffset(uDeformTex, uv, ivec2(0, -1)).r) / span.y;
         world.y -= depth;
         normal = normalize(normal + vec3(ex, 0.0, ez) * 0.9);
     }

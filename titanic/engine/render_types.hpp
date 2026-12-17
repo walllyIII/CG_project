@@ -50,6 +50,7 @@ struct FrameInput {
     int height = 0;
     bool cameraCut = false;   // teleport / first frame: drop temporal history, snap exposure
     bool still = false;       // offline still: converge the temporal filter to a true average
+    bool interactive = false; // allow stale range samples instead of stalling the GPU queue
 };
 
 struct RenderParams {
@@ -60,7 +61,7 @@ struct RenderParams {
     bool lampAuto = true;            // the pilot aid that dims the lamps when nothing is in their reach
     float lampDimmer = 1.0f;         // 0..1, set by the app every frame (1 = full power)
     float argusIntensity = 650.0f;   // a bank of HMI heads, far brighter than the vehicle lamps
-    float lightSeparation = 0.85f;   // lateral offset of each lamp from the lens (m)
+    float lightSeparation = 0.16f;   // lateral offset of each helmet lamp from the lens (m)
     float lampRise = 0.87f;          // how far above the lens the lamp bar sits with the outriggers out (m)
     float lampInnerDeg = 22.0f;      // beam: full intensity inside this half-angle ...
     float lampOuterDeg = 38.0f;      // ... and nothing outside this one

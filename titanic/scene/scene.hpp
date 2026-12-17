@@ -59,7 +59,7 @@ private:
     void buildBaseItems();
     void refreshDrawItems();
 
-    Mesh m_wreck, m_rusticles, m_debris, m_seabed;
+    Mesh m_wreck, m_rusticles, m_debris;
     Mesh m_argus;
     Mesh m_gear;
     std::vector<std::unique_ptr<Mesh>> m_roomMeshes;
@@ -71,13 +71,11 @@ private:
     std::vector<int> m_pickupItems;
 
     std::vector<DrawItem> m_baseItems;
-    std::vector<DrawItem> m_dynamicItems;
     std::vector<DrawItem> m_opaque;
     int m_argusItem = -1;
     int m_gearItem = -1;
-    int m_seabedItem = -1;
+    size_t m_dynamicStart = 0;
     unsigned m_chunkRevision = 0;
 
     MaterialLibrary m_materials;
-    int m_triangles = 0;
 };
