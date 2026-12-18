@@ -68,7 +68,7 @@ if(BUILD_TESTING)
         scene/bow_weather.cpp scene/railings.cpp scene/rusticles.cpp scene/wreckbreak.cpp scene/break_plant.cpp scene/plates.cpp
         scene/collision.cpp scene/case_collision.cpp scene/case_props.cpp scene/interior_b64.cpp
         scene/ads_gear.cpp scene/argonaut.cpp scene/artifacts.cpp
-        scene/superstructure.cpp scene/stern.cpp scene/interior_boiler.cpp scene/interior_cargo.cpp
+        scene/superstructure.cpp scene/promenade.cpp scene/stern.cpp scene/interior_boiler.cpp scene/interior_cargo.cpp
         scene/interior_marconi.cpp scene/interior_stairs.cpp)
     target_include_directories(bow_survey PRIVATE ${TITANIC_DIR}
         ${TITANIC_DIR}/third_party/glad/include ${TITANIC_DIR}/third_party/glm)

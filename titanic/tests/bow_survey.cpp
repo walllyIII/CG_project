@@ -106,6 +106,55 @@ void apertures(const MeshData& m) {
     require(ports==38,"sidelight count changed");
     std::printf("PASS 2 hawse pipes, 2 chain wells, %d sidelights with adjacent steel\n",ports);
 }
+// Follow the exported starboard shot across its entire motion. The
+// pressure suit has its own independent traversal/clearance test.
+void checkPromenade(const MeshData& shell, const Room& room) {
+    require(nextTourShot(kPromenadeShot)==kPromenadeShot,"promenade must loop separately");
+    require(shell.triangles()<140000,"side detail exceeded the superstructure budget");
+    int bent[2]={};
+    for(const auto& v:shell.vertices) {
+        const auto p=v.position;
+        // Behind the two B-deck windows that border the breach the
+        // usable room extends right out to the inner wall lining.
+        if(p.y>manifest::floorY+.05f && p.y<manifest::deckhead-.05f &&
+           std::abs(p.z-manifest::centerZ)<manifest::halfLength-.08f &&
+           p.x>manifest::innerX)
+            require(p.x>=manifest::shellX-.20f,"window geometry protrudes into B-64");
+        if(v.kind!=surface_kind::kPromenade)continue;
+        if(p.y>17.5f && p.y<19.4f && std::abs(p.x)<aDeckHalf(p.z-kZ0)-.14f)
+            ++bent[p.x>0?0:1];
+    }
+    require(bent[0]>300 && bent[1]>300,"missing recessed structure on one flank");
+    auto prev=promenadeTourPose(0.f);
+    float arc=0.f;
+    bool crossed=false;
+    // A set of short straight segments probes thin jambs and props as
+    // well as the coarse collision volume used during regular play.
+    constexpr int samples=240;
+    for(int i=1;i<=samples;++i) {
+        const auto p=promenadeTourPose(float(i)/samples);
+        const vec3 move=p.position-prev.position;
+        const float d=glm::length(move);
+        require(d>1e-4f && d<.37f && finite(p.position),"abrupt promenade travel");
+        require(std::abs(p.yawDeg-prev.yawDeg)<5.f &&
+                std::abs(p.pitchDeg-prev.pitchDeg)<5.f,"abrupt promenade aim");
+        require(!hit(shell,-1,prev.position,move/d,0,d),"side skin blocks approach");
+        require(!hit(room.mesh,-1,prev.position,move/d,0,d),"room blocks approach");
+        if(p.position.x>=14.f)require(!insideSolid(p.position,.7f),"survey too close to hull");
+        if(p.position.x<=manifest::shellX && prev.position.x>manifest::shellX) {
+            require(std::abs(p.position.z-manifest::centerZ)<.6f &&
+                    p.position.y<manifest::deckhead-.65f &&
+                    p.position.y>manifest::floorY+.65f,"missed B-64 opening");
+            crossed=true;
+        }
+        arc+=d;
+        prev=p;
+    }
+    float floor;
+    require(crossed && collision::roomFloorAt(prev.position,floor),"promenade must enter B-64");
+    std::printf("PASS starboard survey: %.2f m in %d s, entry through B-64\n",arc,kPromenadeSeconds);
+}
+
 void checkPortal(const Room& r) {
     geometry(r.mesh,r.name);
     collision::clearCarvedRooms();
@@ -140,6 +189,7 @@ void checkPortal(const Room& r) {
         using namespace manifest;
         auto shell=superstructure::build();
         geometry(shell,"decks around B-64");
+        checkPromenade(shell,r);
         for(float u:{-.68f,0.f,.68f})for(float v:{-.72f,0.f,.72f}) {
             const V origin=breach+V(2.f,v,u);
             require(!hit(shell,-1.f,origin,{-1,0,0},0,2.69f),"steel closes cabin");

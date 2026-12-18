@@ -27,7 +27,9 @@ $env:TITANIC_FLYBY='1'
 Remove-Item Env:TITANIC_FREECAM, Env:TITANIC_NOHUD, Env:TITANIC_FLYBY
 ```
 
-To distribute a Windows build with its textures, run **.\titanic\tools\package.ps1**. The ZIP in **build/dist/** has seven numbered launchers. Use `05_Manifest.cmd` to play B-64 or `06_Demo.cmd` to present it with unlimited resources and F3 stops.
+To distribute a Windows build with its textures, run **.\titanic\tools\package.ps1**. The ZIP in **build/dist/** has eight numbered launchers. Use `05_Manifest.cmd` to play B-64 or `06_Demo.cmd` to present it with unlimited resources and F3 stops.
+
+Open `08_Promenade.cmd` for a 24-second ROV trip past the recessed starboard windows, through the B-64 breach and up to the vanity. Press **Home** to toggle the route in the ROV, **P** to pause or **WASD** to take control. Only the breach provides access to the cabin. The other bays have depth and closed backs. The fixed profile at `--view 10` remains available without the flyby flag.
 
 Open `07_StandOff.cmd` or launch `titanic.exe --view 27` for the 20-second ROV loop. The camera stays 45 m from the stem head with a 24° vertical field of view. The floodlight carrier holds position near the bow. Press **G** to compare the lighting, **P** to pause, and **F4** to toggle the loop. The original view 0 remains on the descent path. See [capture and benchmark commands](titanic/FREE_BOW.md).
 

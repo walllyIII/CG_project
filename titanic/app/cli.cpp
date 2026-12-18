@@ -29,6 +29,7 @@ void printUsage() {
         "  --scale S    interactive render scale, 0.25 .. 1.0 (default: 1.0, or less on displays\n"
         "               taller than 1440 lines so the render stays at 1440p)\n"
         "  --vsync 0|1  vertical sync (interactive default 1)\n"
+        "  Home         inspect the promenade and enter B-64 in ROV mode\n"
         "  Y            loop the 24 s bow survey in free flight (F8), WASD or Y to exit\n"
         "  --help       show this message\n");
 }

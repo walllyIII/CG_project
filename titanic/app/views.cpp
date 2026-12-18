@@ -249,6 +249,36 @@ ViewPose fractureTourPose(float u) {
                     catmullRom(a.aim,b.aim,c.aim,d.aim,t),kLampsOut);
 }
 
+
+// One continuous ROV pass, over the damaged promenade and across the
+// threshold into B-64. World-space aim points avoid yaw discontinuities.
+ViewPose promenadeTourPose(float u) {
+    struct Key { glm::vec3 eye,aim; };
+    static const Key k[] = {
+        {{21.25f,16.64f,74.1f}, {12.25f,17.16f,78.85f}},
+        {{18.53f,17.22f,78.2f}, {12.25f,17.55f,81.97f}},
+        {{16.86f,17.72f,82.0f}, {12.15f,17.63f,86.38f}},
+        {{16.33f,17.64f,86.7f}, {12.11f,17.26f,92.26f}},
+        {{16.59f,17.05f,92.1f}, {12.02f,16.66f,98.21f}},
+        {{17.38f,16.61f,97.3f}, {12.12f,16.44f,103.42f}},
+        {{18.53f,16.22f,102.6f},{12.36f,15.84f,110.56f}},
+        {{19.15f,16.06f,107.9f},{12.20f,15.69f,114.90f}},
+        {{17.83f,15.97f,112.4f},{11.42f,15.61f,115.28f}},
+        {{15.41f,15.84f,114.85f},{9.55f,15.47f,115.28f}},
+        {{12.30f,15.73f,115.37f},{7.32f,15.28f,115.72f}},
+        {{9.89f,15.59f,114.57f},{7.41f,15.29f,115.53f}},
+        {{8.42f,15.73f,114.78f},{7.29f,15.45f,114.87f}}
+    };
+    constexpr int last=int(sizeof(k)/sizeof(k[0]))-1;
+    u=clampf(u,0.f,1.f);
+    const float scaled=last*(.78f*u+.22f*smoothstep01(u));
+    const int i=std::min(int(scaled),last-1);
+    const float t=scaled-i;
+    const auto &a=k[std::max(0,i-1)], &b=k[i], &c=k[i+1], &d=k[std::min(i+2,last)];
+    return makeView("starboard promenade",catmullRom(a.eye,b.eye,c.eye,d.eye,t),
+                    catmullRom(a.aim,b.aim,c.aim,d.aim,t),kLampsOut);
+}
+
 ViewPose cabinTourPose(int shot, float u) {
     struct Point { glm::vec3 eye, look; };
     static const Point path[kCabinLast-kCabinFirst+1][5] = {

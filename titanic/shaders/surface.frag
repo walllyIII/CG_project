@@ -80,6 +80,7 @@ uniform float uLaserExtinction;
 #define KIND_SUB_FRAME 25
 #define KIND_SUB_TRIM 26
 #define KIND_SUB_LENS 27
+#define KIND_PROMENADE 28
 
 // Must match scene/hull.hpp (hull::shape).
 const float kHullZ0 = -6.0;

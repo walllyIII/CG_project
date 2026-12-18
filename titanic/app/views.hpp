@@ -34,6 +34,11 @@ inline constexpr glm::vec3 kStandOffLamp{10.f,23.f,-4.f};
 inline constexpr glm::vec3 kStandOffAim{5.f,9.f,5.f};
 ViewPose standOffPose(float u);
 
+// The starboard survey travels from the collapsed windows into B-64.
+constexpr int kPromenadeShot = 10;
+constexpr int kPromenadeSeconds = 24;
+ViewPose promenadeTourPose(float u);
+
 // Five interior inspection shots, sharing their numbers with fixed views.
 // These are cuts between rooms, separate from the continuous recovery route.
 constexpr int kCabinFirst = 21;
@@ -41,7 +46,7 @@ constexpr int kCabinLast = 25;
 constexpr int kCabinSeconds = 6;
 constexpr bool isCabinShot(int shot) { return shot>=kCabinFirst && shot<=kCabinLast; }
 constexpr int nextTourShot(int shot) {
-    if (shot==kFractureShot || shot==kStandOffShot) return shot;
+    if (shot==kFractureShot || shot==kStandOffShot || shot==kPromenadeShot) return shot;
     return isCabinShot(shot) ? (shot==kCabinLast?kCabinFirst:shot+1) : shot%kSurveyShots+1;
 }
 ViewPose cabinTourPose(int shot, float u);

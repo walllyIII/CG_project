@@ -199,7 +199,8 @@ bool App::init() {
     }
     bool tour=false;
     if(interactive && m_freecam && m_viewIndex!=kStandOffShot && envFlag("TITANIC_FLYBY",tour) && tour)
-        m_surveyShot=(isCabinShot(m_viewIndex) || m_viewIndex==kFractureShot)?m_viewIndex:1;
+        m_surveyShot=(isCabinShot(m_viewIndex) || m_viewIndex==kFractureShot ||
+                      m_viewIndex==kPromenadeShot)?m_viewIndex:1;
     logger::info("app initialised: mode=%d view=%d render=%dx%d", (int)m_options.mode, m_options.view,
                  renderWidth, renderHeight);
     return true;
@@ -988,10 +989,12 @@ void App::handleHotkeys(bool keyboard) {
         else applyView(kStandOffShot);
         return;
     }
-    if (m_freecam && (input.pressed(GLFW_KEY_Y) || input.pressed(GLFW_KEY_U) || input.pressed(GLFW_KEY_F10))) {
+    if (m_freecam && (input.pressed(GLFW_KEY_Y) || input.pressed(GLFW_KEY_U) ||
+                      input.pressed(GLFW_KEY_HOME) || input.pressed(GLFW_KEY_F10))) {
+        const bool promenade=input.pressed(GLFW_KEY_HOME);
         const bool cabin=input.pressed(GLFW_KEY_U);
         const bool fracture=input.pressed(GLFW_KEY_F10);
-        const int start=fracture?kFractureShot:(cabin?kCabinFirst:1);
+        const int start=promenade?kPromenadeShot:fracture?kFractureShot:cabin?kCabinFirst:1;
         const bool sameTour=m_surveyShot==start || (cabin && isCabinShot(m_surveyShot)) ||
                             (start==1 && m_surveyShot>0 && m_surveyShot<=kSurveyShots);
         m_surveyShot=sameTour ? 0 : start;
@@ -1233,6 +1236,7 @@ void App::drawUi(float dt) {
                 "Shift          thruster boost   Alt        fine control\n"
                 "ROV: Q / E  down / up   RMB  zoom    wheel  thruster gain\n"
                 "ROV: F4  45m   Y  bow   U  cabins   F10  fracture   I  hatch   J  room\n"
+                "Home           follow the starboard promenade into B-64 (ROV)\n"
                 "Suit: F  track salvage / B-64   J  dive log   Q  bearing   E  inspect\n"
                 "Suit: I  refit   L  lights    MMB  aim work lamp    RMB  clear silt\n"
                 "Z  depth hold    X  level the camera    K  scaling lasers\n"
@@ -1354,7 +1358,9 @@ void App::runInteractive() {
             const bool cabin=isCabinShot(m_surveyShot);
             const bool fracture=m_surveyShot==kFractureShot;
             const bool remote=m_surveyShot==kStandOffShot;
-            const float duration=remote?kStandOffSeconds:(fracture?kFractureSeconds:(cabin?kCabinSeconds:kSurveySeconds));
+            const bool promenade=m_surveyShot==kPromenadeShot;
+            const float duration=remote ? kStandOffSeconds : promenade ? kPromenadeSeconds :
+                                 fracture ? kFractureSeconds : cabin ? kCabinSeconds : kSurveySeconds;
             if(m_surveyElapsed>=duration) {
                 m_surveyElapsed-=duration;
                 m_surveyShot=nextTourShot(m_surveyShot);
@@ -1362,7 +1368,8 @@ void App::runInteractive() {
             }
             if(cabin) m_viewIndex=m_surveyShot;
             const float t=m_surveyElapsed/duration;
-            const auto pose=remote ? standOffPose(t) : fracture ? fractureTourPose(t) :
+            const auto pose=remote ? standOffPose(t) : promenade ? promenadeTourPose(t) :
+                            fracture ? fractureTourPose(t) :
                             cabin ? cabinTourPose(m_surveyShot,t) : bowTourPose(m_surveyShot,t);
             m_rov.setPose(pose.position,pose.yawDeg,pose.pitchDeg,remote);
             if(!m_timeFrozen && !m_panelVisible) m_surveyElapsed+=dt;
@@ -1622,7 +1629,8 @@ void App::setPathPose(int frame, int totalFrames) {
     }
     const float u = totalFrames > 1 ? (float)frame / (float)(totalFrames - 1) : 0.0f;
     // The benchmark and recorder must see the same pose and light rig.
-    const ViewPose p = m_pathShot==kFractureShot ? fractureTourPose(u)
+    const ViewPose p = m_pathShot==kPromenadeShot ? promenadeTourPose(u)
+                     : m_pathShot==kFractureShot ? fractureTourPose(u)
                      : isCabinShot(m_pathShot) ? cabinTourPose(m_pathShot, u)
                      : m_pathShot >= 1 && m_pathShot <= kSurveyShots ? bowTourPose(m_pathShot, u)
                      : recordPathPose(u);

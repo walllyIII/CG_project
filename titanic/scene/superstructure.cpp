@@ -1,5 +1,6 @@
 #include "scene/superstructure.hpp"
 #include "scene/case_layout.hpp"
+#include "scene/promenade.hpp"
 #include "scene/geo.hpp"
 #include "scene/hull.hpp"
 #include "engine/log.hpp"
@@ -233,6 +234,9 @@ void opening(MeshData& m, const Wall& w, float tA, float tB, float yA, float yB,
     const glm::vec3 up(0.0f, 1.0f, 0.0f);
     const glm::vec3 p00 = w.pos(tA, yA), p10 = w.pos(tB, yA);
     const glm::vec3 p11 = w.pos(tB, yB), p01 = w.pos(tA, yB);
+    const bool sideWindow=frame && !w.front && (w.half==aHalf || w.half==bHalf);
+    const promenade::Bay bay{p00,p10-p00,n,yB-yA,tm,mullions};
+    if(sideWindow) depth=promenade::recession(bay);
     const glm::vec3 q00 = p00 - n * depth, q10 = p10 - n * depth;
     const glm::vec3 q11 = p11 - n * depth, q01 = p01 - n * depth;
     const float wear = wearAt(tm, 0.5f * (yA + yB));
@@ -262,6 +266,10 @@ void opening(MeshData& m, const Wall& w, float tA, float tB, float yA, float yB,
     m.kind = surface_kind::kSteel;
 
     if (!frame) return;
+    if (sideWindow) {
+        promenade::frame(m,bay,depth);
+        return;
+    }
     const glm::vec3 ez = n * proud;
     // top and bottom bars stand proud above/below the opening, side bars beside it
     boxEdges(m, w.pos(tA, yB), w.pos(tB, yB) - w.pos(tA, yB), glm::vec3(0.0f, barW, 0.0f), ez, wear);
@@ -270,7 +278,7 @@ void opening(MeshData& m, const Wall& w, float tA, float tB, float yA, float yB,
     boxEdges(m, w.pos(tB, yA), w.pos(tB + barW, yA) - w.pos(tB, yA), glm::vec3(0.0f, yB - yA, 0.0f), ez, wear);
     if (mullions) {
         const float mw = 0.05f;
-        boxEdges(m, w.pos(tm - mw, yA), glm::vec3(2.0f * mw, 0.0f, 0.0f), glm::vec3(0.0f, yB - yA, 0.0f), ez, wear);
+        boxEdges(m, w.pos(tm - mw, yA), w.pos(tm + mw, yA) - w.pos(tm - mw, yA), glm::vec3(0.0f, yB - yA, 0.0f), ez, wear);
         const float tr = yA + 0.55f * (yB - yA);
         boxEdges(m, w.pos(tA, tr), w.pos(tB, tr) - w.pos(tA, tr), glm::vec3(0.0f, mw, 0.0f), ez, wear);
     }
@@ -362,7 +370,10 @@ void windowTier(MeshData& m, const Wall& w, float t0, float t1, const Height& bo
         cuts.push_back(c - halfW);
         cuts.push_back(c + halfW);
     }
-    const std::vector<float> cols = columnsBetween(t0, t1, cuts, kStep);
+    // Subdivide the long edges above and below the window rows so
+    // that all three belt courses follow the dented side plating.
+    const float pitch=!w.front && (w.half==aHalf || w.half==bHalf) ? .38f : kStep;
+    const std::vector<float> cols = columnsBetween(t0, t1, cuts, pitch);
     band(m, w, cols, bot, winBot);
     band(m, w, cols, winTop, top);
     float prev = t0;
@@ -380,7 +391,7 @@ void windowTier(MeshData& m, const Wall& w, float t0, float t1, const Height& bo
 // A protruding belt course (cornice) along a wall: a shallow shadow line where a deck
 // used to meet the plating. Three faces (out, up, down) so it reads from every side.
 void beltCourse(MeshData& m, const Wall& w, float t0, float t1, float y, float out, float height) {
-    const std::vector<float> cols = columnsBetween(t0, t1, {}, 2.4f);
+    const std::vector<float> cols = columnsBetween(t0, t1, {}, w.front?2.4f:.35f);
     const glm::vec3 up(0.0f, 1.0f, 0.0f);
     const glm::vec3 down(0.0f, -1.0f, 0.0f);
     for (size_t i = 0; i + 1 < cols.size(); ++i) {
@@ -429,11 +440,12 @@ void buildSideWalls(MeshData& m) {
     for (float c = kS0 + 2.2f; c <= kS1 - 1.2f; c += kPPitch) pRow1.push_back(c);
     for (float c = kS0 + 2.2f + 1.1f; c <= kS1 - 1.2f; c += kPPitch) pRow2.push_back(c);
 
-    const std::vector<float> ledgeCols = columnsBetween(kS0, kS1, {}, 2.2f);
+    const std::vector<float> ledgeCols = columnsBetween(kS0, kS1, {}, .35f);
 
     for (int si = 0; si < 2; ++si) {
         const float side = si == 0 ? 1.0f : -1.0f;
 
+        const size_t start=m.vertices.size();
         // ---- C deck: two rows of portholes in a tall plate --------------------
         {
             const Wall w = sideWall(cHalf, side);
@@ -481,7 +493,7 @@ void buildSideWalls(MeshData& m) {
         // ---- boat-deck coaming: solid bulwark plate at the deck edge ----------
         {
             const Wall w = sideWall(dHalf, side);
-            band(m, w, columnsBetween(kS0, kS1, {}, 2.0f), Height{nullptr, kATopY}, Height{nullptr, kBoatDeckY});
+            band(m, w, ledgeCols, Height{nullptr, kATopY}, Height{nullptr, kBoatDeckY});
         }
         // ---- belt courses: the horizontal shadow lines that make the stack read
         beltCourse(m, sideWall(cHalf, side), kS0, kS1, kCDeckY - 0.17f, 0.12f, 0.15f);
@@ -491,6 +503,7 @@ void buildSideWalls(MeshData& m) {
         ledge(m, side, bHalf, cHalf, kCDeckY, ledgeCols);          // C->B step
         ledge(m, side, aHalf, bHalf, kBDeckY, ledgeCols);          // B->A step
         ledge(m, side, aHalf, dHalf, kATopY, ledgeCols);           // A->boat-deck step
+        promenade::damage(m,start,side);
     }
 }
 

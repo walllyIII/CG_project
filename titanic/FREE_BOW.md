@@ -15,6 +15,7 @@
 | 05_Manifest.cmd | 完整支线，从锅炉断口开始 | 对准铜牌按 E |
 | 06_Demo.cmd | 课堂演示 | 按 E 调查，F3 前往当前目标附近。F3 不发放物品 |
 | 07_StandOff.cmd | 45 米船艏远景 | F4 开关，P 暂停，WASD 接管。仅限 ROV |
+| 08_Promenade.cmd | 右舷窗列至 B-64 客舱 | Home 开关，P 暂停，WASD 接管。仅限 ROV |
 
 ### 第一次下潜
 
@@ -59,6 +60,29 @@ manifest、salvage、safe、both 和 joint 分别检查断口支线、原主线�
 
 导出断口路线的实际画面可在空目录中设置环境变量 WL_VERIFY_ROUTE=manifest、WL_SIM_HZ=60、TITANIC_GEAR=1、TITANIC_FREECAM=0、TITANIC_NOHUD=0、TITANIC_LASER=0，然后设置 WL_DIVE_PREVIEW=1 生成关键帧或 WL_DIVE_FILM=1 生成每秒 30 张的动作片段。运行 titanic.exe --capture frames --view 26 --width 1920 --height 1080。只导出关键动作，过场仍按正常移动规则模拟。不要同时设置两种导出方式。完成后关闭该终端，或清除这些临时变量。视频会显示谜底。
 
+## 右舷走廊与 B-64 破口
+
+打开 `08_Promenade.cmd`。ROV 用 24 秒从右舷长窗绕到 B-64，穿过破口，停在梳妆台前，随后从头播放。沿途能看见下陷的甲板边缘、凹入的窗框、断开的窗棂、垂缆、锈垂和窗台积泥。ROV 中 **Home** 开关这条路线，**P** 暂停或继续，**WASD** 接管。要找钥匙、开箱和交付，请从 `05_Manifest.cmd` 进入潜水服模式。
+
+- 甲板、立柱和窗框共用沿船长变化的局部形变，法线随形变一起调整。固定种子让两舷的损坏分布可复现。表面着色与实物窗框分别负责材料和视差。
+- 普通舷窗有进深和遮挡层，背后没有可进入的房间。破口两侧的窗洞做浅，避开客舱内壁。几何测试检查两舷凹窗、客舱边界，并用 240 段射线检查整条镜头路径与上层建筑、舱内模型的相交情况。正常潜水另有独立通关测试。
+- 单独用 `--view 10` 仍是原始侧面固定机位。下面从仓库根目录录制巡航，使用 FFmpeg 输出视频。环境设置只在新开的 PowerShell 进程内生效。
+
+```powershell
+powershell -NoProfile -Command {
+    $env:TITANIC_TOUR='10'
+    $env:TITANIC_FLYBY='1'
+    $env:TITANIC_FREECAM='1'
+    $env:TITANIC_NOHUD='1'
+    $env:TITANIC_LASER='0'
+    $env:TITANIC_MAPS='1'
+    $env:TITANIC_GEAR='1'
+    $env:TITANIC_SURVEY='1'
+    .\build\titanic.exe --record build\promenade --view 10 --seconds 24 --fps 30 --width 1920 --height 1080
+    exit $LASTEXITCODE
+}
+```
+
 ## ROV 远景观察
 
 打开 `07_StandOff.cmd`，或在 ROV 模式按 F4。相机沿一条闭合弧线运行 20 秒，距艏柱顶 (0, 12, −6) 的直线距离始终为 45 米。垂直视场角 24°，同 ROV 的右键变焦。接应艇悬停在船艏附近并斜向下照明。水体、船体、灯的功率与材质沿用原设置。可以按 G 暂时关闭顶灯，比较水中回散和船体细节。
@@ -78,7 +102,7 @@ Remove-Item Env:TITANIC_NOHUD, Env:TITANIC_LASER
 
 ## 运行
 
-工作目录设在工程根。需要支持 OpenGL 4.6 的 Windows 显卡驱动、CMake、Ninja 和 C++17 工具链。本机使用 MinGW-w64。建议选择纯英文路径编译。试玩包有七个编号入口。`01_Survey.cmd` 巡航船艏，`02_Explore.cmd` 进入寻物，`03_Cabins.cmd` 巡航五舱，`04_Fracture.cmd` 靠近断口。`05_Manifest.cmd` 正常游玩，`06_Demo.cmd` 课堂演示，`07_StandOff.cmd` 观察 45 米远景。
+工作目录设在工程根。需要支持 OpenGL 4.6 的 Windows 显卡驱动、CMake、Ninja 和 C++17 工具链。本机使用 MinGW-w64。建议选择纯英文路径编译。试玩包有八个编号入口。`01_Survey.cmd` 巡航船艏，`02_Explore.cmd` 进入寻物，`03_Cabins.cmd` 巡航五舱，`04_Fracture.cmd` 靠近断口。`05_Manifest.cmd` 正常游玩，`06_Demo.cmd` 课堂演示，`07_StandOff.cmd` 观察 45 米远景，`08_Promenade.cmd` 从右舷进入 B-64。
 
 ```powershell
 # Git 版按需取得固定版本的 GLM 和 ImGui。整套离线源码已经包含它们。

@@ -54,7 +54,8 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
     bool shell = kind==KIND_HULL;
     bool castIron=kind==KIND_ANCHOR || kind==KIND_FURNACE;
     bool tube=kind==KIND_RAIL;
-    bool iron = kind==KIND_STEEL || kind==KIND_SHACKLE || castIron || tube;
+    bool promenade=kind==KIND_PROMENADE;
+    bool iron = promenade || kind==KIND_STEEL || kind==KIND_SHACKLE || castIron || tube;
     bool rock = kind==KIND_ROCK;
     if(!(bed || deck || shell || fringe || iron || rock)) return;
     float s = P.z + 6.0;
@@ -103,7 +104,7 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
         // Shelter and accumulated scale hide the stamped sheet pattern.
         bool interior=uRoomId>0;
         SamplePBR paint=readSurvey(P+vec3(1.82,.0,1.43),n,(shell||interior)?3.:1.,
-                                   interior?.377:(shell?.34:.48),dx,dy);
+                                   interior?.377:(promenade?.37:(shell?.34:.48)),dx,dy);
         float scale = dot(paint.base,vec3(.24,.62,.14));
         float pore = dot(oxidation.base,vec3(.36,.47,.17));
         SamplePBR flakes=readSurvey(P+vec3(.32,1.25,3.93),n,0.,2.07,dx,dy);
@@ -167,6 +168,40 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
                 base=mix(base,warm*vec3(.69,.67,.53),.24*exposure);
             }
             if(tube) base=mix(base,oxidized,.63)*(.65+.42*chipMask);
+            if (promenade) {
+                // A uniform 2 m repeat reads as painted wallpaper along
+                // the broadside. Break it up in metres along the length,
+                // with weeping seams and bands sheltered by the sills.
+                vec2 wall=P.zy+vec2(P.x<0.?13.15:0.,0.);
+                wall+=vec2(.058*chip+.13*coarse,.17*chip);
+                float leak=fbm2(vec2(wall.x*5.32+.33*chip+.45*coarse,wall.y*.42+.45*chip),3);
+                float scrape=fbm2(wall*vec2(.29,.52)+vec2(.42*chip,.6*coarse),3);
+                float pock=.47*chipMask+.53*scaleMask;
+                float flake=smoothstep(.34,.82,.32*pock+.47*scrape+.22*leak+.15*runoff);
+                float line=abs(fract((wall.x+1.37)/4.4)-.5)*4.4;
+                float streak=smoothstep(.35,.85,.68*leak+.36*runoff+.21*flake);
+                float stepY=abs(P.y-13.97);
+                float ledge=min(stepY,min(abs(P.y-16.95),abs(P.y-19.77)));
+                float seam=max(exp(-line*21.),exp(-ledge*18.));
+                float scaleAge=fbm2(vec2(wall.x*.55+.39*coarse,wall.y*.67+.28*chip),3);
+                float washed=exp(-ledge*1.47)*(.36+.64*streak);
+                vec3 dark=vec3(.024,.023,.018)*(.37+5.86*pore+2.28*pit);
+                vec3 sulfur=vec3(.177,.059,.018)*(.21+7.65*pore+1.6*pit);
+                vec3 ochre=mix(dark,sulfur,smoothstep(.42,.86,.38*flake+.19*chip+.27*streak+.29*washed+.19*scrape));
+                vec3 exposed=vec3(.113,.092,.067)*(.3+5.06*pore+.36*chipMask);
+                float salt=smoothstep(.61,.89,.28*streak+.43*scrape+.29*pock+.23*chip);
+                vec3 plate=mix(ochre,exposed,.43*salt*(1.-washed));
+                plate=mix(plate,oxidation.base*vec3(.76,.67,.74),.22*flake);
+                plate=mix(plate,paint.base*vec3(.49,.50,.51),.22*(1.-flake)*scrape);
+                float bloom=smoothstep(.37,.72,.44*scaleAge+.22*coarse+.31*chip+.17*pock-.16*runoff);
+                plate=mix(plate,mix(cold*vec3(.54,.62,.66),warm*.94,bloom),.52);
+                float skin=smoothstep(.33,.73,.45*scaleAge+.18*chipMask+.34*scrape+.11*chip);
+                plate*=.46+skin*1.09;
+                base=mix(base,plate,.77+.17*flake);
+                base*=clamp(.53+.35*scrape+.42*chip-.54*seam-.43*washed,.24,1.24);
+                base*=(.62+.55*chipMask)*(.62+.94*coarse);
+                bump+=.012*close*(.54*flake+.46*streak-.48*seam-.27);
+            }
             if(iron && P.y>10.7 && s<34.) {
                 base*=.67+.55*chipMask;
                 if(P.y<13.13 && abs(P.x)>1.05 && n.y<.72) base*=.66+.20*chip;
@@ -202,7 +237,7 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
         ao=clamp(ao*ao*ao,.22,1.);
         slope=mix(paint.slope*(shell?6.5:1.4),oxidation.slope*2.55,oxide);
         slope+=oxidation.slope*1.16+flakes.slope*(1.88*close+.52);
-        if(shell) slope+=flakes.slope*(1.25*close+.73);
+        if(shell || promenade) slope+=flakes.slope*(1.25*close+.73);
         ao*=clamp(.84+.52*chipMask,.59,1.)*clamp(flakes.cavity*flakes.cavity,.29,1.);
         rough=mix(rough,clamp(mix(paint.rough,oxidation.rough,oxide)+.055-.22*raw,.42,.96),.9*(1.-aperture));
         f0=mix(f0,.024+.074*raw,.86*(1.-aperture));
@@ -211,6 +246,7 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
             slope+=flakes.slope*2.45;
         }
         if(tube) { rough=.937; f0=.009; }
+        if(promenade) { rough=mix(.77,.96,chipMask); f0=.012; }
         // A tube sheet has a dark mill-scale core and a much rougher
         // bloom around the three forged rims. Its UVs are metres in
         // that sheet's own frame, while water stains run straight down.

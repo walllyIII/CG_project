@@ -8,7 +8,8 @@
 //     and the two bridge-wing platforms
 //   * side walls s = kSuperstructureS0..kBreakS, stepped inboard per tier so the
 //     silhouette shows the deck bands of a liner: C deck portholes, B-deck square
-//     windows, the A-deck promenade band, boat-deck coaming + open railing
+//     windows, recessed and locally buckled A-deck promenade, damaged frames,
+//     cables, boat-deck coaming + open railing
 //   * cambered boat-deck plate with three real elliptical funnel openings (7.4 x 4.9 m):
 //     raised collar ring, 1.7 m dark shaft (kVoid) and torn, rolled-up rim flaps
 //   * six Welin davit pairs (some swung out, two empty sockets, one bent) that break the

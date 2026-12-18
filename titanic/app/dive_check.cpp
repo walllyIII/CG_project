@@ -124,8 +124,12 @@ int App::verifyDemo() {
     tick({GLFW_KEY_F4});
     tick({GLFW_KEY_J});
     if(m_surveyShot || m_viewIndex!=21 || std::abs(activeCamera().fovY-55.f*kDegToRad)>.001f)return 93;
+    tick({GLFW_KEY_HOME});
+    if(m_surveyShot!=kPromenadeShot || m_viewIndex!=kPromenadeShot)return 95;
+    tick({GLFW_KEY_HOME});
+    if(m_surveyShot)return 96;
     if(!m_gameplay.complete() || !trail.delivered())return 94;
-    logger::info("[route] SUCCESS demo: F3, E, J, Esc, RMB, both digit rows, retry, F, W, both deliveries and F4 survey");
+    logger::info("[route] SUCCESS demo: F3, E, J, Esc, RMB, both digit rows, retry, F, W, both deliveries, F4 survey and Home promenade");
     return 0;
 }
 
