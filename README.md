@@ -13,9 +13,21 @@ cmake --build build --target titanic --parallel 4
 .\build\titanic.exe --windowed --width 1280 --height 720
 ```
 
-The submodules pin GLM and Dear ImGui. CMake fetches GLFW 3.4 if no installed GLFW package is available. Keep the `shaders` directory beside the executable when moving the build.
+The submodules pin GLM and Dear ImGui. CMake fetches GLFW 3.4 if no installed GLFW package is available. When moving the build, keep both **shaders/** and **assets/salvage/** next to the executable. The [survey guide](titanic/FREE_BOW.md) lists the four CC0 material sets and capture settings.
 
-Use **WASD** and the mouse to explore, **Space** to swim up and **Left Ctrl** to descend. Press **Q** to scan for nearby items, hold the **right mouse button** to clear silt and press **E** to recover an exposed item within reach. **F1** opens the settings panel. **V** toggles volumetric scattering and **H** toggles shadows.
+For the bow and interior tours, run the commands below after building. Press **U** for the four cabins, **Y** for the bow, **P** to pause, or **WASD** to take control. In free flight, **0** cycles deck details, **I** visits hatches, **J** visits rooms, and **M** toggles the layered materials. Press **F8** to switch back to the diving suit.
+
+```powershell
+$env:TITANIC_FREECAM='1'
+$env:TITANIC_NOHUD='1'
+$env:TITANIC_FLYBY='1'
+.\build\titanic.exe --windowed --view 19 --width 1600 --height 900
+Remove-Item Env:TITANIC_FREECAM, Env:TITANIC_NOHUD, Env:TITANIC_FLYBY
+```
+
+To distribute a Windows build with its textures, run **.\titanic\tools\package.ps1**. The ZIP in **build/dist/** has separate launchers for the bow, diving suit and cabins.
+
+In the diving suit, use **WASD** and the mouse to explore, **Space** to swim up and **Left Ctrl** to descend. Press **Q** to scan for nearby items, hold the **right mouse button** to clear silt and press **E** to recover an exposed item within reach. **F1** opens the settings panel. **V** toggles volumetric scattering and **H** toggles shadows.
 
 This prototype still has incomplete collision coverage inside the wreck. The safe puzzle remains planned. The original game's controls and save system below apply to `wrecklight.exe`.
 
