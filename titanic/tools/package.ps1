@@ -69,7 +69,7 @@ $ascii = New-Object System.Text.ASCIIEncoding
 # Use relative shader and map paths even when the extraction path contains Chinese.
 function Write-WrecklightLauncher([string]$Name, [string]$Options, [int]$Tour = 0) {
     $free = [int]($Tour -gt 0)
-    $laser = [int](($Tour -notin 8,21) -and ($Options -notmatch '--view 26'))
+    $laser = [int](($Tour -notin 8,21,27) -and ($Options -notmatch '--view 26'))
     $demo = [int]($Options -match '--guided-demo')
     $cmd = @"
 @echo off
@@ -102,6 +102,7 @@ Write-WrecklightLauncher '03_Cabins.cmd' '--windowed --width 1600 --height 900 -
 Write-WrecklightLauncher '04_Fracture.cmd' '--windowed --width 1600 --height 900 --view 8' 8
 Write-WrecklightLauncher '05_Manifest.cmd' '--windowed --width 1600 --height 900 --view 26'
 Write-WrecklightLauncher '06_Demo.cmd' '--windowed --width 1600 --height 900 --view 26 --guided-demo'
+Write-WrecklightLauncher '07_StandOff.cmd' '--windowed --width 1600 --height 900 --view 27' 27
 
 $readme = @"
 WRECKLIGHT - TITANIC WRECK EXPLORATION
@@ -114,6 +115,8 @@ WRECKLIGHT - TITANIC WRECK EXPLORATION
      04_Fracture.cmd 从船艏段断口靠近外露锅炉，按 F10 重启或停止巡航。
      05_Manifest.cmd 从断口的 B-64 铜牌开始寻宝，有氧气和电量限制。
      06_Demo.cmd 适合课堂，F3 移到当前目标附近，保留实际交互，暂停消耗氧气和电量。
+     07_StandOff.cmd 在距艏柱顶 45 米的弧线上巡航。F4 开关，P 暂停，WASD 接管。
+     07 follows a 20 s ROV arc, 45 m from the stem head. Press F4 in ROV mode to toggle.
      05 starts the full B-64 dive. For a short live demo use 06 and press F3 between stops.
   3. 双击 START.bat              - 全屏，最高画质
      双击 START-smooth.bat       - 1600x900 窗口，70% 渲染分辨率（核显/轻薄本用这个）

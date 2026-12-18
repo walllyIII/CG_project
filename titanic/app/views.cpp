@@ -6,7 +6,7 @@
 // toward +Z. Stem head at (0, 12, -6); the sediment stands about y = 5 around the
 // buried forefoot. yaw 0 looks down -Z (north), yaw 180 looks at the bow from ahead.
 // Layout of the presets:
-//   0 far / silhouette test (45-50 m out, elevated, the whole bow piece in frame)
+//   0 original approach, ~20 m from the stem. 27 stand-off arc at 45 m.
 //   1 bow approach            2 stem + anchor          3 anchor / backscatter demo
 //   4 forecastle deck         5 hull plating close-up
 //   6 well deck / fallen mast 7 boat deck / davits     8 torn break
@@ -48,12 +48,10 @@ T catmullRom(const T& p0, const T& p1, const T& p2, const T& p3, float t) {
 
 ViewPose fixedView(int index) {
     switch (index) {
+        case kStandOffShot: return standOffPose(0.f);
         case 0:
-            // SILHOUETTE TEST (v2 W1 acceptance): 48 m out and 10 m above the deck line,
-            // three-quarter from starboard. The point of this shot is the outline: raked
-            // stem, sheer, forecastle, the well-deck notch, the layered superstructure
-            // bands, the boat-deck edge with davits, and the torn break at the far end.
-            return makeView("silhouette 24 m", glm::vec3(12.0f, 15.0f, -22.0f), glm::vec3(0.0f, 10.5f, -2.0f),
+            // Keep this historic view in the descent path and on the 1 key.
+            return makeView("near survey", glm::vec3(12.0f, 15.0f, -22.0f), glm::vec3(0.0f, 10.5f, -2.0f),
                             kHelmetOffset);
         case 1:
             // The classic three-quarter view of the bow.
@@ -145,6 +143,18 @@ ViewPose fixedView(int index) {
         default:
             return fixedView(1);
     }
+}
+
+ViewPose standOffPose(float u) {
+    // Maintain the full 3D range, including the height excursion. A periodic
+    // azimuth and elevation give continuous velocity through the loop seam.
+    const float phase = 2.f*kPi*u;
+    const float elevation = 3.8f*std::sin(phase);
+    const float azimuth = (34.f - 13.f*std::cos(phase))*kDegToRad;
+    const float horizontal = std::sqrt(45.f*45.f - elevation*elevation);
+    const glm::vec3 stem(0.f, 12.f, -6.f);
+    const glm::vec3 radial(horizontal*std::sin(azimuth), elevation, -horizontal*std::cos(azimuth));
+    return makeView("bow at 45 m", stem+radial, {2.f,10.15f,3.f}, kLampsOut);
 }
 
 ViewPose recordPathPose(float u) {

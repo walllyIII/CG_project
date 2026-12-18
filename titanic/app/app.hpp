@@ -29,6 +29,7 @@ private:
     void applyEnvOverrides();
     void applyView(int index);
     void updateArgus(float dt, bool snap);
+    bool holdStation() const;
     float probeRange(float maxRange) const;
     void renderFrame(float time, float dt, bool cameraCut, bool still, bool overlay);
     void fillOsd(OsdData& data, float time) const;

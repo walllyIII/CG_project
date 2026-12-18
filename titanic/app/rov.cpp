@@ -113,13 +113,15 @@ void Rov::init(const glm::vec3& position, float yawRadians, float pitchRadians) 
     m_previousState = m_state;
 }
 
-void Rov::setPose(const glm::vec3& position, float yawDegrees, float pitchDegrees) {
+void Rov::setPose(const glm::vec3& position, float yawDegrees, float pitchDegrees, bool zoom) {
     const float gear = m_state.gear;
     const bool depthHold = m_state.depthHold;
     init(position, yawDegrees * kDegToRad, pitchDegrees * kDegToRad);
     m_state.gear = gear;
     m_state.depthHold = depthHold;
     m_state.depthHoldTarget = kSeaLevelY - position.y;   // the autopilot holds the new depth
+    if (zoom) m_state.fovY = m_fovTarget = kFovZoom;
+    m_previousState = m_state;
 }
 
 void Rov::toggleDepthHold() {

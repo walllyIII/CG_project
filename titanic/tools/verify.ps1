@@ -17,12 +17,17 @@ function Invoke-TitanicCheck([string]$Name, [string[]]$Options, [string]$Expecte
 
 Invoke-TitanicCheck "path-mode" @("--benchmark-path") "requires --benchmark" 2
 Invoke-TitanicCheck "scale" @("--scale", "nan") "argument error" 2
-foreach ($mode in "fixed", "path") {
+Invoke-TitanicCheck "survey-mode" @("--guided-demo", "--view", "27") "cannot be combined" 2
+foreach ($mode in "fixed", "path", "remote") {
     $csv = Join-Path $OutDir "$mode.csv"
     $options = @("--benchmark", $csv, "--frames", "24", "--warmup", "0", "--width", "961", "--height", "541")
     $view = "1"
     if ($mode -eq "path") {
         $options += "--benchmark-path"
+        $view = "path"
+    }
+    if ($mode -eq "remote") {
+        $options += @("--view", "27", "--benchmark-path")
         $view = "path"
     }
     Invoke-TitanicCheck $mode $options "average FPS"
@@ -40,5 +45,9 @@ try {
     Invoke-TitanicCheck "recovery" @("--capture", $png, "--width", "960", "--height", "540") "autoplay: 4/4 artifacts, .*basket hooked=1"
     if (!(Test-Path -LiteralPath $png)) { throw "Missing capture $png" }
 } finally {
-    $env:TITANIC_AUTOPLAY = $previous
+    if ($null -eq $previous) {
+        Remove-Item -LiteralPath Env:TITANIC_AUTOPLAY -ErrorAction SilentlyContinue
+    } else {
+        $env:TITANIC_AUTOPLAY = $previous
+    }
 }

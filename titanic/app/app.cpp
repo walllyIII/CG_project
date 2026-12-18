@@ -141,7 +141,7 @@ bool App::init() {
         return false;
     }
     deformation::init();
-    if (std::getenv("TITANIC_DIG")) {
+    if (const char* dig=std::getenv("TITANIC_DIG"); dig && *dig && *dig!='0') {
         // Dev: pre-dug silt craters (water-jet test without interactive input).
         deformation::brush(11.2f, -26.0f, 1.7f, 0.40f, 1.0f);
         deformation::brush(13.6f, -29.2f, 1.1f, 0.30f, 1.0f);
@@ -166,7 +166,7 @@ bool App::init() {
     envFlag("TITANIC_NOHUD", m_hideHud);
     if (m_hideHud) m_helpVisible = false;
     bool freecamEnv = false;
-    if (envFlag("TITANIC_FREECAM", freecamEnv) && freecamEnv) {
+    if (m_options.view==kStandOffShot || (envFlag("TITANIC_FREECAM", freecamEnv) && freecamEnv)) {
         m_freecam = true;
         syncControllers(true);
     }
@@ -191,8 +191,9 @@ bool App::init() {
     m_ads.onToolImpact = [](const glm::vec3& origin, const glm::vec3& dir) { silt_blow::jetImpact(origin, dir); };
 
     float shot = 0.0f;
-    if (envNumber("TITANIC_TOUR", shot) && shot >= 1.0f && shot <= float(kCabinLast) &&
-        shot == std::floor(shot)) m_pathShot = int(shot);
+    if (m_options.view==kStandOffShot) m_pathShot=kStandOffShot;
+    else if (envNumber("TITANIC_TOUR", shot) && shot >= 1.0f && shot <= float(kCabinLast) &&
+             shot == std::floor(shot)) m_pathShot = int(shot);
     applyView(m_options.view);
     if (!m_freecam) {
         m_helpVisible=false;
@@ -200,7 +201,7 @@ bool App::init() {
         m_gameplay.update(0.f,activeCamera(),false,false,false);
     }
     bool tour=false;
-    if(interactive && m_freecam && envFlag("TITANIC_FLYBY",tour) && tour)
+    if(interactive && m_freecam && m_viewIndex!=kStandOffShot && envFlag("TITANIC_FLYBY",tour) && tour)
         m_surveyShot=(isCabinShot(m_viewIndex) || m_viewIndex==kFractureShot)?m_viewIndex:1;
     logger::info("app initialised: mode=%d view=%d render=%dx%d", (int)m_options.mode, m_options.view,
                  renderWidth, renderHeight);
@@ -307,10 +308,19 @@ void App::applyEnvOverrides() {
 
 void App::applyView(int index) {
     if (index < 0 || index >= kViewCount) return;
+    // Never move the mission's hand-off or refill point for a photo stop.
+    if (index==kStandOffShot && (!m_freecam || holdStation())) {
+        toast("ARGONAUT on station - finish the rendezvous before surveying");
+        return;
+    }
     m_surveyShot = 0;
     m_lift=Lift{};
     const ViewPose pose = fixedView(index);
-    setActivePose(pose.position, pose.yawDeg, pose.pitchDeg);
+    if (index==kStandOffShot) {
+        m_surveyShot=kStandOffShot;
+        m_surveyElapsed=0.f;
+        m_rov.setPose(pose.position,pose.yawDeg,pose.pitchDeg,true);
+    } else setActivePose(pose.position, pose.yawDeg, pose.pitchDeg);
     if(index>=21 && !m_freecam) m_ads.setPose(pose.position-glm::vec3(0,Ads::eyeHeight(),0),pose.yawDeg,pose.pitchDeg);
     const bool closeLamps = index == 3 || index == 9;
     m_params.lightSeparation = closeLamps ? kLampsIn : (m_freecam ? kLampsOut : 0.16f);
@@ -340,6 +350,10 @@ float App::probeRange(float maxRange) const {
         if (p.z>144.f && p.z<149.f && p.y<13.f && break_plant::contact(p).inside>=0.f) return t;
     }
     return maxRange;
+}
+
+bool App::holdStation() const {
+    return m_gameplay.awaitingPickup() || m_onStation>0.f || m_refit || m_ads.state().rescueCountdown;
 }
 
 // The light plan, flown by the two vehicles together.
@@ -400,8 +414,16 @@ void App::updateArgus(float dt, bool snap) {
 
     // Hold station for the hand-off. Following the diver overhead would
     // keep moving the recovery point out of the 6 m interaction range.
-    if (m_gameplay.awaitingPickup() || m_onStation>0.f || m_refit || m_ads.state().rescueCountdown) return;
+    if (holdStation()) return;
 
+    // In a long-lens shot, a lamp halfway to a range probe clamped at 16 m
+    // lights the intervening water. Park the actual light rig over the bow.
+    // The hold-station check above always wins for an active dive rendezvous.
+    if (m_freecam && m_surveyShot==kStandOffShot) {
+        m_argusPosition=kStandOffLamp;
+        m_argusTarget=kStandOffAim;
+        return;
+    }
     float height = 7.7f, lead = 0.5f;
     envNumber("TITANIC_ARGUSH", height);     // dev: placement experiments
     envNumber("TITANIC_ARGUSLEAD", lead);
@@ -839,7 +861,7 @@ void App::handleHotkeys(bool keyboard) {
         if(input.pressed(GLFW_KEY_ENTER) || input.pressed(GLFW_KEY_KP_ENTER)) {
             initSalvage();
             m_ads.refit();
-            applyView(m_options.view);
+            applyView(m_options.view==kStandOffShot ? 1 : m_options.view);
             m_trackCase=m_options.view==26 || m_options.view==25;
             m_guideSeconds=10.f;
             m_helpVisible=m_logVisible=m_showTape=m_hideHud=false;
@@ -963,6 +985,11 @@ void App::handleHotkeys(bool keyboard) {
         if(room.roomId==4)toast("B-64   W through the side breach");
         else toast("PORTAL %s   Q descends, E ascends",room.name);
         logger::info("ROV: portal %s, centre %.2f %.2f %.2f",room.name,centre.x,centre.y,centre.z);
+    }
+    if (m_freecam && input.pressed(GLFW_KEY_F4)) {
+        if (m_surveyShot==kStandOffShot) m_surveyShot=0;
+        else applyView(kStandOffShot);
+        return;
     }
     if (m_freecam && (input.pressed(GLFW_KEY_Y) || input.pressed(GLFW_KEY_U) || input.pressed(GLFW_KEY_F10))) {
         const bool cabin=input.pressed(GLFW_KEY_U);
@@ -1100,6 +1127,7 @@ void App::drawPanel() {
 
     ImGui::SeparatorText("Camera presets");
     for (int i = 0; i < kViewCount; ++i) {
+        if (i==kStandOffShot && !m_freecam) continue;
         if (i % 3 != 0) ImGui::SameLine();
         char label[64];
         std::snprintf(label, sizeof(label), "%d %s", i + 1, fixedView(i).name);
@@ -1197,9 +1225,9 @@ void App::drawUi(float dt) {
                 "Space / Ctrl   ascend / descend      suit: E recover, Q scan\n"
                 "Shift          thruster boost   Alt        fine control\n"
                 "ROV: Q / E  down / up   RMB  zoom    wheel  thruster gain\n"
-                "ROV: Y  bow   U  cabins   F10  fracture   I  hatch   J  room    Suit: RMB  jet\n"
+                "ROV: F4  45m   Y  bow   U  cabins   F10  fracture   I  hatch   J  room\n"
                 "Suit: F  track salvage / B-64   J  dive log   Q  bearing   E  inspect\n"
-                "Suit: I  request / cancel refit   L  lights    MMB  aim work lamp\n"
+                "Suit: I  refit   L  lights    MMB  aim work lamp    RMB  clear silt\n"
                 "Z  depth hold    X  level the camera    K  scaling lasers\n"
                 "\n"
                 "L  work lamps     G  Argus flood     B  lamps beside the lens (backscatter)\n"
@@ -1318,17 +1346,18 @@ void App::runInteractive() {
             readPilot(false);  // discard accumulated mouse deltas
             const bool cabin=isCabinShot(m_surveyShot);
             const bool fracture=m_surveyShot==kFractureShot;
-            const float duration=fracture?kFractureSeconds:(cabin?kCabinSeconds:kSurveySeconds);
+            const bool remote=m_surveyShot==kStandOffShot;
+            const float duration=remote?kStandOffSeconds:(fracture?kFractureSeconds:(cabin?kCabinSeconds:kSurveySeconds));
             if(m_surveyElapsed>=duration) {
                 m_surveyElapsed-=duration;
                 m_surveyShot=nextTourShot(m_surveyShot);
-                m_cameraCut=true;
+                if (!remote) m_cameraCut=true; // the 45 m track is a seamless loop
             }
             if(cabin) m_viewIndex=m_surveyShot;
             const float t=m_surveyElapsed/duration;
-            const auto pose=fracture ? fractureTourPose(t) :
+            const auto pose=remote ? standOffPose(t) : fracture ? fractureTourPose(t) :
                             cabin ? cabinTourPose(m_surveyShot,t) : bowTourPose(m_surveyShot,t);
-            m_rov.setPose(pose.position,pose.yawDeg,pose.pitchDeg);
+            m_rov.setPose(pose.position,pose.yawDeg,pose.pitchDeg,remote);
             if(!m_timeFrozen && !m_panelVisible) m_surveyElapsed+=dt;
         } else if (m_freecam) {
             m_rov.update(dt, readPilot(!typing));
@@ -1415,7 +1444,7 @@ int App::runCapture() {
             logger::info("TITANIC_CAM override: pos=(%.1f %.1f %.1f) yaw=%.1f pitch=%.1f", x, y, z, yaw, pitch);
         }
     }
-    if (const char* route=std::getenv("WL_VERIFY_ROUTE")) return verifyDive(route);
+    if (const char* route=std::getenv("WL_VERIFY_ROUTE"); route && *route) return verifyDive(route);
     // Headless interaction probe. Positions the camera near each object
     // and checks the hook distance. Does not test traversal between rooms.
     bool autoplay = false;
@@ -1560,6 +1589,13 @@ int App::runRecord() {
 }
 
 void App::setPathPose(int frame, int totalFrames) {
+    // Exclude the duplicate endpoint when exporting a seamless oscillation.
+    if (m_pathShot==kStandOffShot) {
+        const ViewPose p=standOffPose(float(frame)/float(std::max(1,totalFrames)));
+        m_rov.setPose(p.position,p.yawDeg,p.pitchDeg,true);
+        m_params.lightSeparation=p.lightSeparation;
+        return;
+    }
     const float u = totalFrames > 1 ? (float)frame / (float)(totalFrames - 1) : 0.0f;
     // The benchmark and recorder must see the same pose and light rig.
     const ViewPose p = m_pathShot==kFractureShot ? fractureTourPose(u)

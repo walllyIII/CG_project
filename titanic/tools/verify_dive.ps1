@@ -22,13 +22,22 @@ $settings=@{
     TITANIC_UI='0'; TITANIC_FLYBY='0'; TITANIC_DIG=$null
     WL_DIVE_PREVIEW=$null; WL_DIVE_FILM=$null; WL_VERIFY_ROUTE=$null; WL_SIM_HZ=$null
 }
+# A null argument to the .NET string overload can become an empty variable
+# in PowerShell. API callers using getenv would still see that variable.
+function Set-WrecklightProcessSetting([string]$Name, $Value) {
+    if ($null -eq $Value) {
+        if (Test-Path -LiteralPath "Env:$Name") { Remove-Item -LiteralPath "Env:$Name" }
+    } else {
+        [Environment]::SetEnvironmentVariable($Name, [string]$Value, 'Process')
+    }
+}
 $results=@()
 $failures=0
 Push-Location -LiteralPath $bin
 try {
     foreach($k in $settings.Keys){
         $prior[$k]=[Environment]::GetEnvironmentVariable($k,'Process')
-        [Environment]::SetEnvironmentVariable($k,$settings[$k],'Process')
+        Set-WrecklightProcessSetting $k $settings[$k]
     }
     foreach($mode in $Route) {
         $env:WL_VERIFY_ROUTE=$mode
@@ -56,7 +65,7 @@ try {
     }
     $results | Export-Csv -LiteralPath (Join-Path $report 'results.csv') -NoTypeInformation -Encoding UTF8
 } finally {
-    foreach($k in $prior.Keys){ [Environment]::SetEnvironmentVariable($k,$prior[$k],'Process') }
+    foreach($k in $prior.Keys){ Set-WrecklightProcessSetting $k $prior[$k] }
     Pop-Location
 }
 if($failures) { throw "$failures failed checks. See $report" }

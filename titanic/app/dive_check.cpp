@@ -89,7 +89,13 @@ int App::verifyDemo() {
     use();
     if(trail.recovered())return 75;
     wait(124);use();
-    if(!trail.returning() || !dock())return 76;
+    if(!trail.returning())return 76;
+    const auto station=m_argusPosition;
+    tick({GLFW_KEY_F8});
+    tick({GLFW_KEY_F4});
+    if(!m_freecam || m_surveyShot || glm::length(m_argusPosition-station)>.001f)return 90;
+    tick({GLFW_KEY_F8});
+    if(!dock())return 76;
     if(!trail.delivered() || m_gameplay.collected()!=0)return 77;
     tick({GLFW_KEY_F});
     if(m_trackCase)return 78;
@@ -107,7 +113,19 @@ int App::verifyDemo() {
     if(m_freecam || m_hideHud)return 86;
     tick({GLFW_KEY_F8});
     if(!m_freecam || !m_hideHud)return 87;
-    logger::info("[route] SUCCESS demo: F3, E, J, Esc, RMB, both digit rows, retry, F, W and both deliveries");
+    tick({GLFW_KEY_F8});
+    wait(440);  // let the 7 s post-delivery hold expire
+    tick({GLFW_KEY_F8});
+    tick({GLFW_KEY_F4});
+    if(!m_freecam || m_surveyShot!=kStandOffShot || glm::length(m_argusPosition-kStandOffLamp)>.001f ||
+       std::abs(activeCamera().fovY-24.f*kDegToRad)>.001f)return 91;
+    tick({GLFW_KEY_F4});
+    if(m_surveyShot)return 92;
+    tick({GLFW_KEY_F4});
+    tick({GLFW_KEY_J});
+    if(m_surveyShot || m_viewIndex!=21 || std::abs(activeCamera().fovY-55.f*kDegToRad)>.001f)return 93;
+    if(!m_gameplay.complete() || !trail.delivered())return 94;
+    logger::info("[route] SUCCESS demo: F3, E, J, Esc, RMB, both digit rows, retry, F, W, both deliveries and F4 survey");
     return 0;
 }
 
@@ -220,7 +238,7 @@ int App::verifyDive(const std::string& route) {
     using V=glm::vec3;
     if(route=="demo")return verifyDemo();
     int hz=60;
-    if (const auto* v=std::getenv("WL_SIM_HZ")) hz=std::atoi(v);
+    if (const auto* v=std::getenv("WL_SIM_HZ"); v && *v) hz=std::atoi(v);
     if (hz!=30 && hz!=60 && hz!=120) return 4;
     if(route=="reserve" || route=="refit")return verifySupport(route=="reserve",hz);
     const bool guideMain=route=="guide-main" || route=="break-main";

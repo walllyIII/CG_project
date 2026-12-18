@@ -14,6 +14,7 @@
 | 04_Fracture.cmd | 靠近断口三台锅炉 | 按 F10 重启断口巡航 |
 | 05_Manifest.cmd | 完整支线，从锅炉断口开始 | 对准铜牌按 E |
 | 06_Demo.cmd | 课堂演示 | 按 E 调查，F3 前往当前目标附近。F3 不发放物品 |
+| 07_StandOff.cmd | 45 米船艏远景 | F4 开关，P 暂停，WASD 接管。仅限 ROV |
 
 ### 第一次下潜
 
@@ -58,9 +59,26 @@ manifest、salvage、safe、both 和 joint 分别检查断口支线、原主线�
 
 导出断口路线的实际画面可在空目录中设置环境变量 WL_VERIFY_ROUTE=manifest、WL_SIM_HZ=60、TITANIC_GEAR=1、TITANIC_FREECAM=0、TITANIC_NOHUD=0、TITANIC_LASER=0，然后设置 WL_DIVE_PREVIEW=1 生成关键帧或 WL_DIVE_FILM=1 生成每秒 30 张的动作片段。运行 titanic.exe --capture frames --view 26 --width 1920 --height 1080。只导出关键动作，过场仍按正常移动规则模拟。不要同时设置两种导出方式。完成后关闭该终端，或清除这些临时变量。视频会显示谜底。
 
+## ROV 远景观察
+
+打开 `07_StandOff.cmd`，或在 ROV 模式按 F4。相机沿一条闭合弧线运行 20 秒，距艏柱顶 (0, 12, −6) 的直线距离始终为 45 米。垂直视场角 24°，同 ROV 的右键变焦。接应艇悬停在船艏附近并斜向下照明。水体、船体、灯的功率与材质沿用原设置。可以按 G 暂时关闭顶灯，比较水中回散和船体细节。
+
+P 暂停或继续，F4 或 WASD 接管后恢复手动变焦与跟随灯，Y 切到船艏近景。返航、补给或交付后短暂悬停期间保留接应点，完成停留后再启用远景。这个镜头只展示艏柱和艏楼附近的结构，不能据此推断整艘船的可见度。0 号机位保留原始入水路径的位置，离艏柱顶约 20.2 米。
+
+从仓库根目录可导出同一条轨迹。静帧固定在起点，路径基准在给定帧数内走完一圈。录像需要 FFmpeg 生成 MP4，可在独立输出目录保留逐帧 PNG。
+
+```powershell
+$env:TITANIC_NOHUD='1'
+$env:TITANIC_LASER='0'
+.\build\titanic.exe --capture build\bow45.png --view 27 --width 1920 --height 1080
+.\build\titanic.exe --record build\bow45 --view 27 --seconds 20 --fps 30 --width 1920 --height 1080
+.\build\titanic.exe --benchmark build\bow45.csv --view 27 --benchmark-path --frames 600 --warmup 120 --width 2560 --height 1440
+Remove-Item Env:TITANIC_NOHUD, Env:TITANIC_LASER
+```
+
 ## 运行
 
-工作目录设在工程根。需要支持 OpenGL 4.6 的 Windows 显卡驱动、CMake、Ninja 和 C++17 工具链。本机使用 MinGW-w64。建议选择纯英文路径编译。试玩包有六个编号入口。`01_Survey.cmd` 巡航船艏，`02_Explore.cmd` 进入寻物，`03_Cabins.cmd` 巡航五舱，`04_Fracture.cmd` 靠近断口。`05_Manifest.cmd` 正常游玩，`06_Demo.cmd` 课堂演示。
+工作目录设在工程根。需要支持 OpenGL 4.6 的 Windows 显卡驱动、CMake、Ninja 和 C++17 工具链。本机使用 MinGW-w64。建议选择纯英文路径编译。试玩包有七个编号入口。`01_Survey.cmd` 巡航船艏，`02_Explore.cmd` 进入寻物，`03_Cabins.cmd` 巡航五舱，`04_Fracture.cmd` 靠近断口。`05_Manifest.cmd` 正常游玩，`06_Demo.cmd` 课堂演示，`07_StandOff.cmd` 观察 45 米远景。
 
 ```powershell
 # Git 版按需取得固定版本的 GLM 和 ImGui。整套离线源码已经包含它们。

@@ -380,7 +380,32 @@ void trailChecks() {
     std::printf("PASS side quest permutations, obstruction, two locks, retry, timing and delivery\n");
 }
 
+void standOffChecks() {
+    require(nextTourShot(kStandOffShot)==kStandOffShot,"stand-off tour must loop independently");
+    require(kStandOffLamp.y>solidTop(kStandOffLamp.z-kZ0,kStandOffLamp.x)+5.f,"carrier clearance");
+    const auto start=fixedView(kStandOffShot);
+    const vec3 stem(0,12,kZ0);
+    auto prev=start;
+    Rov rov;
+    for (int i=0;i<=1200;++i) {
+        const auto p=standOffPose(float(i)/1200.f);
+        require(finite(p.position) && std::abs(glm::length(p.position-stem)-45.f)<.001f,"45 m stand-off");
+        require(!insideSolid(p.position,1.f) && p.position.y>noise::seabedHeight(p.position.x,p.position.z)+3.f,
+                "stand-off path intersects terrain");
+        require(glm::length(p.position-prev.position)<.060f,"jump during survey");
+        rov.setPose(p.position,p.yawDeg,p.pitchDeg,true);
+        const auto eye=rov.camera();
+        require(std::abs(eye.fovY-24.f*kDegToRad)<.001f,"survey zoom");
+        require(glm::dot(eye.forward(),glm::normalize(vec3(2,10.15f,3)-p.position))>.99999f,"survey aim");
+        prev=p;
+    }
+    require(glm::length(prev.position-start.position)<.001f,"survey loop seam");
+    rov.setPose(start.position,start.yawDeg,start.pitchDeg);
+    require(std::abs(rov.camera().fovY-55.f*kDegToRad)<.001f,"zoom leaked to a normal view");
+}
+
 void track() {
+    standOffChecks();
     require(nextTourShot(3)==1 && nextTourShot(21)==22 && nextTourShot(24)==25 && nextTourShot(25)==21,
             "room and deck cycles must stay separate");
     for(int shot=1;shot<=kSurveyShots;++shot) for(int i=0;i<=480;++i) {

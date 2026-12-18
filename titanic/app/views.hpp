@@ -26,6 +26,14 @@ constexpr int kFractureShot = 8;
 constexpr int kFractureSeconds = 12;
 ViewPose fractureTourPose(float u);
 
+// ROV stand-off survey. The camera follows a closed arc at a measured
+// slant range from the stem head. The light vehicle stays over the wreck.
+constexpr int kStandOffShot = 27;
+constexpr int kStandOffSeconds = 20;
+inline constexpr glm::vec3 kStandOffLamp{10.f,23.f,-4.f};
+inline constexpr glm::vec3 kStandOffAim{5.f,9.f,5.f};
+ViewPose standOffPose(float u);
+
 // Five interior inspection shots, sharing their numbers with fixed views.
 // These are cuts between rooms, separate from the continuous recovery route.
 constexpr int kCabinFirst = 21;
@@ -33,7 +41,7 @@ constexpr int kCabinLast = 25;
 constexpr int kCabinSeconds = 6;
 constexpr bool isCabinShot(int shot) { return shot>=kCabinFirst && shot<=kCabinLast; }
 constexpr int nextTourShot(int shot) {
-    if (shot==kFractureShot) return kFractureShot;
+    if (shot==kFractureShot || shot==kStandOffShot) return shot;
     return isCabinShot(shot) ? (shot==kCabinLast?kCabinFirst:shot+1) : shot%kSurveyShots+1;
 }
 ViewPose cabinTourPose(int shot, float u);

@@ -17,7 +17,7 @@ The submodules pin GLM and Dear ImGui. CMake fetches GLFW 3.4 if no installed GL
 
 The optional **B-64** investigation starts at the broken boiler. Recover the key from the starboard stateroom, copy the tape in the radio room, uncover the forward hold safe and return its pendant. Use **F** to switch routes, **J** to check your notes or review the tape at the dials, and **Q** to see the next waypoint. The normal dive starts at `--view 26`. Add `--guided-demo` to enable **F3** inspection stops. Both routes share the same session and are scored separately. The five B-64 milestones are the key, tape, opened lock, pendant and delivery. The boiler tag is optional. See the [Chinese guide](titanic/FREE_BOW.md) for a classroom walkthrough and verification commands.
 
-For the bow and interior tours, run the commands below after building. Press **U** for the five rooms, **F10** for the broken boiler, **Y** for the bow, **P** to pause, or **WASD** to take control. In free flight, **0** cycles deck details, **I** visits hatches, **J** visits rooms, and **M** toggles the layered materials. Press **F8** to switch back to the diving suit.
+For the bow and interior tours, run the commands below after building. Press **F4** for the 45 m survey, **U** for the five rooms, **F10** for the broken boiler, **Y** for the bow, **P** to pause, or **WASD** to take control. In free flight, **0** cycles deck details, **I** visits hatches, **J** visits rooms, and **M** toggles the layered materials. Press **F8** to switch back to the diving suit.
 
 ```powershell
 $env:TITANIC_FREECAM='1'
@@ -27,7 +27,9 @@ $env:TITANIC_FLYBY='1'
 Remove-Item Env:TITANIC_FREECAM, Env:TITANIC_NOHUD, Env:TITANIC_FLYBY
 ```
 
-To distribute a Windows build with its textures, run **.\titanic\tools\package.ps1**. The ZIP in **build/dist/** has six numbered launchers. Use `05_Manifest.cmd` to play B-64 or `06_Demo.cmd` to present it with unlimited resources and F3 stops.
+To distribute a Windows build with its textures, run **.\titanic\tools\package.ps1**. The ZIP in **build/dist/** has seven numbered launchers. Use `05_Manifest.cmd` to play B-64 or `06_Demo.cmd` to present it with unlimited resources and F3 stops.
+
+Open `07_StandOff.cmd` or launch `titanic.exe --view 27` for the 20-second ROV loop. The camera stays 45 m from the stem head with a 24° vertical field of view. The floodlight carrier holds position near the bow. Press **G** to compare the lighting, **P** to pause, and **F4** to toggle the loop. The original view 0 remains on the descent path. See [capture and benchmark commands](titanic/FREE_BOW.md).
 
 In the diving suit, use **WASD** and the mouse to explore, **Space** to swim up and **Left Ctrl** to descend. Press **Q** to display a bearing, hold the **right mouse button** to clear silt and press **E** to recover an exposed item within reach. In the normal suit, **I** requests or cancels a refit at ARGONAUT. Swim within 6 m to replace the scrubber and battery. **L** switches the work lights. Either resource running out starts a ten-second emergency reserve. Press **Enter** after a failed dive to restart. **F1** opens the settings panel. **V** toggles volumetric scattering and **H** toggles shadows.
 
