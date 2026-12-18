@@ -4,6 +4,7 @@
 #include "scene/promenade.hpp"
 #include "scene/geo.hpp"
 #include "scene/hull.hpp"
+#include "scene/deckhouse_layout.hpp"
 #include "engine/log.hpp"
 
 #include <algorithm>
@@ -67,9 +68,7 @@ constexpr float kPPitch = 2.2f;
 constexpr float kPRowY[2] = {11.90f, 13.10f};
 
 // deckhouse and bridge-stub footprints
-constexpr float kHouseS0 = 131.2f;
-constexpr float kHouseS1 = 141.6f;
-constexpr float kHouseHalf = 4.3f;
+using namespace house;
 constexpr float kWheelHalf = 5.4f;
 
 // ===========================================================================
@@ -101,9 +100,9 @@ float wearAt(float a, float b) {
 float houseHalf(float s) { return kHouseHalf; }
 float wheelHalf(float s) { return kWheelHalf; }
 float houseSideBot(float s) { return deckY(s, kHouseHalf) - 0.02f; }
-float houseSideTop(float s) { return deckY(s, kHouseHalf) + 2.15f + 0.50f * geo::vnoise2(s * 1.1f + 1.0f, 5.0f); }
-float houseWinBot(float s) { return deckY(s, kHouseHalf) + 0.85f; }
-float houseWinTop(float s) { return deckY(s, kHouseHalf) + 1.60f; }
+float houseSideTop(float s) { return deckY(s, kHouseHalf) + sideHeight(s); }
+float houseWinBot(float s) { return deckY(s, kHouseHalf) + kWinBottom; }
+float houseWinTop(float s) { return deckY(s, kHouseHalf) + kWinTop; }
 float houseFrontBot(float x) { return deckY(kHouseS0, x) - 0.02f; }
 float houseFrontTop(float x) { return deckY(kHouseS0, x) + 2.35f + 0.40f * geo::vnoise2(x * 1.4f, 2.3f); }
 float houseRearBot(float x) { return deckY(kHouseS1, x) - 0.02f; }
@@ -856,9 +855,10 @@ void buildDeckhouse(MeshData& m) {
     for (int si = 0; si < 2; ++si) {
         const float side = si == 0 ? 1.0f : -1.0f;
         const Wall w = sideWall(houseHalf, side);
-        const std::vector<float> centers = {kHouseS0 + 2.2f, kHouseS0 + 4.7f, kHouseS0 + 7.2f};
+        std::vector<float> centers;
+        for (float offset : kWindows) centers.push_back(kHouseS0 + offset);
         windowTier(m, w, kHouseS0, kHouseS1, Height{&houseSideBot, 0.0f}, Height{&houseSideTop, 0.0f}, centers,
-                   0.45f, Height{&houseWinBot, 0.0f}, Height{&houseWinTop, 0.0f}, 0.10f, false);
+                   kWinHalf, Height{&houseWinBot, 0.0f}, Height{&houseWinTop, 0.0f}, 0.10f, false);
     }
     // front wall with the doorway
     {

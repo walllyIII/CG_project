@@ -1,6 +1,7 @@
 #include "scene/deck_remains.hpp"
 #include "scene/wreck_detail.hpp"
 #include "scene/hull.hpp"
+#include "scene/deckhouse_layout.hpp"
 #include "scene/rift.hpp"
 #include <algorithm>
 #include <cmath>
@@ -355,6 +356,93 @@ void foldedRail(MeshData& m,geo::Rng& rng) {
 }
 
 // Pockets on the lee side, not a uniform shower over the whole deck.
+// In the flyover the Marconi side wall passes within a few metres of the lamps.
+// Follow the actual openings, leaving their dark backing and the roof portal alone.
+void radioTrim(MeshData& m) {
+    using namespace superstructure::house;
+    geo::Rng rng(398177u);
+    for(float side:{1.f,-1.f}) {
+        const vec3 out(side,0,0);
+        auto p=[side](float station,float h,float offset) {
+            const float z=kZ0+kHouseS0+station;
+            return vec3(side*(kHouseHalf+offset),deck(kHouseHalf,z)+h,z);
+        };
+        // A split angle on the roof edge. The last wide bay has a dent
+        // where the flange pulls away from its fastening.
+        auto edge=[&](float u) {
+            return p(u,sideHeight(kHouseS0+u)-.051f,.04f);
+        };
+        m.kind=kShackle;
+        float start=0.f;
+        for(float center:kWindows) {
+            const float a=center-kWinHalf,b=center+kWinHalf;
+            bar(m,edge(start),edge(a),.16f,.106f,.73f,out);
+            bar(m,edge(a),edge(b),.16f,.106f,.57f,out);
+            start=b;
+        }
+        const float end=kHouseS1-kHouseS0;
+        const vec3 snag=edge((start+end)*.5f);
+        bar(m,edge(start),snag+out*.12f-up*.28f,.16f,.106f,.74f,out);
+        bar(m,snag,edge(end),.16f,.106f,.71f,out);
+        whiskers(m,rng,snag,.64f,6);
+
+        for(int i=0;i<3;++i) {
+            const float u=kWindows[i];
+            auto w=[&](float t,float h,float depth) {return p(u+t,h,depth);};
+            const int damage=side>0.f?i:2-i;
+            // The inner frame belongs to the shell. Here an overhanging
+            // eyebrow, drainage sill and straps project beyond that frame.
+            m.kind=kShackle;
+            bar(m,w(-.55f,kWinTop+.048f,.079f),w(.55f,kWinTop+.048f,.079f),
+                .17f,.073f,.76f,out);
+            const float bend=damage==1?.12f:.013f;
+            bar(m,w(-.53f,kWinBottom-.05f,.065f),w(.51f,kWinBottom-.05f-bend,.085f),
+                .17f,.081f,.49f,out);
+            for(float t:{-.48f,.48f}) {
+                bar(m,w(t,kWinBottom,.046f),w(t,kWinTop,.046f),.056f,.068f,.58f,out);
+                geo::cylinder(m,w(t,1.52f,.055f),w(t,1.52f,.108f),.04f,.028f,6,.57f);
+            }
+            m.kind=kPromenade;
+            if(damage==0) {
+                const auto hinge=w(-.424f,1.35f,.04f),tip=w(.37f,1.23f,.20f);
+                bar(m,hinge,tip,.048f,.051f,.57f,out);
+                bar(m,tip,w(.33f,.84f,.15f),.051f,.047f,.71f,out);
+                bar(m,w(.01f,kWinTop,.07f),w(-.04f,1.29f,.123f),.056f,.045f,.64f,out);
+                whiskers(m,rng,tip,.25f,3,.028f);
+            } else if(damage==1) {
+                bar(m,w(-.03f,kWinTop,.07f),w(.16f,1.06f,.15f),.05f,.051f,.66f,out);
+            }
+            whiskers(m,rng,w(damage==1?.37f:-.30f,kWinTop+.015f,.108f),
+                     damage==2?.64f:.35f,damage==2?7:4);
+            whiskers(m,rng,w(.27f,kWinBottom-.06f-.77f*bend,.115f),.33f,5);
+        }
+
+        // Loose service line sagging between clips below the sills.
+        m.kind=kAnchor;
+        std::vector<vec3> line;
+        for(float u:{.24f,3.25f,5.82f,9.46f}) {
+            const vec3 clip=p(u,.585f,.087f);
+            if(!line.empty()) {
+                auto a=line.back();
+                const float sag=u>9.f?.49f:(side>0.f?.26f:.15f);
+                for(int j=1;j<9;++j) {
+                    const float t=j/9.f;
+                    line.push_back(glm::mix(a,clip,t)+4.f*t*(1.f-t)*(.046f*out-sag*up));
+                }
+            }
+            line.push_back(clip);
+            bar(m,p(u,.50f,.045f),p(u,.67f,.045f),.134f,.086f,.81f,out);
+            bar(m,p(u,.09f,.024f),p(u,1.96f,.024f),.054f,.082f,.66f,out);
+        }
+        geo::tube(m,line,.033f,6,.71f);
+        m.kind=kSteel;
+        bar(m,p(0,.083f,.038f),p(5.82f,.083f,.038f),.118f,.145f,.74f,out);
+        bar(m,p(5.82f,.083f,.038f),p(8.96f,.04f,.15f),.118f,.145f,.72f,out);
+        bar(m,p(.045f,.05f,.029f),edge(.045f),.111f,.146f,.52f,out);
+        whiskers(m,rng,edge(.066f),.68f,6,.059f);
+    }
+}
+
 void pocket(MeshData& m,float x,float z,float scale,geo::Rng& rng) {
     auto at=[&](float u,float t,float h) {
         return vec3(x+u,deck(x+u,z+t)+h,z+t);
@@ -434,6 +522,7 @@ void append(MeshData& m) {
         pocket(m,a.x,a.y,a.z,rng);
     uptake(m,rng);
     foldedRail(m,rng);
+    radioTrim(m);
     m.kind=saved;
 }
 

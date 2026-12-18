@@ -6,6 +6,7 @@
 #include "scene/artifacts.hpp"
 #include "scene/superstructure.hpp"
 #include "scene/boatdeck.hpp"
+#include "scene/deckhouse_layout.hpp"
 #include "scene/interior_b64.hpp"
 #include "scene/case_collision.hpp"
 #include "scene/case_props.hpp"
@@ -437,6 +438,20 @@ void riftChecks() {
     geometry(deck,"boat deck fitments");
     geometry(scree,"displaced windows and scree");
     require(deck.triangles()<85000 && scree.triangles()<55000,"exterior detail budget");
+    // Projecting hoods must match all six recesses. Keep the skylight
+    // clear across the centre and the swept radius of a dive through it.
+    for(float sign:{-1.f,1.f})for(float offset:superstructure::house::kWindows) {
+        using namespace superstructure::house;
+        float s=kHouseS0+offset, t=kHouseHalf/boatDeckHalf(s);
+        vec3 from{sign*(kHouseHalf+.35f),kBoatDeckY+kDeckCamber*(1.f-t*t)+kWinTop+.05f,s+kZ0};
+        require(hit(deck,surface_kind::kShackle,from,{-sign,0,0},0,.29f),"missing radio eyebrow");
+    }
+    for(float dx:{-.65f,0.f,.65f})for(float dz:{-.65f,0.f,.65f}) {
+        vec3 origin{dx,25.00f,130.80f+dz};
+        require(!hit(deck,-1,origin,{0,-1,0},0,2.05f) &&
+                !hit(shell,-1,origin,{0,-1,0},0,2.05f),"radio skylight obstructed");
+    }
+    std::printf("PASS Marconi exterior: 6 window hoods, 9 clear roof probes\n");
     require(nextTourShot(kRiftShot)==kRiftShot && kRiftShot!=kPromenadeShot,"ascent cannot loop separately");
     // The displacement derivative never reverses the ordering of two
     // decks. A vertical tangent remains vertical, including the kink.
