@@ -60,7 +60,9 @@ void Scene::build() {
     const MeshData argusData = argonaut::build();
     const MeshData gearData = ads_gear::build();
 
-    m_wreck.upload(wreck.vertices, wreck.indices,GL_TRIANGLES,9.f);
+    // Keep a close lamp from submitting the decks above and below the
+    // camera in one batch, especially at the torn promenade and the hatches.
+    m_wreck.upload(wreck.vertices, wreck.indices,GL_TRIANGLES,4.f);
     m_rusticles.upload(rusticleData.vertices, rusticleData.indices,GL_TRIANGLES,5.f);
     m_debris.upload(debrisData.vertices, debrisData.indices,GL_TRIANGLES,10.f);
     m_argus.upload(argusData.vertices, argusData.indices);
@@ -77,7 +79,7 @@ void Scene::build() {
                      interior_b64::build(), interior_marconi::build()}) {
         if (room.mesh.triangles() == 0) continue;
         auto mesh = std::make_unique<Mesh>();
-        mesh->upload(room.mesh.vertices, room.mesh.indices);
+        mesh->upload(room.mesh.vertices, room.mesh.indices,GL_TRIANGLES,2.5f);
         if (!mesh->valid()) continue;
         m_roomMeshes.push_back(std::move(mesh));
         m_rooms.push_back(room);

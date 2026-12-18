@@ -108,26 +108,34 @@ struct Detail {
 
 // World-space triplanar lookup of the tiling detail maps (no UV seams, no stretching
 // on the stem or on tubes). Normals use the "whiteout" blend.
-Detail triplanarDetail(vec3 P, vec3 N, float tiling, float strength) {
+Detail triplanarDetail(vec3 P, vec3 N, float tiling, float strength, vec3 dx, vec3 dy) {
     vec3 w = abs(N);
     w *= w;
     w *= w;
     w /= (w.x + w.y + w.z);
-    vec2 uvX = P.zy * tiling;
-    vec2 uvY = P.xz * tiling;
-    vec2 uvZ = P.xy * tiling;
-    vec4 a = texture(uAlbedoTex, uvX) * w.x + texture(uAlbedoTex, uvY) * w.y +
-             texture(uAlbedoTex, uvZ) * w.z;
-    vec3 nX = texture(uNormalTex, uvX).xyz * 2.0 - 1.0;
-    vec3 nY = texture(uNormalTex, uvY).xyz * 2.0 - 1.0;
-    vec3 nZ = texture(uNormalTex, uvZ).xyz * 2.0 - 1.0;
-    nX = vec3(nX.xy * strength + N.zy, abs(nX.z) * N.x);
-    nY = vec3(nY.xy * strength + N.xz, abs(nY.z) * N.y);
-    nZ = vec3(nZ.xy * strength + N.xy, abs(nZ.z) * N.z);
+    vec3 uv = P * tiling;
+    dx *= tiling;
+    dy *= tiling;
+    vec4 a = vec4(0.0);
+    // A nearly axis-aligned plate needs only one projected pair.
+    vec3 mixed = vec3(0.0);
+    for(int axis=0;axis<3;++axis) {
+        if(w[axis]<.00001)continue;
+        vec2 q = axis==0 ? uv.zy : (axis==1 ? uv.xz : uv.xy);
+        vec2 gx = axis==0 ? dx.zy : (axis==1 ? dx.xz : dx.xy);
+        vec2 gy = axis==0 ? dy.zy : (axis==1 ? dy.xz : dy.xy);
+        a += textureGrad(uAlbedoTex,q,gx,gy)*w[axis];
+        vec3 m=textureGrad(uNormalTex,q,gx,gy).xyz*2.0-1.0;
+        vec3 proj=axis==0 ? m.zyx : (axis==1 ? m.xzy : m);
+        proj[axis]=0.;
+        vec3 normal=N+proj*strength;
+        normal[axis]=abs(m.z)*N[axis];
+        mixed+=normal*w[axis];
+    }
     Detail d;
     d.tint = a.rgb * 2.0;
     d.rough = a.a;
-    d.normal = normalize(nX.zyx * w.x + nY.xzy * w.y + nZ.xyz * w.z);
+    d.normal = normalize(mixed);
     return d;
 }
 
@@ -258,9 +266,13 @@ void main() {
     }
 
     // Two octaves of tiling detail: ~4 m tiles for the mid range, ~0.7 m for close-ups.
-    Detail coarse = triplanarDetail(P, Ng, uTiling, 0.55);
-    Detail fine = triplanarDetail(P + 3.7, Ng, uTiling * 5.7, 0.8);
+    // Work out the gradients before divergent sampling. At nine metres
+    // the second octave has zero weight, including its normal map.
+    vec3 dpdx=dFdx(P), dpdy=dFdy(P);
+    Detail coarse = triplanarDetail(P, Ng, uTiling, 0.55, dpdx, dpdy);
     float nearFade = fadeOut(2.0, 9.0, viewDist);
+    Detail fine = coarse;
+    if(nearFade>0.) fine = triplanarDetail(P + 3.7, Ng, uTiling * 5.7, 0.8, dpdx, dpdy);
     vec3 detailTint = coarse.tint * mix(vec3(1.0), fine.tint, 0.65 * nearFade);
     vec3 N = normalize(mix(coarse.normal, normalize(coarse.normal + (fine.normal - Ng) * 0.9), nearFade));
     float detailRough = mix(coarse.rough, fine.rough, 0.5 * nearFade);
@@ -668,16 +680,15 @@ void main() {
     vec3 specularSum = vec3(0.0);
     vec3 fillSum = vec3(0.0);
     for (int i = 0; i < MAX_LIGHTS; ++i) {
-        if (uLightColor[i].w < 0.5) continue;
+        // The two unshadowed fills never reach the sealed rooms.
+        if (uLightColor[i].w < 0.5 || (uRoomId>0 && (i==2 || i==3))) continue;
         vec3 L;
         float lightDist;
         vec3 E = lightIrradiance(i, P, L, lightDist);
         if (max(E.r, max(E.g, E.b)) < 1e-7) continue;
         E *= waterTransmittance(lightDist + viewDist);
-        // The broad lights on the carrier have no depth maps. Do not
-        // let these two sources shine straight through the deck plate.
         if (uRoomId>0) {
-            if(i<4) E*=(i<2?.53:0.);
+            if(i<2) E*=.53;
             // The pair of work lights is offset from the lens. Keep a
             // stronger key on one side so the shadows model the subject.
             else {

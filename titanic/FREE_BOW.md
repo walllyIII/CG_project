@@ -76,6 +76,8 @@ manifest、salvage、safe、both 和 joint 分别检查断口支线、原主线�
 3. `shaders/survey.glsl` 对长段钢板在三角网格上选取三组偏移，颜色、粗糙度、法线与遮蔽共用权重。用世界坐标采样，视点移动时锈斑留在钢板上。按 **M** 可比较扫描材质开启与关闭的效果。原有的四套 CC0 材质和十二张贴图不变。
 4. `app/views.cpp` 用两条 Catmull–Rom 曲线分别控制镜头和视线目标。`tests/bow_survey.cpp` 检查顶点与法线、沉降单调性、甲板与碰撞高度、断窗射线、三个下潜口和 288 段镜头路径及接管。另以半径 0.60 米、高 2.10 米的潜水服碰撞体检查中线和横向偏移 0.28 米的两条航线。完整寻宝和交付另由 `tools/verify_dive.ps1` 验证。
 
+**性能处理**。将船体按 4 米、舱室按 2.5 米的网格分组，使用每组的实际包围盒剔除视锥外的三角形。双面钢板仍然参与深度和阴影计算。表面着色提前求导，用 `textureGrad` 采样，跳过权重小于 0.00001 的基础纹理投影。距离达到 9 米时不再读取已淡出的第二层基础细纹。独立的锈蚀、沉积和光照层仍然保留。封闭舱内跳过两盏贡献固定为零的补光灯。
+
 这是课程项目中的程序化场景。破损、碎片位置和任务均为创作。构图参考了 [WHOI 的沉船影像说明](https://www.whoi.edu/ocean-learning-hub/multimedia/titanic-in-a-new-light/) 和 [NOAA 的遗址调查](https://sanctuaries.noaa.gov/maritime/titanic/expedition_results.html)。没有使用遗址扫描网格或电影画面。
 
 在仓库根目录录制这条路线需要 FFmpeg。命令会创建录制文件夹并保留逐帧 PNG。

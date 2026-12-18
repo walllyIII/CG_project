@@ -433,7 +433,10 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
             bump+=bay*close*(.006*tooth+.0037*trace);
         }
         if(!fringe && aperture<.98) {
-            SamplePBR grit=readSurvey(P,n,2.,.67,dx,dy);
+            // Nothing settles on a vertical or downward facing plate.
+            // The exposed deck still needs the sediment map for erosion.
+            SamplePBR grit=SamplePBR(vec3(0.),vec3(0.),1.,1.,0.);
+            if(n.y>.31 || (deck && !timber)) grit=readSurvey(P,n,2.,.67,dx,dy);
             float gritL = dot(grit.base,vec3(.25,.58,.17));
             float deposit = smoothstep(.31,.89,n.y) * smoothstep(.35,.66,
                 .43*coarse+.26*chip+.29*gritL+(deck?.022:.008)+.042*(1.-wear));
