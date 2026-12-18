@@ -69,7 +69,7 @@ $ascii = New-Object System.Text.ASCIIEncoding
 # Use relative shader and map paths even when the extraction path contains Chinese.
 function Write-WrecklightLauncher([string]$Name, [string]$Options, [int]$Tour = 0) {
     $free = [int]($Tour -gt 0)
-    $laser = [int](($Tour -notin 8,10,21,27) -and ($Options -notmatch '--view 26'))
+    $laser = [int](($Tour -notin 8,10,11,21,27) -and ($Options -notmatch '--view 26'))
     $demo = [int]($Options -match '--guided-demo')
     $cmd = @"
 @echo off
@@ -104,6 +104,7 @@ Write-WrecklightLauncher '05_Manifest.cmd' '--windowed --width 1600 --height 900
 Write-WrecklightLauncher '06_Demo.cmd' '--windowed --width 1600 --height 900 --view 26 --guided-demo'
 Write-WrecklightLauncher '07_StandOff.cmd' '--windowed --width 1600 --height 900 --view 27' 27
 Write-WrecklightLauncher '08_Promenade.cmd' '--windowed --width 1600 --height 900 --view 10' 10
+Write-WrecklightLauncher '09_Rift.cmd' '--windowed --width 1600 --height 900 --view 11' 11
 
 $readme = @"
 WRECKLIGHT - TITANIC WRECK EXPLORATION
@@ -119,6 +120,8 @@ WRECKLIGHT - TITANIC WRECK EXPLORATION
      07_StandOff.cmd 在距艏柱顶 45 米的弧线上巡航。F4 开关，P 暂停，WASD 接管。
      08_Promenade.cmd 沿右舷窗列进入 B-64。自由相机模式下按 Home 开关，P 暂停，WASD 接管。
      08 flies along the starboard windows and into B-64. Press Home in the ROV to toggle.
+     09_Rift.cmd 从埋进泥里的断窗上浮，查看右舷缺口和坍塌的艇甲板。End 开关，P 暂停，WASD 接管。
+     09 follows the fallen windows up to the torn gallery and the boat deck. Press End to toggle.
      07 follows a 20 s ROV arc, 45 m from the stem head. Press F4 in ROV mode to toggle.
      05 starts the full B-64 dive. For a short live demo use 06 and press F3 between stops.
   3. 双击 START.bat              - 全屏，最高画质
@@ -155,8 +158,8 @@ WRECKLIGHT - TITANIC WRECK EXPLORATION
                   J checks the tape at the dials. Type 3 digits and press Enter.
                   Take the pendant and swim to within 6 m of ARGONAUT.
                   I requests or cancels a refit in the normal suit. L switches the work lights.
-  自由相机下用 Y / U / F10 开关船艏、舱内和断口巡航，P 暂停，WASD 接管，0 / I / J 切换船艏、舱口和舱内机位。
-  自由相机下用 Q / E 下潜和上浮。M 对照材质，K 切换测量激光。贴图来源见 assets\salvage\maps.json。
+  自由相机下用 Y / U / F10 开关船艏、舱内和断口巡航。Home 从右舷进 B-64，End 从海床升到甲板。P 暂停，WASD 接管。
+  自由相机下用 Q / E 下潜和上浮，0 / I / J 切换船艏、舱口和舱内机位。M 对照材质，K 切换测量激光。贴图来源见 assets\salvage\maps.json。
   L / G / B       工作灯 / Argus 顶灯 / 灯臂收放（看后向散射）
   V / N / H       体积散射 / 海雪 / 阴影 开关
   F1              调试面板（画质、灯光、后期参数）

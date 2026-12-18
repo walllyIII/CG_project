@@ -1,5 +1,6 @@
 #include "engine/noise.hpp"
 #include <cmath>
+#include <algorithm>
 
 namespace noise {
 
@@ -102,6 +103,46 @@ float hullHalfAtMud(float s) {
     const float deck = 14.1f * (1.0f - std::exp(-t / 24.0f));
     return waterline + (deck - waterline) * 0.19f;
 }
+
+// Sediment shed along the two most damaged galleries. The toes, the
+// trough left by a sliding frame and the streaks beside it follow a
+// common downslope axis. Values are metres, in the same field used by
+// terrain rendering, collisions, excavation and the displaced objects.
+float slideFoot(float x,float z) {
+    const float u=std::abs(x);
+    if(z<=51.f || z>=154.f || u<=8.f || u>=42.f)return 0.f;
+    auto ease=[](float a) {
+        a=std::min(1.f,std::max(0.f,a));
+        return a*a*(3.f-2.f*a);
+    };
+    auto lobe=[](float a) {
+        return std::max(0.f,1.f-a*a)*std::max(0.f,1.f-a*a);
+    };
+    const bool right=x>0.f;
+    const float d=u-hullHalfAtMud(std::min(z+6.f,140.f));
+    const float v=fbm2(.19f*x+59.4f,.17f*z-18.8f,3);
+    const float folds=ridged2(.62f*x,.42f*z+9.1f,2)-.55f;
+    const float w=z-.40f*d+.83f*v;
+    const float peak=lobe((w-(right?128.f:93.5f))/(right?17.f:12.f));
+    const float patch=lobe((w-(right?76.5f:133.f))/(right?11.f:15.f));
+    const float slide=peak+.73f*patch;
+    const float width=3.68f+3.8f*slide+1.62f*v+folds;
+    const float bank=lobe(std::max(0.f,d-.44f-v*.77f)/width);
+    float rise=bank*(.54f+.42f*v+slide*(2.87f+1.12f*v)+.40f*folds);
+    // A second, wider, lower tongue contacts the buried edge of the
+    // detached window frames. Parallel scours stay clear of the wreck.
+    float shoulder=d-(right?6.6f:5.4f)+.31f*v+.72f*folds;
+    rise+=slide*(.89f+.51f*v+.31f*folds)*lobe(shoulder/5.86f);
+    rise-=(.14f+.53f*slide)*lobe((shoulder-3.78f-.86f*v)/2.2f);
+    if(d>4.f) {
+        float axis=w-(right?128.55f:93.48f)+.13f*folds;
+        const float tail=ease((d-4.f)*.20f)*ease((24.f-d)*.13f);
+        rise+=tail*(.35f*lobe((axis+2.04f)/1.53f)-.39f*lobe(axis/1.95f)
+                   +.19f*lobe((axis-1.69f)/.67f)-.23f*lobe((axis+4.3f)/.96f));
+    }
+    return rise*ease((z-51.f)/12.f)*ease((154.f-z)/10.f)
+              *ease((u-8.f)/4.f)*ease((42.f-u)/5.f);
+}
 }  // namespace
 
 // --- Scene-scale height field ---------------------------------------------
@@ -166,7 +207,7 @@ float seabedHeight(float x, float z) {
         float slide=std::exp(-shell*shell/22.f)*(.40f*run+.33f*(crags-.51f));
         delta=mask*(rise+face*slide-.49f*std::exp(-gully*gully*.58f));
     }
-    return h + mound + ridge + furrow + delta;
+    return h + mound + ridge + furrow + delta + slideFoot(x,z);
 }
 
 }

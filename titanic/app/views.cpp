@@ -279,6 +279,42 @@ ViewPose promenadeTourPose(float u) {
                     catmullRom(a.aim,b.aim,c.aim,d.aim,t),kLampsOut);
 }
 
+// Follow a torn section from the seabed to the open promenade and
+// then cross the crushed edge of the boat deck. No intermediate cuts.
+ViewPose riftTourPose(float u) {
+    struct Key { glm::vec3 eye,aim; };
+    static const Key k[]={
+        {{30.320f,3.210f,122.850f},{25.720f,1.870f,127.570f}},
+        {{29.180f,3.580f,124.580f},{24.570f,2.310f,128.320f}},
+        {{28.210f,4.050f,126.470f},{21.970f,3.060f,130.730f}},
+        {{27.950f,4.670f,128.550f},{20.430f,3.460f,131.650f}},
+        {{26.760f,5.140f,130.420f},{19.570f,3.620f,131.340f}},
+        {{25.030f,5.730f,132.070f},{18.770f,4.330f,131.830f}},
+        {{23.290f,7.150f,133.290f},{16.310f,6.030f,130.840f}},
+        {{22.200f,9.030f,133.620f},{13.690f,8.510f,129.830f}},
+        {{21.620f,11.270f,132.990f},{13.120f,12.310f,129.360f}},
+        {{21.410f,13.380f,131.660f},{12.640f,15.280f,129.850f}},
+        {{20.420f,15.090f,130.010f},{12.200f,15.990f,130.670f}},
+        {{18.610f,16.550f,128.990f},{11.640f,15.890f,131.710f}},
+        {{16.560f,18.330f,127.780f},{11.030f,16.610f,130.690f}},
+        {{14.530f,20.580f,127.260f},{8.950f,17.900f,128.680f}},
+        {{12.600f,22.630f,127.030f},{6.950f,20.420f,126.160f}},
+        {{10.840f,24.330f,126.820f},{4.230f,21.830f,123.030f}},
+        {{9.090f,25.420f,126.210f},{0.960f,22.100f,121.050f}},
+        {{7.360f,25.870f,125.160f},{-0.730f,21.990f,119.920f}},
+        {{6.130f,25.950f,123.980f},{-1.240f,21.920f,119.370f}},
+        {{5.350f,25.880f,123.320f},{-1.170f,21.810f,119.440f}}
+    };
+    constexpr int last=int(sizeof(k)/sizeof(k[0]))-1;
+    u=clampf(u,0.f,1.f);
+    const float scaled=last*(.86f*u+.14f*smoothstep01(u));
+    const int i=std::min(int(scaled),last-1);
+    const float t=scaled-i;
+    const auto &a=k[std::max(0,i-1)], &b=k[i], &c=k[i+1], &d=k[std::min(i+2,last)];
+    return makeView("fallen gallery",catmullRom(a.eye,b.eye,c.eye,d.eye,t),
+                    catmullRom(a.aim,b.aim,c.aim,d.aim,t),kLampsOut);
+}
+
 ViewPose cabinTourPose(int shot, float u) {
     struct Point { glm::vec3 eye, look; };
     static const Point path[kCabinLast-kCabinFirst+1][5] = {

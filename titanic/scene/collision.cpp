@@ -4,6 +4,7 @@
 #include "engine/noise.hpp"
 #include "scene/deformation.hpp"
 #include "scene/hull.hpp"
+#include "scene/slide.hpp"
 #include "scene/stern.hpp"
 #include "scene/break_plant.hpp"
 #include "scene/case_collision.hpp"
@@ -150,6 +151,10 @@ inline Sd takeMax(Sd best, const Sd& candidate) {
 
 Sd hullSd(const glm::vec3& p) {
     Sd best = hullBodySd(p);
+    auto frames=slide::contact(p);
+    best=takeMax(best,Sd{frames.inside,frames.normal});
+    auto casings=deck_remains::contact(p);
+    best=takeMax(best,Sd{casings.inside,casings.normal});
     // Analytic proxies share the barrel axes and bent walkway with the mesh.
     // Keep even distant rays conservative as the pipe projects past z=145.
     if (p.z>131.f && p.y<24.f) {
@@ -182,11 +187,14 @@ Sd hullSd(const glm::vec3& p) {
     // --- superstructure tiers, s 61..149 -----------------------------------------
     if (s > kSuperstructureS0 - 1.0f && s < kBreakS + 1.0f) {
         const float yBase = wellTop(s) - 0.03f;
-        best = takeMax(best, slabSd(p, kSuperstructureS0, kBreakS, yBase, kCDeckY, cHalf(s)));
-        best = takeMax(best, slabSd(p, kSuperstructureS0, kBreakS, kCDeckY, kBDeckY, bHalf(s)));
-        best = takeMax(best, slabSd(p, kSuperstructureS0, kBreakS, kBDeckY, kPromenadeDeckY, aHalf(s)));
-        best = takeMax(best, slabSd(p, kSuperstructureS0, kBreakS, kPromenadeDeckY,
-                                    boatDeckSurface(s, p.x), dHalf(s)));
+        const float c=rift::height(kCDeckY,p.x,p.z);
+        const float b=rift::height(kBDeckY,p.x,p.z);
+        const float a=rift::height(kPromenadeDeckY,p.x,p.z);
+        best=takeMax(best,slabSd(p,kSuperstructureS0,kBreakS,yBase,c,cHalf(s)));
+        best=takeMax(best,slabSd(p,kSuperstructureS0,kBreakS,c,b,bHalf(s)));
+        best=takeMax(best,slabSd(p,kSuperstructureS0,kBreakS,b,a,aHalf(s)));
+        best=takeMax(best,slabSd(p,kSuperstructureS0,kBreakS,a,
+                                   rift::height(boatDeckSurface(s,p.x),p.x,p.z),dHalf(s)));
         // bridge wings (thin slabs cantilevered forward of the bridge front)
         best = takeMax(best, ringSd(p, kWingS0, kWingS1, 21.02f, kWingTop, kWingInner, kWingOuter));
         // ruined wheelhouse stub
@@ -220,6 +228,7 @@ float walkTopAt(float x, float z) {
         if (ax <= dHalf(s)) top = boatDeckSurface(s, x);    // boat deck
         else if (ax <= bHalf(s)) top = kBDeckY;             // B-deck tier roof
         else if (ax <= cHalf(s)) top = kCDeckY;             // C-deck tier roof
+        top=std::max(rift::height(top,x,z),deck_remains::top(x,z));
         if (s >= kWingS0 && s <= kWingS1 && ax >= kWingInner && ax <= kWingOuter) {
             top = std::max(top, kWingTop);
         }

@@ -42,6 +42,34 @@ SamplePBR readSurvey(vec3 p, vec3 n, float layer, float frequency, vec3 dx, vec3
     return SamplePBR(a.rgb,slope-n*dot(slope,n),a.a,b.b,b.a);
 }
 
+// On a long flat flank the photographic maps tile every few metres.
+// Blend three translated copies on a triangular lattice, carrying the
+// exact same offsets through colour, roughness, relief and occlusion.
+// Offsets are constant per cell vertex. The original derivatives keep
+// mip selection stable at cell boundaries and in grazing views.
+vec3 surveyOffset(vec2 v) {
+    return 8.7*vec3(hash12(v+vec2(3.47,9.28)),hash12(v+vec2(9.35,4.52)),
+                    hash12(v+vec2(.25,7.36)));
+}
+SamplePBR patchSurvey(vec3 p, vec3 n, float layer, float frequency,
+                      vec3 dx, vec3 dy, vec2 uv) {
+    vec2 st=vec2(uv.x-.57735*uv.y,uv.y*1.1547);
+    vec2 cell=floor(st), f=fract(st);
+    float flip=step(1.,f.x+f.y);
+    vec3 w=vec3(abs(1.-f.x-f.y),mix(f,1.-f.yx,flip));
+    w=w*w*(3.-2.*w);
+    w/=dot(w,vec3(1.));
+    SamplePBR a=readSurvey(p+surveyOffset(cell+flip),n,layer,frequency,dx,dy);
+    SamplePBR b=readSurvey(p+surveyOffset(cell+vec2(1,0)),n,layer,frequency,dx,dy);
+    SamplePBR c=readSurvey(p+surveyOffset(cell+vec2(0,1)),n,layer,frequency,dx,dy);
+    float gain=inversesqrt(dot(w,w));
+    return SamplePBR(a.base*w.x+b.base*w.y+c.base*w.z,
+                     gain*(a.slope*w.x+b.slope*w.y+c.slope*w.z),
+                     dot(w,vec3(a.rough,b.rough,c.rough)),
+                     dot(w,vec3(a.cavity,b.cavity,c.cavity)),
+                     dot(w,vec3(a.metal,b.metal,c.metal)));
+}
+
 void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, float aperture,
                    inout vec3 base, inout vec3 N, inout float rough, inout float f0, inout float bump) {
     vec3 dx = dFdx(P), dy = dFdy(P);
@@ -79,6 +107,7 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
         if (drift) {
             mud=mix(vec3(.039,.022,.015),vec3(.145,.112,.067),smoothstep(.29,.70,.52*coarse+.48*wear));
             base=mud*(.12+2.88*l)*(.63+.51*chip);
+            if (uRoomId<=0 && P.z>55. && P.y>16.) base*=vec3(.64,.55,.42);
             f0=.007;
         } else base *= mix(.78,1.14,chip);
         if (bed && !drift && s<39.) {
@@ -94,17 +123,37 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
             base*=mix(1.,.71+.64*ripple,edge);
             bump+=.008*edge*(gravel-.5);
         }
+        if(bed && !drift && uRoomId<=0 && P.z>51. && P.z<154. && abs(P.x)<41.) {
+            // Smears follow the same downslope direction as the two falls.
+            float along=P.z-.40*(abs(P.x)-13.);
+            float flow=fbm2(vec2(abs(P.x)*.42,along*1.86)+.46*chip,3);
+            float fall=min(abs(along-(P.x>0.?128.:93.5)),abs(along-(P.x>0.?76.5:133.))*1.26);
+            float fan=(1.-smoothstep(4.,16.,fall))*(1.-smoothstep(17.,36.,abs(P.x)));
+            float ochre=fan*smoothstep(.29,.74,.53*flow+.31*chip+.37*(1.-n.y)+.22*coarse);
+            base=mix(base,vec3(.097,.051,.024)*(.22+2.16*l),ochre);
+            base*=1.-.29*fan-.26*ochre;
+            bump+=.014*fan*(flow-.5);
+        }
         ao = pow(max(.1,grain.cavity),2.6);
         slope = grain.slope*(rock?1.15:1.27);
         rough = max(.82,grain.rough);
         bump *= .52;
     } else {
         float patina = clamp(.62*coarse+.30*chip+.08*runoff+.28*(wear-.41),0.,1.);
-        SamplePBR oxidation = readSurvey(P+vec3(4.2,1.9,.34),n,0.,fringe?1.55:.65,dx,dy);
-        // Shelter and accumulated scale hide the stamped sheet pattern.
         bool interior=uRoomId>0;
-        SamplePBR paint=readSurvey(P+vec3(1.82,.0,1.43),n,(shell||interior)?3.:1.,
-                                   interior?.377:(promenade?.37:(shell?.34:.48)),dx,dy);
+        bool broad=(!interior && (shell || promenade || deck) && P.z>45. && P.z<149.);
+        vec2 tile=deck ? P.xz : P.zy+vec2(.33*P.x,0.);
+        float paintLayer=(shell||interior)?3.:1.;
+        float freq=interior?.377:(promenade?.37:(shell?.34:.48));
+        vec3 co=P+vec3(4.2,1.9,.34),cp=P+vec3(1.82,.0,1.43);
+        SamplePBR oxidation,paint;
+        if(broad) {
+            oxidation=patchSurvey(co,n,0.,.65,dx,dy,tile*.52+13.6);
+            paint=patchSurvey(cp,n,paintLayer,freq,dx,dy,tile*.29+15.7);
+        } else {
+            oxidation=readSurvey(co,n,0.,fringe?1.55:.65,dx,dy);
+            paint=readSurvey(cp,n,paintLayer,freq,dx,dy);
+        }
         float scale = dot(paint.base,vec3(.24,.62,.14));
         float pore = dot(oxidation.base,vec3(.36,.47,.17));
         SamplePBR flakes=readSurvey(P+vec3(.32,1.25,3.93),n,0.,2.07,dx,dy);
@@ -230,6 +279,28 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
                 base=mix(base,crust,.41*blister+.13*track);
                 base*=vec3(.97,.90,.78)*(.76+.40*flake);
                 base=mix(base,vec3(dot(base,vec3(.26,.60,.14))),.11);
+                if(P.z>48. && P.z<146. && abs(P.x)>8.) {
+                    vec2 wall=P.zy+vec2(17.*sign(P.x)+.27*chip+.6*coarse,.13*chip);
+                    float stain=fbm2(wall*vec2(.16,.22)+14.7,3);
+                    float band=fbm2(wall*vec2(.55,.23)+.41*stain,3);
+                    float bleed=fbm2(wall*vec2(4.31,.27)+.58*band,3);
+                    float run=smoothstep(.31,.76,.43*stain+.57*bleed+.21*track);
+                    float scaleAge=smoothstep(.32,.71,.38*stain+.31*band+.21*chip+.15*blister);
+                    float fan=1.-smoothstep(1.6,10.7,abs(P.z-(P.x>0.?128.4:94.5)));
+                    float sediment=1.-smoothstep(1.,5.36,P.y-1.61*fan-1.38*band);
+                    vec3 dark=mix(vec3(.013,.016,.014),vec3(.059,.037,.021),run);
+                    vec3 tint=mix(dark,vec3(.11,.048,.020),scaleAge);
+                    tint*=.37+.8*chipMask+2.*pore;
+                    tint*=.63+.6*coarse+.26*blister;
+                    float mask=smoothstep(48.,56.,P.z)*(1.-smoothstep(141.,146.,P.z));
+                    vec3 worn=mix(base*.77,tint,.37+.32*band);
+                    worn*=.49+.32*run+.31*scaleAge;
+                    worn=mix(worn,vec3(.022,.018,.014)*(.36+1.21*chip),.68*sediment);
+                    float edge=min(lip,1.83-lip);
+                    worn*=1.-.38*exp(-edge*17.)-.32*exp(-joint*23.);
+                    base=mix(base,worn,mask);
+                    bump+=close*mask*.009*(run+.37*scaleAge-.63);
+                }
                 base *= 1.-.62*aperture;
             }
         }
@@ -247,6 +318,65 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
         }
         if(tube) { rough=.937; f0=.009; }
         if(promenade) { rough=mix(.77,.96,chipMask); f0=.012; }
+        // A second, oblique stratum breaks the four-metre repeat on
+        // broad steel at a shallow viewing angle. It also carries the
+        // small-scale relief on pieces that have fallen into the mud.
+        bool flank=(shell || iron) && abs(P.x)>9. && P.y>6. && P.y<19.9;
+        bool debris=iron && abs(P.x)>14. && P.y<6.5;
+        bool upper=(iron || timber || deck) && P.y>16. && P.y<27.;
+        if(!interior && P.z>54. && P.z<145. && (flank || debris || upper)) {
+            float width=length(dx)+length(dy);
+            float fineFade=1.-smoothstep(.085,.21,width);
+            mat3 rot=mat3(.764,0.,-.645,0.,1.,0.,.645,0.,.764);
+            SamplePBR scale2=readSurvey(rot*P+vec3(1.11,2.21,4.57),rot*n,0.,1.27,rot*dx,rot*dy);
+            float flakes2=dot(scale2.base,vec3(.34,.53,.13));
+            float tooth=clamp(1.41*(.97-scale2.cavity)+length(scale2.slope),0.,1.);
+            vec2 face=vec2(P.z+.35*P.x,P.y+.12*P.x);
+            vec2 uv=mix(face,P.xz,smoothstep(.44,.82,abs(n.y)));
+            vec2 macro=mat2(.955,.297,-.297,.955)*uv+vec2(.28*chip,.27*coarse);
+            float zone2=fbm2(macro*vec2(.17,.27)+15.7,3);
+            float pockets=fbm2(macro*vec2(2.36,1.82)-.47*chip,3);
+            float fine=fbm2(uv*vec2(20.2,13.6)+vec2(pockets,zone2),2);
+            float ooze=fbm2(face*vec2(17.6,.81)+vec2(.7*chip+.47*pockets,.6*zone2),3);
+            float stain=smoothstep(.35,.74,.31*zone2+.25*pockets+.27*ooze+.25*tooth+.18*runoff);
+            float lichen=smoothstep(.34,.73,.55*pockets+.26*tooth+.16*chipMask+.21*fine);
+            vec3 ironCore=mix(vec3(.012,.014,.012),vec3(.068,.041,.022),zone2);
+            vec3 oxide2=mix(vec3(.045,.018,.009),vec3(.18,.072,.025),stain);
+            vec3 skin=mix(ironCore,oxide2,smoothstep(.37,.71,.31*ooze+.36*stain+.4*pockets+.1*tooth));
+            skin*=.26+3.8*flakes2+.36*fine+.15*tooth;
+            float strata=smoothstep(.19,.78,zone2);
+            float blend=flank?.66:(debris?.43:.38);
+            if(kind==KIND_SHACKLE)skin*=.54;
+            if(kind==KIND_ANCHOR && flank)skin*=vec3(.52,.38,.31);
+            if(castIron)skin*=.73;
+            if(deck) {
+                skin=mix(vec3(.013,.014,.009),vec3(.079,.051,.031),.62*pockets+.38*zone2);
+                blend=timber?.38:.42;
+                if(timber)base*=vec3(.42,.34,.22)*(.60+.50*ooze);
+            }
+            base=mix(base,skin,blend*(1.-aperture));
+            base*=mix(.76,1.18,strata)*(.62+.54*lichen);
+            if(flank && abs(P.x)<14.35) {
+                // The streaks start at the actual 2.2 m stagger of
+                // C-deck scuttles and fan down the hull under the sill.
+                float streaks=0.;
+                for(int row=0;row<2;++row) {
+                    float dz=(P.z-57.2-1.1*float(row))/2.2;
+                    float down=11.9+1.2*float(row)-P.y;
+                    float side=abs(fract(dz+.5)-.5)*2.2;
+                    float lengthM=.75+2.31*hash11(floor(dz+.5)+3.11*float(row));
+                    float smear=exp(-side*5.41)*exp(-abs(down)/lengthM);
+                    streaks+=smear*smoothstep(.04,.27,down)*(.35+.97*ooze);
+                }
+                base=mix(base,oxide2*.58,.51*clamp(streaks,0.,1.));
+                base*=1.-.48*clamp(streaks,0.,1.);
+            }
+            float dapple=clamp(.75+5.2*(flakes2-.071)+.47*(fine-.5),.22,1.73);
+            base*=mix(1.,dapple,.47*fineFade+.19);
+            slope+=transpose(rot)*scale2.slope*(.73+1.73*close);
+            bump+=.006*fineFade*(fine-.54+.54*tooth+.31*ooze);
+            rough=clamp(rough+.045*tooth,.62,.985);
+        }
         // A tube sheet has a dark mill-scale core and a much rougher
         // bloom around the three forged rims. Its UVs are metres in
         // that sheet's own frame, while water stains run straight down.
@@ -314,6 +444,18 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
             dust*=.24+2.4*gritL;
             base=mix(base,dust,deposit);
             if(deck && !timber) base*=vec3(.61,.54,.40);
+            if(uRoomId<=0 && P.z>55. && P.z<145. && P.y>16. && abs(P.x)<13.) {
+                float crust=smoothstep(.35,.71,.53*coarse+.47*chip);
+                if(deck && !timber) {
+                    // Dark debris and pooled ochre collect in the torn margins.
+                    float wash=fbm2(P.xz*vec2(.66,.28)+.42*crust,3);
+                    float eroded=smoothstep(.34,.69,.55*wash+.23*crust+.22*gritL);
+                    base=mix(base,vec3(.075,.048,.028)*(.28+2.26*gritL),eroded*.83);
+                    base*=vec3(.87,.78,.63)*(.63+.48*wash);
+                    slope+=grit.slope*(eroded*.77);
+                }
+                if(iron)base*=mix(vec3(.74,.64,.50),vec3(.97,.89,.80),crust);
+            }
             if(deck && s>1. && s<33.) {
                 // Wet material in the lee of the two windlass foundations.
                 vec2 d=abs(vec2(abs(P.x)-1.61,s-15.75))-vec2(.961,1.1);

@@ -39,6 +39,11 @@ constexpr int kPromenadeShot = 10;
 constexpr int kPromenadeSeconds = 24;
 ViewPose promenadeTourPose(float u);
 
+// This number still selects the fixed boat deck for a single capture.
+constexpr int kRiftShot = 11;
+constexpr int kRiftSeconds = 36;
+ViewPose riftTourPose(float u);
+
 // Five interior inspection shots, sharing their numbers with fixed views.
 // These are cuts between rooms, separate from the continuous recovery route.
 constexpr int kCabinFirst = 21;
@@ -46,7 +51,7 @@ constexpr int kCabinLast = 25;
 constexpr int kCabinSeconds = 6;
 constexpr bool isCabinShot(int shot) { return shot>=kCabinFirst && shot<=kCabinLast; }
 constexpr int nextTourShot(int shot) {
-    if (shot==kFractureShot || shot==kStandOffShot || shot==kPromenadeShot) return shot;
+    if (shot==kFractureShot || shot==kStandOffShot || shot==kPromenadeShot || shot==kRiftShot) return shot;
     return isCabinShot(shot) ? (shot==kCabinLast?kCabinFirst:shot+1) : shot%kSurveyShots+1;
 }
 ViewPose cabinTourPose(int shot, float u);

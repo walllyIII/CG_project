@@ -12,6 +12,7 @@
 #include "scene/fauna.hpp"
 #include "scene/silt_blow.hpp"
 #include "scene/hull.hpp"
+#include "scene/slide.hpp"
 
 #include "stb_image_write.h"
 #include "imgui.h"
@@ -200,7 +201,7 @@ bool App::init() {
     bool tour=false;
     if(interactive && m_freecam && m_viewIndex!=kStandOffShot && envFlag("TITANIC_FLYBY",tour) && tour)
         m_surveyShot=(isCabinShot(m_viewIndex) || m_viewIndex==kFractureShot ||
-                      m_viewIndex==kPromenadeShot)?m_viewIndex:1;
+                      m_viewIndex==kPromenadeShot || m_viewIndex==kRiftShot)?m_viewIndex:1;
     logger::info("app initialised: mode=%d view=%d render=%dx%d", (int)m_options.mode, m_options.view,
                  renderWidth, renderHeight);
     return true;
@@ -345,6 +346,7 @@ float App::probeRange(float maxRange) const {
             continue;
         }
         if (p.y < noise::seabedHeight(p.x, p.z) || hull::shape::insideSolid(p, 0.0f)) return t;
+        if (p.y<10.f && p.z>68.f && p.z<146.f && slide::contact(p).inside>=0.f) return t;
         if (p.z>144.f && p.z<149.f && p.y<13.f && break_plant::contact(p).inside>=0.f) return t;
     }
     return maxRange;
@@ -990,11 +992,13 @@ void App::handleHotkeys(bool keyboard) {
         return;
     }
     if (m_freecam && (input.pressed(GLFW_KEY_Y) || input.pressed(GLFW_KEY_U) ||
-                      input.pressed(GLFW_KEY_HOME) || input.pressed(GLFW_KEY_F10))) {
+                      input.pressed(GLFW_KEY_HOME) || input.pressed(GLFW_KEY_F10) ||
+                      input.pressed(GLFW_KEY_END))) {
         const bool promenade=input.pressed(GLFW_KEY_HOME);
         const bool cabin=input.pressed(GLFW_KEY_U);
         const bool fracture=input.pressed(GLFW_KEY_F10);
-        const int start=promenade?kPromenadeShot:fracture?kFractureShot:cabin?kCabinFirst:1;
+        const int start=input.pressed(GLFW_KEY_END)?kRiftShot:promenade?kPromenadeShot:
+                        fracture?kFractureShot:cabin?kCabinFirst:1;
         const bool sameTour=m_surveyShot==start || (cabin && isCabinShot(m_surveyShot)) ||
                             (start==1 && m_surveyShot>0 && m_surveyShot<=kSurveyShots);
         m_surveyShot=sameTour ? 0 : start;
@@ -1236,7 +1240,7 @@ void App::drawUi(float dt) {
                 "Shift          thruster boost   Alt        fine control\n"
                 "ROV: Q / E  down / up   RMB  zoom    wheel  thruster gain\n"
                 "ROV: F4  45m   Y  bow   U  cabins   F10  fracture   I  hatch   J  room\n"
-                "Home           follow the starboard promenade into B-64 (ROV)\n"
+                "Home  B-64 promenade   End  seabed to torn deck (ROV)\n"
                 "Suit: F  track salvage / B-64   J  dive log   Q  bearing   E  inspect\n"
                 "Suit: I  refit   L  lights    MMB  aim work lamp    RMB  clear silt\n"
                 "Z  depth hold    X  level the camera    K  scaling lasers\n"
@@ -1359,7 +1363,8 @@ void App::runInteractive() {
             const bool fracture=m_surveyShot==kFractureShot;
             const bool remote=m_surveyShot==kStandOffShot;
             const bool promenade=m_surveyShot==kPromenadeShot;
-            const float duration=remote ? kStandOffSeconds : promenade ? kPromenadeSeconds :
+            const bool rift=m_surveyShot==kRiftShot;
+            const float duration=rift ? kRiftSeconds : remote ? kStandOffSeconds : promenade ? kPromenadeSeconds :
                                  fracture ? kFractureSeconds : cabin ? kCabinSeconds : kSurveySeconds;
             if(m_surveyElapsed>=duration) {
                 m_surveyElapsed-=duration;
@@ -1368,7 +1373,7 @@ void App::runInteractive() {
             }
             if(cabin) m_viewIndex=m_surveyShot;
             const float t=m_surveyElapsed/duration;
-            const auto pose=remote ? standOffPose(t) : promenade ? promenadeTourPose(t) :
+            const auto pose=rift ? riftTourPose(t) : remote ? standOffPose(t) : promenade ? promenadeTourPose(t) :
                             fracture ? fractureTourPose(t) :
                             cabin ? cabinTourPose(m_surveyShot,t) : bowTourPose(m_surveyShot,t);
             m_rov.setPose(pose.position,pose.yawDeg,pose.pitchDeg,remote);
@@ -1629,7 +1634,8 @@ void App::setPathPose(int frame, int totalFrames) {
     }
     const float u = totalFrames > 1 ? (float)frame / (float)(totalFrames - 1) : 0.0f;
     // The benchmark and recorder must see the same pose and light rig.
-    const ViewPose p = m_pathShot==kPromenadeShot ? promenadeTourPose(u)
+    const ViewPose p = m_pathShot==kRiftShot ? riftTourPose(u)
+                     : m_pathShot==kPromenadeShot ? promenadeTourPose(u)
                      : m_pathShot==kFractureShot ? fractureTourPose(u)
                      : isCabinShot(m_pathShot) ? cabinTourPose(m_pathShot, u)
                      : m_pathShot >= 1 && m_pathShot <= kSurveyShots ? bowTourPose(m_pathShot, u)

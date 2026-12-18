@@ -1,5 +1,6 @@
 #include "scene/scene.hpp"
 #include "scene/hull.hpp"
+#include "scene/slide.hpp"
 #include "scene/railings.hpp"
 #include "scene/anchors.hpp"
 #include "scene/fittings.hpp"
@@ -50,6 +51,7 @@ void Scene::build() {
     m_fractureFine.upload(fine.vertices,fine.indices,GL_TRIANGLES,2.f);
     logger::info("fracture close detail: %zu tris",fine.triangles());
     wreck.append(plates::build());
+    wreck.append(slide::build());
     wreck.append(hulltrim::build());
     wreck.append(debris_field::build());
     wreck.append(stern::build());

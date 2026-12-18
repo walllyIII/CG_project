@@ -1,4 +1,5 @@
 #include "scene/wreckbreak.hpp"
+#include "scene/rift.hpp"
 #include "scene/geo.hpp"
 #include "scene/hull.hpp"
 #include "scene/break_plant.hpp"
@@ -1067,6 +1068,7 @@ MeshData build(MeshData* detail) {
     break_plant::append(m,detail);
     addDarkBacking(m);
 
+    rift::settle(m);
     logger::info("wreckbreak: %zu verts, %zu tris", m.vertices.size(), m.triangles());
     return m;
 }

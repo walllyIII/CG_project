@@ -3,6 +3,7 @@
 #include "engine/log.hpp"
 #include "engine/noise.hpp"
 #include "scene/hull.hpp"
+#include "scene/slide.hpp"
 #include "scene/collision.hpp"
 #include "scene/case_collision.hpp"
 #include "scene/break_plant.hpp"
@@ -67,6 +68,8 @@ bool insideHull(const glm::vec3& p) {
     if (collision::roomFloorAt(p,floor)) return false;
     if (p.z>136.f && p.z<149.f && p.y<13.f &&
         break_plant::contact(p).inside>-kHullMargin) return true;
+    if(p.y<10.f && p.z>68.f && p.z<146.f && slide::contact(p).inside>-kHullMargin)return true;
+    if(p.y>16.f && p.z>64.f && p.z<126.f && deck_remains::contact(p).inside>-kHullMargin)return true;
     return hull::shape::insideSolid(p,kHullMargin);
 }
 

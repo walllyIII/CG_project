@@ -5,6 +5,7 @@
 #include "scene/argonaut.hpp"
 #include "scene/artifacts.hpp"
 #include "scene/superstructure.hpp"
+#include "scene/boatdeck.hpp"
 #include "scene/interior_b64.hpp"
 #include "scene/case_collision.hpp"
 #include "scene/case_props.hpp"
@@ -16,6 +17,7 @@
 #include "scene/collision.hpp"
 #include "scene/deformation.hpp"
 #include "scene/hull.hpp"
+#include "scene/slide.hpp"
 #include "scene/railings.hpp"
 #include "scene/rusticles.hpp"
 #include "scene/interior_boiler.hpp"
@@ -430,6 +432,98 @@ void trailChecks() {
     std::printf("PASS side quest permutations, obstruction, two locks, retry, timing and delivery\n");
 }
 
+void riftChecks() {
+    const auto deck=boatdeck::build(), shell=superstructure::build(), scree=slide::build(), trim=hulltrim::build();
+    geometry(deck,"boat deck fitments");
+    geometry(scree,"displaced windows and scree");
+    require(deck.triangles()<85000 && scree.triangles()<55000,"exterior detail budget");
+    require(nextTourShot(kRiftShot)==kRiftShot && kRiftShot!=kPromenadeShot,"ascent cannot loop separately");
+    // The displacement derivative never reverses the ordering of two
+    // decks. A vertical tangent remains vertical, including the kink.
+    float deepest=0,least=1.f;
+    for(int i=-54;i<=54;++i)for(int j=220;j<=620;++j) {
+        float x=.25f*i,z=.25f*j;
+        float drop=rift::sag(x,z);
+        deepest=std::max(deepest,drop);
+        require(drop>=0 && std::isfinite(drop),"invalid deck drop");
+        if(std::abs(x)<6.f && z<139.f)require(drop==0,"centreline moved");
+        float prev=10.f;
+        for(int n=1;n<=48;++n) {
+            float y=rift::height(10.f+n*.25f,x,z);
+            least=std::min(least,(y-prev)*4.f);
+            prev=y;
+        }
+    }
+    require(least>.25f && deepest>3.5f,"inverted or absent gallery failure");
+    for(auto g:{rift::starboard,rift::port}) {
+        float s=.5f*(g.first+g.last);
+        float edge=rift::edgeWidth(g.side,s);
+        require(edge>8.7f && edge<boatDeckHalf(s)-1.5f,"torn lip width");
+        require(rift::edgeInset(g.side,g.first)==0 && rift::edgeInset(g.side,g.last)==0,"discontinuous roof cut");
+        float x=g.side*(edge-.85f);
+        float y=rift::height(kBoatDeckY+kDeckCamber*(1.f-x*x/(boatDeckHalf(s)*boatDeckHalf(s))),x,s+kZ0);
+        require(std::abs(y-collision::groundHeight(x,s+kZ0))<.05f,"collision lags sag");
+        require(hit(shell,surface_kind::kDeck,{x,y+.5f,s+kZ0},{0,-1,0},.34f,.66f),"walk height above empty gap");
+    }
+    for(float z:{84.f,95.f,130.8f})
+        require(!hit(deck,-1,{0,27,z},{0,-1,0},0,6.f),"new fitments block a dive shaft");
+    require(hit(deck,-1,{0,21.47f,120.f},{0,-1,0},.25f,2.02f),"missing after uptake interior");
+    // The compass guides an upright pressure suit down the centreline.
+    // At cruise altitude, test the full capsule, including a small
+    // cross-track drift, instead of only following a camera at y=27.
+    for(float x:{-.28f,0.f,.28f})for(int j=0;j<=180;++j) {
+        vec3 feet{x,25.62f-Ads::eyeHeight(),93.f+.21f*j}, pos=feet, velocity{0,0,-.8f};
+        collision::resolveCapsule(pos,velocity,.60f,2.10f,.35f,1.f/120.f);
+        require(glm::length(pos-feet)<.012f,"navigation corridor obstructed at "+std::to_string(j));
+    }
+    require(deck_remains::contact({6.96f,22.f,112.34f}).inside>0 &&
+            collision::insideHull({6.96f,22.f,112.34f}),"missing trunk collision");
+    require(deck_remains::contact({0,22.f,95.f}).inside<-1.f,"trunk seals boiler access");
+    require(noise::seabedHeight(14,130)-noise::seabedHeight(24,130)>3.f &&
+            noise::seabedHeight(-14,94)-noise::seabedHeight(-24,94)>2.f,"missing slide bank");
+    for(int i:{0,1}) {
+        vec3 nose=slide::framePoint(i,0,2.56f);
+        auto n=glm::normalize(slide::framePoint(i,0,2.56f,.5f)-nose);
+        require(hit(scree,-1,nose+n*.8f,-n,.56f,1.08f),"fallen lintel missing");
+        require(slide::contact(nose).inside>0 && collision::insideHull(nose),"suit missed lintel");
+        auto hole=slide::framePoint(i,0,1.39f);
+        require(slide::contact(hole).inside<-.43f && !collision::insideHull(hole),"false plane across fallen window");
+        vec3 normal;
+        float dist=collision::raycast(nose+n*1.55f,-n,2.5f,&normal);
+        require(dist>1.f && dist<1.75f && glm::dot(n,normal)>.68f,"ray missed lintel");
+        float empty=collision::raycast(hole+n*.27f,-n,.54f,&normal);
+        require(empty==0.f,"ray hit nonexistent glass");
+    }
+    constexpr int count=288;
+    auto prev=riftTourPose(0);
+    float travel=0,clearance=100.f,maxTurn=0;
+    require(prev.position.y<4.f,"ascent must start low");
+    for(int i=1;i<=count;++i) {
+        auto p=riftTourPose(i/float(count));
+        vec3 move=p.position-prev.position;
+        float d=glm::length(move);
+        require(d>.0001f && d<.31f && finite(p.position),"abrupt ascent");
+        maxTurn=std::max(maxTurn,std::hypot(p.pitchDeg-prev.pitchDeg,std::remainder(p.yawDeg-prev.yawDeg,360.f)));
+        require(std::isfinite(maxTurn) && maxTurn<3.f,"abrupt tilt on ascent");
+        for(auto part:{&shell,&scree,&deck,&trim})
+            require(!hit(*part,-1,prev.position,move/d,0,d),"camera crosses new geometry");
+        require(!insideSolid(p.position,.7f) && slide::contact(p.position).inside<-.7f &&
+                deck_remains::contact(p.position).inside<-.7f,"ascent crosses a collision proxy");
+        clearance=std::min(clearance,p.position.y-noise::seabedHeight(p.position.x,p.position.z));
+        // Taking the controls at any sample must not eject the ROV.
+        Rov rov;
+        rov.setPose(p.position,p.yawDeg,p.pitchDeg);
+        rov.update(1.f/60.f,PilotInput{});
+        require(glm::length(rov.state().position-p.position)<.01f,"jump on manual takeover");
+        travel+=d;
+        prev=p;
+    }
+    require(travel>35.f && clearance>1.f && prev.position.y>24.f,"incomplete ascent");
+    std::printf("PASS gallery: drop %.3f m, minimum vertical scale %.3f, ascent %.2f m, "
+                "bed margin %.2f m, turn %.2f degrees per sample, %d clear segments and handoffs\n",
+                deepest,least,travel,clearance,maxTurn,count);
+}
+
 void standOffChecks() {
     require(nextTourShot(kStandOffShot)==kStandOffShot,"stand-off tour must loop independently");
     require(kStandOffLamp.y>solidTop(kStandOffLamp.z-kZ0,kStandOffLamp.x)+5.f,"carrier clearance");
@@ -519,6 +613,7 @@ int main() {
         geometry(bow_gear::build(),"deck machinery");
         geometry(bow_weather::build(),"cambered drifts");
         geometry(railings::build(),"rails");
+        riftChecks();
         geometry(rusticles::build(),"oxide");
         auto a=wreckbreak::build(), b=wreckbreak::build();
         geometry(a,"torn break");

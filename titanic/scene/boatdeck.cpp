@@ -1,4 +1,6 @@
 #include "scene/boatdeck.hpp"
+#include "scene/rift.hpp"
+#include "scene/deck_remains.hpp"
 #include "scene/geo.hpp"
 #include "scene/hull.hpp"
 #include "engine/log.hpp"
@@ -206,7 +208,11 @@ enum DavitMode { kStowed = 0, kSwung = 1, kEmpty = 2, kBent = 3 };
 void welinDavit(MeshData& m, float s, float sign, int mode, uint32_t seed) {
     geo::Rng rng(seed);
     const float halfW = boatDeckHalf(s);
-    const float x = sign * (halfW - 0.42f);
+    // Keep the base on the surviving deck even at the severed port rail.
+    float torn = 0.f;
+    for(int j=-3; j<=3; ++j)
+        torn = std::max(torn, rift::edgeInset(sign, s + j * .20f));
+    const float x = sign * (halfW - (torn>0.f ? torn+.71f : .42f));
     const float y = deckSurfaceY(s, x);
     geo::Frame f;
     f.o = glm::vec3(x, y - 0.03f, kZ0 + s);
@@ -225,7 +231,10 @@ void welinDavit(MeshData& m, float s, float sign, int mode, uint32_t seed) {
     if (mode == kEmpty) {
         // empty socket: the arm has been unshipped, only the socket mouth is left
         m.kind = surface_kind::kSteel;
-        geo::ring(m, f, 0.17f, 0.17f, 0.045f, 10, 4, 0.7f);
+        geo::Frame lip;
+        lip.o=f.point({0,1.04f,0});
+        lip.x={1,0,0};lip.y={0,0,-1};lip.z={0,1,0};
+        geo::ring(m,lip,.17f,.17f,.045f,10,4,.7f);
         m.kind = surface_kind::kVoid;
         geo::cylinder(m, f.point(glm::vec3(0.0f, 1.00f, 0.0f)), f.point(glm::vec3(0.0f, 1.04f, 0.0f)),
                       0.145f, 0.145f, 10, 0.0f);
@@ -245,6 +254,7 @@ void welinDavit(MeshData& m, float s, float sign, int mode, uint32_t seed) {
         glm::vec3(reach, rise, 0.0f)};
     const float armRadius[5] = {0.125f, 0.115f, 0.100f, 0.088f, 0.072f};
 
+    glm::vec3 tips[2];
     for (int k = -1; k <= 1; k += 2) {
         const float zo = 0.34f * (float)k;
         std::vector<glm::vec3> path;
@@ -260,15 +270,14 @@ void welinDavit(MeshData& m, float s, float sign, int mode, uint32_t seed) {
             path.push_back(f.point(p));
             radius.push_back(armRadius[i]);
         }
+        tips[k>0]=path.back();
         geo::tube(m, path, radius, 7, w, true, true);
     }
-    // crossbar and sheave block between the two arms
-    const glm::vec3 tipA = f.point(armLocal[4] + glm::vec3(0.0f, 0.0f, -0.34f));
-    glm::vec3 tipB = f.point(armLocal[4] + glm::vec3(0.0f, 0.0f, 0.34f));
-    if (mode == kBent) tipB = tipA + f.z * 0.68f;
+    // Use the deformed ends for the crossbar and centre of the sheave.
+    const glm::vec3 tipA=tips[0],tipB=tips[1];
     geo::cylinder(m, tipA, tipB, 0.055f, 0.055f, 6, w);
     const glm::vec3 blockCentre = 0.5f * (tipA + tipB) - glm::vec3(0.0f, 0.22f, 0.0f);
-    geo::box(m, f, glm::vec3(blockCentre - f.o), glm::vec3(0.10f, 0.16f, 0.20f), w);
+    geo::box(m, geo::Frame{}, blockCentre, glm::vec3(0.10f, 0.16f, 0.20f), w);
     if (swung) {
         // the falls hang free: a short length of cable and the hook block
         const float len = rng.range(0.8f, 2.2f);
@@ -312,6 +321,8 @@ constexpr float kRailInset = 0.15f;
 bool railPresent(float s, float side) {
     if (s < 64.0f || s > 148.0f) return false;   // bridge-wing stub sits at 61.2..63.5
     if (davitNear(s)) return false;
+    const auto gap=rift::opening(side);
+    if(s>gap.first && s<gap.last)return false;
     if (side > 0.0f) {
         if (s > 83.0f && s < 92.0f) return false;    // collapsed run, starboard
         if (s > 132.5f && s < 137.0f) return false;  // missing run, starboard
@@ -490,6 +501,8 @@ MeshData build() {
     telemotor(m);
     compassPlatform(m);
 
+    deck_remains::append(m);
+    rift::settle(m);
     logger::info("boatdeck: %zu verts, %zu tris", m.vertices.size(), m.triangles());
     return m;
 }

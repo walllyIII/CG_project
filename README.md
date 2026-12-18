@@ -27,7 +27,9 @@ $env:TITANIC_FLYBY='1'
 Remove-Item Env:TITANIC_FREECAM, Env:TITANIC_NOHUD, Env:TITANIC_FLYBY
 ```
 
-To distribute a Windows build with its textures, run **.\titanic\tools\package.ps1**. The ZIP in **build/dist/** has eight numbered launchers. Use `05_Manifest.cmd` to play B-64 or `06_Demo.cmd` to present it with unlimited resources and F3 stops.
+To distribute a Windows build with its textures, run **.\titanic\tools\package.ps1**. The ZIP in **build/dist/** has nine numbered launchers. Use `05_Manifest.cmd` to play B-64 or `06_Demo.cmd` to present it with unlimited resources and F3 stops.
+
+Open `09_Rift.cmd` for a 36-second ascent from a fallen five-window section to the torn starboard gallery, then over the deck to the third funnel casing. Press **End** to toggle it in free flight, **P** to pause or **WASD** to take over. The second funnel still leads to the boiler room. The invented damage, debris and clues are part of the game. The [survey guide](titanic/FREE_BOW.md) covers the geometry checks and recording commands.
 
 Open `08_Promenade.cmd` for a 24-second ROV trip past the recessed starboard windows, through the B-64 breach and up to the vanity. Press **Home** to toggle the route in the ROV, **P** to pause or **WASD** to take control. Only the breach provides access to the cabin. The other bays have depth and closed backs. The fixed profile at `--view 10` remains available without the flyby flag.
 

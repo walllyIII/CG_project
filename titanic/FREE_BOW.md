@@ -16,6 +16,7 @@
 | 06_Demo.cmd | 课堂演示 | 按 E 调查，F3 前往当前目标附近。F3 不发放物品 |
 | 07_StandOff.cmd | 45 米船艏远景 | F4 开关，P 暂停，WASD 接管。仅限 ROV |
 | 08_Promenade.cmd | 右舷窗列至 B-64 客舱 | Home 开关，P 暂停，WASD 接管。仅限 ROV |
+| 09_Rift.cmd | 断窗、右舷缺口和艇甲板 | End 开关，P 暂停，WASD 接管。仅限 ROV |
 
 ### 第一次下潜
 
@@ -60,6 +61,39 @@ manifest、salvage、safe、both 和 joint 分别检查断口支线、原主线�
 
 导出断口路线的实际画面可在空目录中设置环境变量 WL_VERIFY_ROUTE=manifest、WL_SIM_HZ=60、TITANIC_GEAR=1、TITANIC_FREECAM=0、TITANIC_NOHUD=0、TITANIC_LASER=0，然后设置 WL_DIVE_PREVIEW=1 生成关键帧或 WL_DIVE_FILM=1 生成每秒 30 张的动作片段。运行 titanic.exe --capture frames --view 26 --width 1920 --height 1080。只导出关键动作，过场仍按正常移动规则模拟。不要同时设置两种导出方式。完成后关闭该终端，或清除这些临时变量。视频会显示谜底。
 
+## 从海床断窗上浮到艇甲板
+
+双击 `09_Rift.cmd` 进入 36 秒的 ROV 巡航。**End** 开始或停止，**P** 暂停，**WASD** 接管，**O** 切换界面，**F12** 截图。只运行 `--view 11` 时仍是原有的固定甲板视角。
+
+- **0–10 秒**。先看断管口的螺栓和向外延伸的沟痕。右舷五扇断窗部分埋入泥坡，窗距沿用长廊的 2.20 米。框内是贯通的洞，窗楣和边框能挡住探测射线。
+- **10–22 秒**。沿外板上浮，两排舷窗上方可以看到外板和横梁扭折的方向。右舷缺口长 11 米，左舷另一处长 6.6 米。两处都封闭在内壁，B-64 的入口仍在右舷原来的位置。
+- **22–36 秒**。越过折断的栏杆和裸露的甲板，查看倾斜的百叶围壁与残存的烟道口。第三处烟道内保留检修梯、横撑和管口。去锅炉房请从第二处下潜。要找钥匙、开箱和返航，请用 `05_Manifest.cmd` 或课堂演示 `06_Demo.cmd`。
+
+### 课堂上可以验证什么
+
+1. `scene/rift.cpp` 让上层建筑和支架共享随位置变化的沉降量。顶点高度按 `y' = y - w(y)·d(x,z)` 更新，法线由形变雅可比矩阵的逆转置得到。切除的外板有真实断面，梁、折边与封闭内壁各自投影。保留船体中线，避免挤占楼梯间、锅炉房和电报室。
+2. `engine/noise.cpp` 将泥坡、滑移沟和淤泥趾写入海床高度场。`scene/slide.cpp` 用相同窗距建立倾斜的断窗，较大的构件有定向包围盒。碰撞是近似值，细小缆线、锈垂和散落碎片只参与渲染。
+3. `shaders/survey.glsl` 对长段钢板在三角网格上选取三组偏移，颜色、粗糙度、法线与遮蔽共用权重。用世界坐标采样，视点移动时锈斑留在钢板上。按 **M** 可比较扫描材质开启与关闭的效果。原有的四套 CC0 材质和十二张贴图不变。
+4. `app/views.cpp` 用两条 Catmull–Rom 曲线分别控制镜头和视线目标。`tests/bow_survey.cpp` 检查顶点与法线、沉降单调性、甲板与碰撞高度、断窗射线、三个下潜口和 288 段镜头路径及接管。另以半径 0.60 米、高 2.10 米的潜水服碰撞体检查中线和横向偏移 0.28 米的两条航线。完整寻宝和交付另由 `tools/verify_dive.ps1` 验证。
+
+这是课程项目中的程序化场景。破损、碎片位置和任务均为创作。构图参考了 [WHOI 的沉船影像说明](https://www.whoi.edu/ocean-learning-hub/multimedia/titanic-in-a-new-light/) 和 [NOAA 的遗址调查](https://sanctuaries.noaa.gov/maritime/titanic/expedition_results.html)。没有使用遗址扫描网格或电影画面。
+
+在仓库根目录录制这条路线需要 FFmpeg。命令会创建录制文件夹并保留逐帧 PNG。
+
+```powershell
+powershell -NoProfile -Command {
+    $env:TITANIC_TOUR='11'
+    $env:TITANIC_FREECAM='1'
+    $env:TITANIC_NOHUD='1'
+    $env:TITANIC_LASER='0'
+    $env:TITANIC_MAPS='1'
+    $env:TITANIC_GEAR='1'
+    $env:TITANIC_SURVEY='1'
+    .\build\titanic.exe --record build\rift --view 11 --seconds 36 --fps 30 --width 1920 --height 1080
+    exit $LASTEXITCODE
+}
+```
+
 ## 右舷走廊与 B-64 破口
 
 打开 `08_Promenade.cmd`。ROV 用 24 秒从右舷长窗绕到 B-64，穿过破口，停在梳妆台前，随后从头播放。沿途能看见下陷的甲板边缘、凹入的窗框、断开的窗棂、垂缆、锈垂和窗台积泥。ROV 中 **Home** 开关这条路线，**P** 暂停或继续，**WASD** 接管。要找钥匙、开箱和交付，请从 `05_Manifest.cmd` 进入潜水服模式。
@@ -102,7 +136,7 @@ Remove-Item Env:TITANIC_NOHUD, Env:TITANIC_LASER
 
 ## 运行
 
-工作目录设在工程根。需要支持 OpenGL 4.6 的 Windows 显卡驱动、CMake、Ninja 和 C++17 工具链。本机使用 MinGW-w64。建议选择纯英文路径编译。试玩包有八个编号入口。`01_Survey.cmd` 巡航船艏，`02_Explore.cmd` 进入寻物，`03_Cabins.cmd` 巡航五舱，`04_Fracture.cmd` 靠近断口。`05_Manifest.cmd` 正常游玩，`06_Demo.cmd` 课堂演示，`07_StandOff.cmd` 观察 45 米远景，`08_Promenade.cmd` 从右舷进入 B-64。
+工作目录设在工程根。需要支持 OpenGL 4.6 的 Windows 显卡驱动、CMake、Ninja 和 C++17 工具链。本机使用 MinGW-w64。建议选择纯英文路径编译。试玩包有九个编号入口。`01_Survey.cmd` 巡航船艏，`02_Explore.cmd` 进入寻物，`03_Cabins.cmd` 巡航五舱，`04_Fracture.cmd` 靠近断口。`05_Manifest.cmd` 正常游玩，`06_Demo.cmd` 课堂演示，`07_StandOff.cmd` 观察 45 米远景，`08_Promenade.cmd` 从右舷进入 B-64，`09_Rift.cmd` 从海床升到艇甲板。
 
 ```powershell
 # Git 版按需取得固定版本的 GLM 和 ImGui。整套离线源码已经包含它们。

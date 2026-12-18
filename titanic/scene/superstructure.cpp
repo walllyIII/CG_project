@@ -1,4 +1,5 @@
 #include "scene/superstructure.hpp"
+#include "scene/rift.hpp"
 #include "scene/case_layout.hpp"
 #include "scene/promenade.hpp"
 #include "scene/geo.hpp"
@@ -480,11 +481,21 @@ void buildSideWalls(MeshData& m) {
         // ---- A deck: the long enclosed promenade ------------------------------
         {
             const Wall w = sideWall(aHalf, side);
-            windowTier(m, w, kS0, kS1, Height{nullptr, kBDeckY}, Height{nullptr, kATopY}, aCenters, kAW,
-                       Height{nullptr, kAY0}, Height{nullptr, kAY1}, 0.25f, true);
+            const auto gap=rift::opening(side);
+            auto span=[&](float lo,float hi) {
+                std::vector<float> centres;
+                for(float c:aCenters)
+                    if(c-kAW>lo && c+kAW<hi) centres.push_back(c);
+                windowTier(m,w,lo,hi,Height{nullptr,kBDeckY},Height{nullptr,kATopY},centres,kAW,
+                           Height{nullptr,kAY0},Height{nullptr,kAY1},.25f,true);
+            };
+            span(kS0,gap.first);
+            span(gap.last,kS1);
+            rift::gallery(m,gap);
             // slim pilasters on every pier of the promenade band
             for (size_t i = 0; i + 1 < aCenters.size(); ++i) {
                 const float s = 0.5f * (aCenters[i] + aCenters[i + 1]);
+                if(s>gap.first-.01f && s<gap.last+.01f)continue;
                 boxEdges(m, w.pos(s - 0.06f, kBDeckY + 0.03f), glm::vec3(0.0f, 0.0f, 0.12f),
                          glm::vec3(0.0f, kATopY - kBDeckY - 0.06f, 0.0f),
                          glm::vec3(side * 0.06f, 0.0f, 0.0f), wearAt(s, 18.5f));
@@ -493,16 +504,21 @@ void buildSideWalls(MeshData& m) {
         // ---- boat-deck coaming: solid bulwark plate at the deck edge ----------
         {
             const Wall w = sideWall(dHalf, side);
-            band(m, w, ledgeCols, Height{nullptr, kATopY}, Height{nullptr, kBoatDeckY});
+            const auto gap=rift::opening(side);
+            for(auto span:{columnsBetween(kS0,gap.first,{},.35f),columnsBetween(gap.last,kS1,{},.35f)})
+                band(m,w,span,Height{nullptr,kATopY},Height{nullptr,kBoatDeckY});
         }
         // ---- belt courses: the horizontal shadow lines that make the stack read
         beltCourse(m, sideWall(cHalf, side), kS0, kS1, kCDeckY - 0.17f, 0.12f, 0.15f);
         beltCourse(m, sideWall(bHalf, side), kS0, kS1, kBDeckY - 0.17f, 0.12f, 0.15f);
-        beltCourse(m, sideWall(aHalf, side), kS0, kS1, kATopY - 0.17f, 0.12f, 0.15f);
+        const auto gap=rift::opening(side);
+        beltCourse(m, sideWall(aHalf, side), kS0, gap.first, kATopY - 0.17f, 0.12f, 0.15f);
+        beltCourse(m, sideWall(aHalf, side), gap.last, kS1, kATopY - 0.17f, 0.12f, 0.15f);
         // ---- ledges between the tiers ----------------------------------------
         ledge(m, side, bHalf, cHalf, kCDeckY, ledgeCols);          // C->B step
         ledge(m, side, aHalf, bHalf, kBDeckY, ledgeCols);          // B->A step
-        ledge(m, side, aHalf, dHalf, kATopY, ledgeCols);           // A->boat-deck step
+        ledge(m, side, aHalf, dHalf, kATopY, columnsBetween(kS0,gap.first,{},.46f));
+        ledge(m, side, aHalf, dHalf, kATopY, columnsBetween(gap.last,kS1,{},.46f));
         promenade::damage(m,start,side);
     }
 }
@@ -763,7 +779,12 @@ void buildBoatDeck(MeshData& m) {
     }
     cuts.push_back(kDomeS0);
     cuts.push_back(kDomeS1);
-    const std::vector<float> rows = columnsBetween(kS0, kS1, cuts, 0.95f);
+    for(auto gap:{rift::starboard,rift::port}) {
+        cuts.push_back(gap.first);
+        cuts.push_back(gap.last);
+        for(float s=gap.first+.22f;s<gap.last-.08f;s+=.22f)cuts.push_back(s);
+    }
+    const std::vector<float> rows = columnsBetween(kS0, kS1, cuts, .45f);
 
     // central strip (fixed x columns, including the funnel-hole / skylight boundaries)
     const std::vector<float> cx = {-5.6f, -5.2f, -4.2f, -3.8f, -3.0f, -2.0f, -1.0f, 0.0f,
@@ -782,13 +803,14 @@ void buildBoatDeck(MeshData& m) {
     // outboard strips: follow the boat-deck edge exactly
     for (int si = 0; si < 2; ++si) {
         const float side = si == 0 ? 1.0f : -1.0f;
-        const float wcol[5] = {0.0f, 0.25f, 0.5f, 0.75f, 1.0f};
+        rift::cutEdge(m,rows,side);
+        constexpr int divisions=8;
         for (size_t j = 0; j + 1 < rows.size(); ++j) {
             const float s0 = rows[j], s1 = rows[j + 1];
-            for (int i = 0; i < 4; ++i) {
-                auto xAt = [&](float s, float wv) { return side * (5.6f + wv * (dHalf(s) - 5.6f)); };
-                const float x00 = xAt(s0, wcol[i]), x01 = xAt(s1, wcol[i]);
-                const float x10 = xAt(s0, wcol[i + 1]), x11 = xAt(s1, wcol[i + 1]);
+            for(int i=0;i<divisions;++i) {
+                auto xAt=[&](float s,int col) { return side*(5.6f+(col/float(divisions))*(rift::edgeWidth(side,s)-5.6f)); };
+                const float x00=xAt(s0,i), x01=xAt(s1,i);
+                const float x10=xAt(s0,i+1), x11=xAt(s1,i+1);
                 deckQuad(m, s0, s1, x00, x01, x10, x11);
             }
         }
@@ -937,6 +959,7 @@ MeshData build() {
     buildLadders(m);
     buildAftCap(m);
 
+    rift::settle(m);
     logger::info("superstructure: %zu verts, %zu tris", m.vertices.size(), m.triangles());
     return m;
 }

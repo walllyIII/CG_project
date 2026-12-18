@@ -412,6 +412,7 @@ MeshData build() {
                  "%zu portholes/side (%zu rims total), %zu tris",
                  kSeamCount, ledgeRuns, ledgeSegments, (float)ledgeSegments,
                  ports.size(), ports.size() * 2, m.triangles());
+    rift::appendPortTrim(m);
     return m;
 }
 
