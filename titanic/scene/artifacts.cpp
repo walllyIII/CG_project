@@ -153,12 +153,13 @@ void buildBoilerPlate(MeshData& m) {
 // ===========================================================================
 void buildMarconiCoil(MeshData& m) {
     const geo::Frame f = tiltedFrame(glm::vec3(0.0f), 24.0f, 3.0f, 0.0f);
-    m.kind = surface_kind::kSteel;
+    m.kind = surface_kind::kTimber;
     // wooden base board + feet
     localBox(m, f, glm::vec3(0.0f, -0.185f, 0.0f), glm::vec3(0.31f, 0.022f, 0.20f), 0.55f);
     for (int sx = -1; sx <= 1; sx += 2) {
         localBox(m, f, glm::vec3(0.26f * (float)sx, -0.205f, 0.0f), glm::vec3(0.035f, 0.018f, 0.19f), 0.5f);
     }
+    m.kind = surface_kind::kBronze;
     // brass end plates carrying the coil rod
     for (int sx = -1; sx <= 1; sx += 2) {
         localBox(m, f, glm::vec3(0.265f * (float)sx, -0.02f, 0.0f), glm::vec3(0.018f, 0.135f, 0.155f), 0.62f);
@@ -169,7 +170,7 @@ void buildMarconiCoil(MeshData& m) {
     }
     // helical winding around the horizontal rod (axis = local X)
     std::vector<glm::vec3> helix;
-    const int turns = 9, perTurn = 10;
+    const int turns = 19, perTurn = 23;
     const float radius = 0.105f, x0 = -0.235f, x1 = 0.235f;
     for (int i = 0; i <= turns * perTurn; ++i) {
         const float t = (float)i / (float)(turns * perTurn);
@@ -177,7 +178,20 @@ void buildMarconiCoil(MeshData& m) {
         helix.push_back(f.point(glm::vec3(x0 + (x1 - x0) * t, 0.045f + std::cos(a) * radius,
                                           std::sin(a) * radius)));
     }
-    geo::tube(m, helix, 0.0115f, 5, 0.55f, false);
+    geo::tube(m,helix,.0081f,7,.37f,false);
+    for(float side:{-1.f,1.f}) {
+        auto axis=f.x*side;
+        auto p=f.point({.266f*side,.045f,0});
+        auto frame=geo::frameFromY(p,axis,f.y);
+        geo::lathe(m,frame,{{.094f,-.028f},{.117f,-.017f},{.117f,.016f},{.103f,.023f},
+                            {.049f,.024f},{.044f,.043f},{.023f,.058f}},26,.42f);
+        for(int j=0;j<6;++j) {
+            float a=j*geo::kTwoPi/6.f;
+            auto pin=frame.point({.072f*std::sin(a),.021f,.072f*std::cos(a)});
+            geo::cylinder(m,pin,pin+.011f*axis,.008f,.007f,6,.53f);
+        }
+    }
+    m.kind=surface_kind::kSteel;
     // the rod through the coil + slider knob
     geo::cylinder(m, f.point(glm::vec3(-0.30f, 0.045f, 0.0f)), f.point(glm::vec3(0.30f, 0.045f, 0.0f)), 0.013f,
                   0.013f, 6, 0.4f, true);

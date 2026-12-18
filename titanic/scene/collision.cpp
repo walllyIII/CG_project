@@ -561,6 +561,11 @@ bool resolveCapsule(glm::vec3& position, glm::vec3& velocity, float radius, floa
     return pushed;
 }
 
+bool roomFloorAt(const glm::vec3& p,float& floor) {
+    floor=carvedFloorAt(p);
+    return floor>-1.0e8f;
+}
+
 bool insideHull(const glm::vec3& point) {
     debugOnce();
     if (pointCarved(point)) return false;   // W3 interiors are open space, not hull solid

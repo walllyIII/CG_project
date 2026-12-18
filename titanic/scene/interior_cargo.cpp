@@ -202,6 +202,29 @@ geo::Frame tiltedFrame(const glm::vec3& origin, float yawDeg, float rollDeg, flo
 // ===========================================================================
 // the room shell: floor, walls, bulkheads, ceiling with the hatch hole
 // ===========================================================================
+// One continuous bank under the hold. Its bed, the sediment around
+// the wheels, and the drifts below the ribs share vertices and normals.
+float bankY(float s, float x) {
+    const float q = std::abs(x) / std::max(0.1f, floorHalf(s));
+    const float grain = geo::fbm2(1.54f*s, 1.91f*x, 3);
+    const float wave = geo::fbm2(.73f*x+.19f*s, .33f*s-.3f*x, 4);
+    const float bank = .23f*q*q*q + .13f*std::exp(-std::min(s-kS0,kS1-s)*1.5f);
+    struct Mound { float s, x, a, b, h; };
+    static constexpr Mound banks[] = {
+        {41.0f,-4.6f,2.8f,1.4f,.16f}, {45.4f,4.4f,3.2f,1.65f,.25f},
+        {48.8f, .3f,2.9f,2.1f,.15f}, {52.6f,-4.5f,3.8f,2.0f,.24f},
+        {54.3f,.4f,2.6f,2.55f,.24f}, {56.8f,-1.2f,2.3f,1.89f,.16f},
+        {58.8f,4.0f,1.67f,2.54f,.15f}, {47.1f,-4.4f,3.4f,2.2f,.18f}
+    };
+    float dz=0;
+    for (const auto& a:banks) {
+        const float ds=(s-a.s+.68f*(wave-.5f))/a.a, dx=(x-a.x+.39f*(grain-.5f))/a.b;
+        const float w=std::max(0.f,1.f-ds*ds-dx*dx);
+        dz+=a.h*w*w*(3.f-2.f*w);
+    }
+    return kSiltTop+.033f+bank+dz+.112f*(wave-.48f)+.058f*(grain-.5f);
+}
+
 void buildFloor(MeshData& m) {
     m.kind = surface_kind::kSteel;
     const Sheet floor = makeSheet(26, 14, [&](float u, float v) {
@@ -218,17 +241,14 @@ void buildFloor(MeshData& m) {
     });
     emitSheet(m, floor);
 
-    m.kind = surface_kind::kDeck;
-    const Sheet silt = makeSheet(32, 16, [&](float u, float v) {
-        const float s = kS0 + 0.08f + (kS1 - kS0 - 0.16f) * u;
-        const float wf = floorHalf(s) - 0.03f;
-        const float x = (-1.0f + 2.0f * v) * wf;
-        const float q = std::abs(x) / std::max(0.01f, wf);
-        const float n = geo::fbm2(s * 0.55f + 3.0f, x * 0.55f - 7.0f, 4);
-        const float n2 = geo::fbm2(s * 1.9f, x * 2.1f + 5.0f, 2);
-        const float bank = 0.14f * q * q;   // drifts thicken against the bilge
-        return glm::vec3(x, kSiltTop + bank + 0.075f * (n - 0.42f) + 0.020f * (n2 - 0.5f), kZ0w + s);
-    }, [&](float u, float v) { return 0.35f + 0.3f * geo::fbm2(u * 17.0f, v * 13.0f, 2); });
+    m.kind = surface_kind::kDrift;
+    const Sheet silt = makeSheet(124, 66, [&](float u, float v) {
+        const float s = kS0 + (kS1-kS0)*u;
+        const float x = (2.f*v-1.f)*floorHalf(s);
+        return glm::vec3(x,bankY(s,x),kZ0w+s);
+    }, [](float u, float v) {
+        return .23f + .60f*geo::fbm2(u*14.f+.31f*v,v*10.f+1.65f*u,3);
+    });
     emitSheet(m, silt);
 }
 
@@ -518,7 +538,7 @@ void buildStiffeners(MeshData& m) {
 // hatch fittings: the cargo ladder, fallen hatch boards
 // ===========================================================================
 void buildHatch(MeshData& m) {
-    m.kind = surface_kind::kSteel;
+    m.kind = surface_kind::kShackle;
     const float s = kHoleS1 - 0.28f;
     const float yTop = ceilY(s, 0.0f) - 0.05f;
     const float yBot = kFloorY + 0.85f;
@@ -529,21 +549,23 @@ void buildHatch(MeshData& m) {
     const int rungs = (int)((yTop - yBot) / 0.30f);
     for (int r = 0; r <= rungs; ++r) {
         const float y = yTop - 0.30f * (float)r;
-        geo::cylinder(m, glm::vec3(1.71f, y, kZ0w + s), glm::vec3(2.19f, y, kZ0w + s), 0.018f, 0.018f, 5, 0.6f);
+        if (r==6 || r==14) continue;
+        float bend=(r==27 || r==13) ? .095f : .008f;
+        geo::tube(m,{{1.71f,y,kZ0w+s},{1.91f,y-bend,kZ0w+s+.45f*bend},
+                     {2.19f,y,kZ0w+s}},.018f,7,.61f);
+        for(float x:{1.71f,2.19f}) {
+            geo::cylinder(m,{x,y-.032f,kZ0w+s},{x,y+.032f,kZ0w+s},.041f,.037f,8,.42f);
+        }
     }
     geo::box(m, upright(glm::vec3(1.7f, yTop - 0.12f, kZ0w + s)), glm::vec3(0.0f), glm::vec3(0.05f, 0.10f, 0.05f), 0.6f);
     geo::box(m, upright(glm::vec3(2.2f, yTop - 0.12f, kZ0w + s)), glm::vec3(0.0f), glm::vec3(0.05f, 0.10f, 0.05f), 0.6f);
 
-    const glm::vec3 boards[3][3] = {
-        {glm::vec3(-1.6f, 0.0f, 0.0f), glm::vec3(1.3f, 0.0f, 0.0f), glm::vec3(0.55f, 7.0f, 0.0f)},
-        {glm::vec3(2.4f, 0.0f, 0.0f), glm::vec3(-0.9f, 0.0f, 0.0f), glm::vec3(-0.55f, 13.0f, 0.0f)},
-        {glm::vec3(-0.7f, 0.0f, 0.0f), glm::vec3(-2.2f, 0.0f, 0.0f), glm::vec3(1.15f, 21.0f, 0.0f)},
-    };
-    for (int b = 0; b < 3; ++b) {
-        const float sB = kHatchS + boards[b][2].y;
-        const float y = kSiltTop + 0.05f + 0.03f * (float)b;
-        const geo::Frame f = upright(glm::vec3(0.5f * (boards[b][0].x + boards[b][1].x), y, kZ0w + sB),
-                                     boards[b][2].x);
+    m.kind=surface_kind::kTimber;
+    // Station, x-coordinate and yaw of each displaced hatch cover.
+    const glm::vec3 covers[]={{47.06f,-.15f,.55f},{55.01f,.75f,-.55f},{58.77f,-1.45f,1.15f}};
+    for (const auto& cover:covers) {
+        const float y=bankY(cover.x,cover.y)+.021f;
+        const auto f=upright(glm::vec3(cover.y,y,kZ0w+cover.x),cover.z);
         geo::box(m, f, glm::vec3(0.0f), glm::vec3(1.35f, 0.045f, 0.42f), 0.55f);
         geo::box(m, f, glm::vec3(0.0f, 0.06f, 0.30f), glm::vec3(1.35f, 0.05f, 0.04f), 0.6f);
         geo::box(m, f, glm::vec3(0.0f, 0.06f, -0.30f), glm::vec3(1.35f, 0.05f, 0.04f), 0.6f);
@@ -563,6 +585,7 @@ void addCrate(MeshData& m, const glm::vec3& centre, float yawDeg, float rollDeg,
               const glm::vec3& half, uint32_t seed, int state) {
     geo::Rng rng(seed);
     const geo::Frame f = tiltedFrame(centre, yawDeg, rollDeg, pitchDeg);
+    m.kind = surface_kind::kTimber;
     const float th = 0.030f;
     auto face = [&](int axis, int sgn, int planks) {
         const float L = (axis == 0 ? half.y : (axis == 1 ? half.x : half.x)) * 2.0f;
@@ -607,6 +630,7 @@ void addCrate(MeshData& m, const glm::vec3& centre, float yawDeg, float rollDeg,
         face(2, 1, 4);
     }
     face(2, -1, 4);
+    m.kind=surface_kind::kShackle;
     for (int cx = -1; cx <= 1; cx += 2)
         for (int cz = -1; cz <= 1; cz += 2) {
             geo::box(m, f, glm::vec3((float)cx * half.x, 0.0f, (float)cz * half.z),
@@ -659,9 +683,10 @@ void addSack(MeshData& m, const glm::vec3& centre, float yawDeg, float scale, ui
     geo::Rng rng(seed);
     const glm::vec3 radii(0.50f * scale, 0.30f * scale * squash, 0.38f * scale);
     const glm::vec3 c = centre + glm::vec3(rng.signedUnit() * 0.04f, 0.0f, rng.signedUnit() * 0.04f);
-    geo::blob(m, c, radii, 0.34f, seed, 6, 8, 0.18f + 0.12f * rng.next());
+    geo::blob(m,c,radii,.21f,seed,8,14,.18f+.12f*rng.next());
     const glm::vec3 neck = c + glm::vec3(std::cos(yaw) * radii.x * 0.95f, radii.y * 0.15f,
                                          -std::sin(yaw) * radii.x * 0.95f);
+    m.kind=surface_kind::kShackle;
     geo::cylinder(m, neck, neck + glm::vec3(std::cos(yaw) * 0.10f, 0.05f, -std::sin(yaw) * 0.10f),
                   0.09f, 0.05f, 5, 0.5f);
 }
@@ -715,17 +740,30 @@ void addWheel(MeshData& m, const geo::Frame& f, const glm::vec3& centre, bool br
         wf.y = f.z;
     }
     wf.z = glm::cross(wf.x, wf.y);
-    geo::ring(m, wf, r, r, 0.045f, 16, 5, 0.55f);
+    m.kind=surface_kind::kShackle;
+    geo::ring(m, wf, r, r, 0.045f, 30, 7, 0.55f);
     geo::ring(m, wf, r + 0.035f, r + 0.035f, 0.018f, 16, 4, 0.25f);
-    const int spokes = broken ? 5 : 10;
+    m.kind=surface_kind::kTimber;
+    const int spokes = 12;
     for (int i = 0; i < spokes; ++i) {
+        if (broken && (i==3 || i==4 || i==6 || i==9)) continue;
         const float a = geo::kTwoPi * (float)i / (float)spokes + (broken ? 0.2f : 0.0f);
         const glm::vec3 p0 = wf.o + wf.x * (std::cos(a) * 0.10f) + wf.y * (std::sin(a) * 0.10f);
         const glm::vec3 p1 = wf.o + wf.x * (std::cos(a) * (r - 0.02f)) + wf.y * (std::sin(a) * (r - 0.02f));
         geo::cylinder(m, p0, p1, 0.020f, 0.017f, 4, 0.45f);
     }
+    m.kind=surface_kind::kShackle;
     const glm::vec3 hub = wf.o + wf.z * 0.02f;
     geo::cylinder(m, hub - wf.z * 0.09f, hub + wf.z * 0.09f, 0.10f, 0.12f, 8, 0.5f);
+    for (int sign:{-1,1}) {
+        auto face=hub+wf.z*(.095f*sign);
+        geo::cylinder(m,face,face+wf.z*(.04f*sign),.089f,.068f,12,.58f);
+        for (int j=0;j<6;++j) {
+            float a=geo::kTwoPi*j/6.f;
+            auto bolt=face+wf.x*(.081f*std::cos(a))+wf.y*(.081f*std::sin(a));
+            geo::cylinder(m,bolt-wf.z*(.01f*sign),bolt+wf.z*(.026f*sign),.013f,.012f,5,.41f);
+        }
+    }
     if (broken) {
         std::vector<glm::vec3> path;
         for (int i = 0; i <= 8; ++i) {
@@ -737,9 +775,9 @@ void addWheel(MeshData& m, const geo::Frame& f, const glm::vec3& centre, bool br
 }
 
 void addCar(MeshData& m) {
-    const glm::vec3 origin(0.2f, kSiltTop + 0.30f, kZ0w + 54.0f);
+    const glm::vec3 origin(0.2f, kSiltTop + 0.139f, kZ0w + 54.0f);
     const geo::Frame f = tiltedFrame(origin, 34.0f, 3.5f, 2.5f);
-    m.kind = surface_kind::kSteel;
+    m.kind = surface_kind::kRail;
     for (int side = -1; side <= 1; side += 2) {
         geo::box(m, f, glm::vec3(0.52f * (float)side, 0.60f, 0.0f), glm::vec3(0.045f, 0.09f, 1.55f), 0.45f);
     }
@@ -765,8 +803,9 @@ void addCar(MeshData& m) {
     addWheel(m, f, f.point(glm::vec3(-0.70f, 0.42f, -0.95f)), true, false);
     addWheel(m, f, f.point(glm::vec3(0.70f, 0.42f, -0.95f)), false, false);
     addWheel(m, f, f.point(glm::vec3(0.70f, 0.42f, 1.00f)), false, false);
-    addWheel(m, f, f.point(glm::vec3(1.15f, 0.12f, 0.35f)), false, true);
+    addWheel(m, f, f.point(glm::vec3(1.15f, 0.055f, 0.35f)), false, true);
 
+    m.kind=surface_kind::kRail;
     geo::box(m, f, glm::vec3(0.0f, 1.00f, -1.05f), glm::vec3(0.33f, 0.26f, 0.42f), 0.42f);
     geo::box(m, f, glm::vec3(0.0f, 1.24f, -1.05f), glm::vec3(0.26f, 0.05f, 0.44f), 0.36f);
     for (int side = -1; side <= 1; side += 2) {
@@ -776,18 +815,103 @@ void addCar(MeshData& m) {
         }
     }
     geo::box(m, f, glm::vec3(0.0f, 0.95f, -1.50f), glm::vec3(0.34f, 0.34f, 0.05f), 0.4f);
+    m.kind=surface_kind::kSteel;
     for (int g = -3; g <= 3; ++g) {
         geo::box(m, f, glm::vec3(0.085f * (float)g, 0.95f, -1.56f), glm::vec3(0.018f, 0.30f, 0.020f), 0.5f);
     }
-    for (int side = -1; side <= 1; side += 2) {
-        const glm::vec3 lamp = f.point(glm::vec3(0.30f * (float)side, 1.30f, -1.44f));
-        geo::ring(m, upright(lamp, 90.0f), 0.11f, 0.11f, 0.022f, 10, 4, 0.5f);
+    // Hood latches, strap hinges, a recessed radiator and cracked lamp
+    // housings. These are in the car's local basis so the whole assembly
+    // follows the list of the chassis.
+    using Vec=glm::vec3;
+    auto rod=[&](Vec a,Vec b,float r,float w){
+        geo::cylinder(m,f.point(a),f.point(b),r,r*.91f,8,w);
+    };
+    geo::Frame nose=f;
+    nose.o=f.point({0,.95f,-1.59f});
+    m.kind=surface_kind::kVoid;
+    geo::box(m,nose,Vec(0),{.289f,.268f,.013f},.7f);
+    m.kind=surface_kind::kShackle;
+    for (int i=-10;i<=10;++i) {
+        float x=.026f*i;
+        geo::box(m,nose,{x,0,-.018f},{.005f,.264f,.006f},.64f);
+    }
+    for(int i=-6;i<=6;++i) {
+        float y=i*.04f;
+        geo::box(m,nose,{0,y,-.016f},{.267f,.004f,.005f},.34f);
+    }
+    for (int sg:{-1,1}) {
+        const float side=float(sg);
+        m.kind=surface_kind::kAnchor;
+        geo::box(m,nose,{side*.292f,0,-.021f},{.023f,.288f,.019f},.52f);
+        geo::box(m,nose,{0,side*.276f,-.021f},{.293f,.021f,.019f},.57f);
+        for(float z:{-1.38f,-.76f}) {
+            geo::box(m,f,{side*.345f,1.02f,z},{.012f,.225f,.026f},.45f);
+            geo::box(m,f,{side*.288f,1.251f,z},{.044f,.038f,.022f},.57f);
+            for(float h:{.853f,1.195f})
+                rod({side*.343f,h,z},{side*.373f,h,z},.022f,.47f);
+        }
+        m.kind=surface_kind::kShackle;
+        const Vec lamp(side*.479f,sg==1 ? 1.226f:1.142f,-1.35f);
+        rod({side*.28f,.93f,-1.27f},lamp,.024f,.5f);
+        geo::Frame shade=f;
+        shade.o=f.point(lamp);
+        if(sg<0) {
+            shade.z=glm::normalize(f.z+.53f*f.y);
+            shade.y=glm::cross(shade.z,shade.x);
+        }
+        auto axis=geo::frameFromY(shade.o,-shade.z,shade.x);
+        geo::lathe(m,axis,{{.028f,-.161f},{.068f,-.129f},{.118f,-.065f},
+                          {.139f,.007f},{.127f,.048f},{.111f,.042f},{.079f,-.016f}},20,.56f,false);
+        shade.o-=.036f*shade.z;
+        m.kind=surface_kind::kAnchor;
+        geo::ring(m,shade,.124f,.124f,.012f,22,6,.37f);
+        m.kind=surface_kind::kVoid;
+        geo::cylinder(m,shade.o+.059f*shade.z,shade.o+.041f*shade.z,.095f,.094f,18,0);
+        if(sg>0) {
+            m.kind=surface_kind::kSteel;
+            for(int k=0;k<3;++k) {
+                Vec p=shade.o+shade.y*(.043f*(k-1));
+                geo::cylinder(m,p-.114f*shade.x,p+.114f*shade.x,.005f,.005f,4,.43f);
+            }
+        }
+    }
+    m.kind=surface_kind::kAnchor;
+    rod({0,1.27f,-1.453f},{0,1.375f,-1.453f},.041f,.54f);
+    rod({0,1.364f,-1.453f},{0,1.39f,-1.453f},.063f,.44f);
+    rod({0,1.296f,-1.47f},{0,1.296f,-.607f},.013f,.63f);
+    // The folded windscreen and its one surviving diagonal stay.
+    for(int sg:{-1,1}) {
+        const float x=.51f*sg;
+        rod({x,.69f,-.53f},{x,1.21f,-.53f},.029f,.51f);
+        rod({x,1.19f,-.53f},{x-.022f,1.64f,-.31f},.021f,.43f);
+    }
+    rod({-.53f,1.64f,-.31f},{.49f,1.64f,-.31f},.024f,.53f);
+    rod({-.51f,1.21f,-.53f},{.51f,1.21f,-.53f},.023f,.46f);
+    rod({-.52f,.69f,-.83f},{-.52f,1.21f,-.53f},.014f,.58f);
+    m.kind=surface_kind::kTimber;
+    for(int i=0;i<6;++i) {
+        float x=-.447f+.179f*i;
+        geo::box(m,f,{x,.946f,.31f},{.076f,.175f,.029f},.47f+.03f*i);
+    }
+    m.kind=surface_kind::kShackle;
+    for(int sg:{-1,1}) {
+        const float x=.534f*sg;
+        rod({x,.83f,.22f},{x,1.245f,.28f},.017f,.62f);
+        rod({x,1.238f,.28f},{x,1.238f,.75f},.019f,.57f);
+        geo::box(m,f,{x,.99f,.87f},{.026f,.255f,.026f},.54f);
+        rod({x,.99f,.385f},{x,.99f,1.101f},.018f,.42f);
+        for(int i=0;i<4;++i) {
+            float z=.29f+i*.213f;
+            rod({x,1.06f,z},{x+.05f*sg,1.06f,z},.017f,.59f);
+        }
     }
     geo::box(m, f, glm::vec3(0.0f, 0.78f, -1.10f), glm::vec3(0.22f, 0.16f, 0.30f), 0.5f);
+    m.kind=surface_kind::kTimber;
     geo::box(m, f, glm::vec3(0.0f, 0.78f, 0.10f), glm::vec3(0.55f, 0.08f, 0.30f), 0.5f);
     geo::box(m, f, glm::vec3(0.0f, 1.02f, 0.38f), glm::vec3(0.55f, 0.26f, 0.06f), 0.5f);
     geo::box(m, f, glm::vec3(0.0f, 0.78f, 0.85f), glm::vec3(0.55f, 0.08f, 0.28f), 0.5f);
     {
+        m.kind=surface_kind::kShackle;
         const glm::vec3 a = f.point(glm::vec3(0.30f, 0.85f, -0.42f));
         const glm::vec3 b = f.point(glm::vec3(0.34f, 1.18f, -0.15f));
         geo::cylinder(m, a, b, 0.026f, 0.024f, 6, 0.5f);
@@ -836,47 +960,47 @@ void addCar(MeshData& m) {
 // ===========================================================================
 void buildRubble(MeshData& m) {
     geo::Rng rng(1912u);
-    // interior silt drifts: kDeck, not kSediment (the seabed kind draws abyssal burrows
-    // on a 0.62 m grid, which reads as a checkerboard inside a hold)
-    m.kind = surface_kind::kDeck;
-    struct Mound { float s, x, r, h; };
-    const Mound mounds[] = {
-        {41.0f, -4.6f, 1.9f, 0.30f}, {41.6f, 4.7f, 1.7f, 0.26f}, {44.2f, -4.8f, 1.5f, 0.24f},
-        {45.8f, 4.4f, 1.8f, 0.28f}, {49.2f, 0.6f, 2.4f, 0.22f}, {52.6f, -4.5f, 2.0f, 0.30f},
-        {54.4f, 1.4f, 2.8f, 0.26f}, {56.8f, -1.2f, 2.3f, 0.24f}, {58.8f, 4.0f, 1.8f, 0.36f},
-        {58.9f, -4.2f, 1.6f, 0.28f}, {47.4f, -4.9f, 2.2f, 0.32f}, {51.0f, 4.8f, 1.9f, 0.30f},
-    };
-    for (const Mound& md : mounds) {
-        geo::blob(m, glm::vec3(md.x, kSiltTop + md.h * 0.15f, kZ0w + md.s),
-                  glm::vec3(md.r, md.h, md.r * rng.range(0.7f, 1.3f)), 0.28f, rng.nextU32(), 6, 8, 0.0f);
+    // Slivers of wood, delaminated plates and chips following the
+    // continuous bed. No full-size conical piles layered over the ground.
+    for(int i=0;i<180;++i) {
+        const float s = rng.range(40.42f,59.62f);
+        const float x = rng.signedUnit()*(floorHalf(s)-.36f);
+        const float y = bankY(s,x);
+        const float r = .012f+.106f*std::pow(rng.next(),2.6f);
+        if(i%3) {
+            m.kind=i%4 ? surface_kind::kAnchor : surface_kind::kRock;
+            geo::blob(m,glm::vec3(x,y,kZ0w+s),glm::vec3(r,.45f*r,r*.68f),.46f,rng.nextU32(),3,5,.77f);
+        } else {
+            m.kind=i%2 ? surface_kind::kTimber : surface_kind::kShackle;
+            auto f=tiltedFrame({x,y+.004f,kZ0w+s},rng.range(0.f,165.f),rng.signedUnit()*8.f,rng.signedUnit()*7.f);
+            geo::prism(m,f,{{-2*r,0},{-.14f*r,-.21f*r},{1.72f*r,-.1f*r},{.39f*r,.19f*r}},.36f*r,.59f);
+        }
     }
-    m.kind = surface_kind::kRock;
-    for (int i = 0; i < 26; ++i) {
-        const float s = rng.range(41.0f, 59.0f);
-        const float x = rng.range(-4.6f, 4.6f);
-        const float sz = rng.range(0.05f, 0.16f);
-        geo::blob(m, glm::vec3(x, kSiltTop + sz * 0.5f, kZ0w + s),
-                  glm::vec3(sz * rng.range(0.8f, 1.3f), sz * rng.range(0.6f, 0.9f), sz * rng.range(0.8f, 1.3f)),
-                  0.4f, rng.nextU32(), 4, 6, 0.85f);
-    }
-    m.kind = surface_kind::kSteel;
+    m.kind = surface_kind::kTimber;
     for (int i = 0; i < 18; ++i) {
         const float s = rng.range(41.0f, 59.0f);
         const float x = rng.range(-4.6f, 4.6f);
         const float len = rng.range(0.5f, 1.6f);
-        geo::Frame f = tiltedFrame(glm::vec3(x, kSiltTop + 0.03f + rng.range(0.0f, 0.10f), kZ0w + s),
+        geo::Frame f = tiltedFrame(glm::vec3(x, bankY(s,x) + 0.014f, kZ0w + s),
                                    rng.range(0.0f, 360.0f), rng.signedUnit() * 8.0f, rng.signedUnit() * 8.0f);
         geo::box(m, f, glm::vec3(0.0f), glm::vec3(len * 0.5f, 0.022f, rng.range(0.08f, 0.16f)), 0.55f);
     }
     for (int i = 0; i < 3; ++i) {
+        m.kind=surface_kind::kTimber;
         geo::Frame f = tiltedFrame(glm::vec3(-3.0f + 0.9f * (float)i, kSiltTop + 0.20f, kZ0w + 51.2f + 0.7f * (float)i),
                                    rng.range(0.0f, 360.0f), rng.signedUnit() * 10.0f, rng.signedUnit() * 6.0f);
         geo::box(m, f, glm::vec3(0.0f), glm::vec3(0.40f, 0.17f, 0.26f), 0.6f);
+        m.kind=surface_kind::kShackle;
+        geo::box(m,f,{0,.083f,0},{.411f,.012f,.27f},.43f);
         for (int st = -1; st <= 1; st += 2) {
+            auto p=glm::vec3(.39f*st,0,0);
+            geo::tube(m,{f.point(p+glm::vec3(0,0,-.083f)),f.point(p+glm::vec3(.05f*st,-.029f,-.083f)),
+                         f.point(p+glm::vec3(.05f*st,-.029f,.083f)),f.point(p+glm::vec3(0,0,.083f))},.017f,5,.54f);
             geo::box(m, f, glm::vec3(0.22f * (float)st, 0.0f, 0.0f), glm::vec3(0.025f, 0.18f, 0.27f), 0.7f);
         }
     }
     {
+        m.kind=surface_kind::kTimber;
         const glm::vec3 c(-3.2f, kSiltTop + 0.25f, kZ0w + 47.9f);
         for (int i = 0; i < 6; ++i) {
             geo::Frame f = tiltedFrame(c + glm::vec3(rng.signedUnit() * 0.7f, rng.range(-0.1f, 0.35f),

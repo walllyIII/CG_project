@@ -129,5 +129,5 @@ void main() {
     }
 
     float ao = clamp(1.0 - uIntensity * occlusion / float(AO_DIRECTIONS), 0.0, 1.0);
-    oAo = vec4(ao, 0.0, 0.0, 1.0);
+    oAo = vec4(pow(ao, 1.6), 0.0, 0.0, 1.0);
 }

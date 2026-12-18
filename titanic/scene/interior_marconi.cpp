@@ -232,7 +232,7 @@ inline glm::vec3 coilPos() {
 void radioBench(MeshData& m) {
     const float x0 = 0.05f, x1 = 3.30f, z0 = 133.98f, z1 = 134.88f;
     const float top = floorY(134.4f, 1.4f) + 0.90f;
-    m.kind = surface_kind::kDeck;
+    m.kind = surface_kind::kTimber;
     boxAB(m, V(x0, top - 0.07f, z0), V(x1, top, z1), 0.35f);       // bench top
     boxAB(m, V(x0 + 0.06f, top - 0.58f, z0 + 0.05f), V(x1 - 0.06f, top - 0.52f, z1 - 0.05f), 0.4f);
     m.kind = surface_kind::kSteel;
@@ -244,36 +244,118 @@ void radioBench(MeshData& m) {
                      V(0.0f, top - 0.02f - floorY(z, x), 0.0f), V(0.0f, 0.0f, 0.06f), 0.5f);
         }
     }
-    // spark-gap transmitter: cabinet, upright dial panel facing the cabin, two spheres
+    // Mount the gauges on the front face as well as the surviving
+    // vertical panel. Add a flanged, bolted tray and cloth-covered leads.
+    m.kind=surface_kind::kShackle;
+    boxAB(m,V(.17f,top+.009f,134.03f),V(1.45f,top+.066f,134.76f),.63f);
+    for(int i=0;i<3;++i) {
+        float x=.437f+.363f*i;
+        glm::vec3 face(x,top+.302f,134.069f);
+        glm::vec3 n(0,0,-1);
+        geo::cylinder(m,face-.026f*n,face+.017f*n,.116f,.108f,26,.39f);
+        m.kind=surface_kind::kVoid;
+        geo::cylinder(m,face+.016f*n,face+.023f*n,.086f,.086f,26,.68f);
+        m.kind=surface_kind::kSteel;
+        m.kind=surface_kind::kBronze;
+        geo::Frame bezel;
+        bezel.o=face+.023f*n;
+        geo::ring(m,bezel,.094f,.094f,.007f,36,7,.36f);
+        for(int k=0;k<4;++k) {
+            float angle=k*geo::kTwoPi/4.f+.78f;
+            auto screw=face+V(std::cos(angle)*.101f,std::sin(angle)*.101f,-.016f);
+            geo::cylinder(m,screw,screw+.011f*n,.006f,.005f,6,.38f);
+        }
+        m.kind=surface_kind::kSteel;
+        for(int j=0;j<21;++j) {
+            float a=.35f+2.45f*j/20.f;
+            auto d=V(std::cos(a),std::sin(a),0);
+            geo::tube(m,{face+.026f*n+d*(j%2?.069f:.058f),face+.026f*n+d*.08f},j%2?.0017f:.0029f,5,.61f);
+        }
+        geo::tube(m,{face+.028f*n,face+.03f*n+V(.04f-.04f*i,.055f,0)},.005f,5,.68f);
+        geo::cylinder(m,face+.031f*n,face+.046f*n,.012f,.011f,6,.42f);
+        m.kind=surface_kind::kShackle;
+        auto knob=face-V(0,.173f,0);
+        geo::cylinder(m,knob,knob+n*.067f,.047f,.034f,16,.47f);
+        for(int k=0;k<13;++k) {
+            float a=geo::kTwoPi*k/13.f;
+            auto r=V(std::cos(a),std::sin(a),0);
+            geo::cylinder(m,knob+r*.045f+.01f*n,knob+r*.034f+.067f*n,.005f,.004f,5,.36f);
+        }
+        m.kind=surface_kind::kSteel;
+        geo::cylinder(m,knob+n*.067f,knob+n*.078f,.014f,.01f,8,.44f);
+        m.kind=surface_kind::kShackle;
+    }
+    // Rounded, hanging leads. The peak height is constrained on both
+    // ends so no segment cuts through the top surface.
+    for(int i=0;i<4;++i) {
+        const float x=.30f+i*.069f;
+        const auto lug=V(x,top+.128f,134.03f);
+        geo::cylinder(m,lug+V(0,0,.068f),lug,.018f,.016f,8,.46f);
+        const auto end=V(1.56f+i*.064f,top+.067f,134.28f);
+        geo::cylinder(m,end-V(0,.067f,0),end,.019f,.016f,7,.58f);
+        std::vector<glm::vec3> curve{lug,V(x-.006f,top+.123f,133.973f)};
+        for(int k=0;k<=28;++k) {
+            float u=k/28.f;
+            float w=.5f-.5f*std::cos(u*kPi);
+            float dip=std::sin(kPi*u);
+            curve.push_back(V(glm::mix(x,end.x,w),top+.103f-.04f*u-(.25f+.042f*i)*dip,
+                              133.926f-.12f*dip-.041f*std::sin(u*5.f+i)));
+        }
+        curve.push_back(V(end.x,top+.077f,134.04f));
+        curve.push_back(end);
+        geo::tube(m,curve,.0085f,7,.49f+.08f*i);
+    }
+    // Corner guards and inset faceplate screws.
+    m.kind=surface_kind::kShackle;
+    for(float x:{.22f,1.40f}) {
+        boxAB(m,V(x-.013f,top+.067f,134.055f),V(x+.013f,top+.462f,134.081f),.4f);
+        for (float y:{.081f,.264f,.45f})
+            geo::cylinder(m,V(x,top+y,134.065f),V(x,top+y,134.041f),.014f,.011f,7,.42f);
+    }
+    for(float h:{.063f,.464f})
+        boxAB(m,V(.215f,top+h-.008f,134.054f),V(1.406f,top+h+.008f,134.084f),.42f);
+    m.kind=surface_kind::kRail;
+    // Spark-gap transmitter with its insulated terminals and selector panel.
     boxEdges(m, V(0.22f, top, 134.08f), V(1.18f, 0.0f, 0.0f), V(0.0f, 0.48f, 0.0f), V(0.0f, 0.0f, 0.66f), 0.5f);
-    boxEdges(m, V(0.20f, top + 0.44f, 134.72f), V(1.22f, 0.0f, 0.0f), V(0.0f, 0.50f, 0.0f), V(0.0f, 0.0f, 0.09f),
-             0.55f);
-    for (int k = 0; k < 3; ++k) {
-        const float dx = 0.44f + 0.36f * (float)k;
-        // dial discs standing proud of the panel (axis along -Z, facing the cabin); the
-        // faces are near-black so the instrument dials read against the rusty panel
-        geo::cylinder(m, V(dx, top + 0.72f, 134.70f), V(dx, top + 0.72f, 134.62f), 0.082f, 0.082f, 12, 0.4f);
-        geo::cylinder(m, V(dx, top + 0.72f, 134.62f), V(dx, top + 0.72f, 134.60f), 0.026f, 0.020f, 8, 0.45f);
-        m.kind = surface_kind::kVoid;
-        flatQuad(m, V(dx - 0.062f, top + 0.658f, 134.615f), V(dx + 0.062f, top + 0.658f, 134.615f),
-                 V(dx + 0.062f, top + 0.782f, 134.615f), V(dx - 0.062f, top + 0.782f, 134.615f),
-                 V(0.0f, 0.0f, -1.0f), 0.0f);
-        m.kind = surface_kind::kSteel;
-        const float side = k == 1 ? 0.0f : (k == 0 ? -0.20f : 0.20f);
-        geo::cylinder(m, V(dx + side, top + 0.55f, 134.70f), V(dx + side, top + 0.55f, 134.66f), 0.022f, 0.022f,
-                      6, 0.5f);
+    boxAB(m,V(.207f,top+.48f,134.59f),V(1.397f,top+.719f,134.793f),.44f);
+    m.kind=surface_kind::kShackle;
+    for(int i=0;i<7;++i) {
+        const auto pos=V(.321f+.159f*i,top+.596f,134.579f);
+        geo::cylinder(m,pos+V(0,0,.021f),pos-V(0,0,.027f),.048f,.041f,12,.63f);
+        m.kind=surface_kind::kSteel;
+        geo::cylinder(m,pos-V(0,0,.027f),pos-V(0,0,.047f),.022f,.017f,7,.54f);
+        geo::cylinder(m,pos-V(0,0,.045f),pos+V(i==3?.043f:-.036f,.042f,-.076f),.007f,.011f,6,.48f);
+        m.kind=surface_kind::kShackle;
     }
-    for (int k = 0; k < 2; ++k) {
-        const float sx = k == 0 ? 0.46f : 0.92f;
-        geo::cylinder(m, V(sx, top + 0.48f, 134.32f), V(sx, top + 0.80f, 134.32f), 0.022f, 0.017f, 6, 0.45f);
-        geo::blob(m, V(sx, top + 0.90f, 134.32f), V(0.095f, 0.095f, 0.095f), 0.06f, 600u + (uint32_t)k, 5, 8,
-                  0.5f);
+    for(int k=0;k<2;++k) {
+        const float sx=.532f+.49f*k;
+        auto centre=V(sx,top+.48f,134.341f);
+        auto upright=geo::frameFromY(centre,V(0,1,0),V(1,0,0));
+        m.kind=surface_kind::kAnchor;
+        geo::lathe(m,upright,{{.072f,0},{.072f,.021f},{.048f,.032f},{.047f,.139f},{.036f,.154f},{.026f,.182f}},16,.36f);
+        for(int i=0;i<3;++i) {
+            const float h=.039f+.036f*i;
+            m.kind=surface_kind::kSteel;
+            geo::lathe(m,upright,{{.048f,h},{.071f,h+.006f},{.068f,h+.014f},{.046f,h+.019f}},18,.6f,false);
+        }
+        geo::cylinder(m,centre+V(0,.165f,0),centre+V(0,.228f,0),.017f,.014f,9,.4f);
+        m.kind=surface_kind::kBronze;
+        auto contact=centre+V(0,.229f,0);
+        auto end=contact+V(k==0?.188f:-.188f,0,0);
+        geo::cylinder(m,contact,end,.011f,.011f,8,.51f);
+        geo::blob(m,end,V(.041f,.041f,.041f),.046f,621u+k,9,13,.46f);
     }
+    m.kind=surface_kind::kSteel;
     // induction-coil mount (the coil body is the W4 pickup)
     const glm::vec3 coil = coilPos();
     boxAB(m, V(coil.x - 0.19f, top, coil.z - 0.19f), V(coil.x + 0.19f, top + 0.06f, coil.z + 0.19f), 0.45f);
     geo::ring(m, geo::frameFromY(V(coil.x, top + 0.07f, coil.z), V(0.0f, 1.0f, 0.0f), V(1.0f, 0.0f, 0.0f)),
               0.14f, 0.14f, 0.017f, 12, 3, 0.5f);
+    m.kind=surface_kind::kShackle;
+    for(float sign:{-1.f,1.f}) {
+        const auto p=coil+V(.225f*sign,-.3f,0);
+        boxAB(m,p-V(.037f,0,.125f),p+V(.037f,.105f,.125f),.68f);
+    }
     // Morse key + a small detector box + a logbook
     boxAB(m, V(1.62f, top, 134.30f), V(1.90f, top + 0.07f, 134.58f), 0.4f);
     geo::cylinder(m, V(1.69f, top + 0.07f, 134.44f), V(1.83f, top + 0.11f, 134.44f), 0.013f, 0.022f, 5, 0.4f);
@@ -479,6 +561,7 @@ void debris(MeshData& m) {
             z = kPortalZ1 + 0.6f;   // keep the cables out of the open roof hole
         }
         const float len = rng.range(0.7f, 1.5f);
+        if (z>131.6f && x>-.4f && x<3.45f) z=128.1f;
         std::vector<glm::vec3> path;
         for (int k = 0; k <= 4; ++k) {
             const float t = (float)k / 4.0f;
@@ -514,7 +597,7 @@ void debris(MeshData& m) {
     m.kind = surface_kind::kSteel;
     // ceiling beams (sagging between the bulkheads), a couple broken
     for (int k = 0; k < 3; ++k) {
-        const float z = 127.3f + 3.6f * (float)k;
+        const float z = k==2 ? 134.873f : (127.3f + 3.6f * (float)k);
         const float sag = 0.22f;
         std::vector<glm::vec3> path;
         for (int i = 0; i <= 6; ++i) {
@@ -557,12 +640,17 @@ void wallDressing(MeshData& m) {
     }
     // dead hanging lamp over the operator's standing spot
     {
-        const glm::vec3 mount(1.6f, kCeil, 133.45f);
-        geo::tube(m, {mount, V(1.6f, 23.00f, 133.45f)}, 0.020f, 4, 0.5f);
-        geo::Frame f = geo::frameFromY(V(1.6f, 22.72f, 133.45f), V(0.0f, 1.0f, 0.0f), V(1.0f, 0.0f, 0.0f));
-        geo::lathe(m, f, {{0.28f, 0.0f}, {0.26f, 0.05f}, {0.11f, 0.24f}, {0.05f, 0.28f}, {0.0f, 0.29f}}, 12, 0.55f,
-                   true);
-        geo::blob(m, V(1.6f, 22.76f, 133.45f), V(0.05f, 0.065f, 0.05f), 0.15f, 41u, 4, 6, 0.35f);
+        m.kind=surface_kind::kShackle;
+        auto mount=V(3.09f,kCeil,133.71f);
+        geo::cylinder(m,mount,mount-V(0,.105f,0),.071f,.045f,12,.41f);
+        geo::tube(m,{mount,mount-V(.014f,.182f,.01f),mount-V(.044f,.252f,.018f)},.015f,8,.58f);
+        auto f=geo::frameFromY(mount-V(.072f,.477f,.017f),V(.146f,1,-.03f),V(1,0,0));
+        geo::lathe(m,f,{{.209f,.0f},{.214f,.008f},{.178f,.04f},{.073f,.152f},
+                       {.062f,.197f},{.037f,.22f},{.024f,.241f}},26,.55f);
+        m.kind=surface_kind::kSteel;
+        geo::blob(m,f.o+V(0,.04f,0),V(.038f,.066f,.038f),.04f,41u,7,12,.48f);
+        auto rim=f; std::swap(rim.y,rim.z);
+        geo::ring(m,rim,.21f,.21f,.009f,25,6,.62f);
     }
     // steel locker and crates filling the forward corner
     boxEdges(m, V(2.95f, floorY(129.4f, 3.4f), 128.95f), V(0.95f, 0.0f, 0.0f), V(0.0f, 1.30f, 0.0f),

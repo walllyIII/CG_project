@@ -1,4 +1,6 @@
 #include "scene/fittings.hpp"
+#include "scene/bow_gear.hpp"
+#include "scene/bow_weather.hpp"
 #include "scene/geo.hpp"
 #include "scene/hull.hpp"
 
@@ -32,34 +34,6 @@ geo::Frame upright(const glm::vec3& origin, float yaw = 0.0f) {
     return f;
 }
 
-// Stud-link cable lying on the deck along `path`, links alternately flat and on edge.
-void addCable(MeshData& m, const std::vector<glm::vec3>& path, uint32_t seed) {
-    const float length = 0.50f, width = 0.31f, bar = 0.047f, pitch = 0.37f;
-    geo::Rng rng(seed);
-    float carried = 0.0f;
-    int index = 0;
-    for (size_t i = 0; i + 1 < path.size(); ++i) {
-        const glm::vec3 segment = path[i + 1] - path[i];
-        const float segmentLength = glm::length(segment);
-        const glm::vec3 along = segment / std::max(segmentLength, 1e-5f);
-        float at = pitch - carried;
-        while (at <= segmentLength) {
-            const bool flat = (index % 2) == 0;
-            const glm::vec3 up(0.0f, 1.0f, 0.0f);
-            glm::vec3 side = flat ? glm::normalize(glm::cross(up, along)) : up;
-            // every link has settled a little differently
-            side = glm::normalize(side + glm::vec3(rng.signedUnit(), rng.signedUnit(), rng.signedUnit()) * 0.16f);
-            glm::vec3 centre = path[i] + along * at;
-            centre.y += flat ? bar : 0.5f * width - 0.02f;
-            geo::chainLink(m, centre, along + glm::vec3(0.0f, rng.signedUnit() * 0.06f, 0.0f), side, length, width, bar,
-                           0.35f + 0.3f * rng.next());
-            ++index;
-            at += pitch;
-        }
-        carried = segmentLength - (at - pitch);
-    }
-}
-
 void addBitts(MeshData& m, float s, float x) {
     const float yaw = std::atan2(deckEdgeHalf(s + 0.5f) - deckEdgeHalf(s - 0.5f), 1.0f) * (x > 0.0f ? 1.0f : -1.0f);
     geo::Frame f = upright(onDeck(s, x), yaw);
@@ -68,7 +42,7 @@ void addBitts(MeshData& m, float s, float x) {
     for (int k = -1; k <= 1; k += 2) {
         geo::Frame p = f;
         p.o = f.point(glm::vec3(0.0f, 0.09f, 0.42f * (float)k));
-        geo::lathe(m, p, post, 12, 0.30f, false);
+        geo::lathe(m, p, post, 24, 0.30f, false);
     }
 }
 
@@ -78,52 +52,18 @@ MeshData build() {
     MeshData m;
     m.kind = surface_kind::kSteel;
 
-    // --- bower cables: deck hawse castings -> cable holders ---------------------------
+    m.append(bow_gear::build());
+    m.append(bow_weather::build());
     for (int side = -1; side <= 1; side += 2) {
         const float sx = (float)side;
-        // deck end of the hawse pipe: a raised oval casting with a black throat
-        geo::Frame casting = upright(onDeck(7.2f, sx * 1.72f, 0.05f));
-        geo::Frame rim;
-        rim.o = casting.o;
-        rim.x = casting.x;
-        rim.y = casting.z;
-        rim.z = casting.y;
-        geo::ring(m, rim, 0.46f, 0.62f, 0.10f, 16, 6, 0.4f);
-        m.kind = surface_kind::kVoid;
-        {
-            std::vector<glm::vec2> outline;
-            for (int i = 0; i < 16; ++i) {
-                const float a = geo::kTwoPi * (float)i / 16.0f;
-                outline.push_back(glm::vec2(std::cos(a) * 0.46f, std::sin(a) * 0.62f));
-            }
-            geo::Frame throat = rim;
-            throat.o = rim.o + glm::vec3(0.0f, -0.02f, 0.0f);
-            geo::prism(m, throat, outline, 0.015f, 0.0f);
-        }
         m.kind = surface_kind::kSteel;
-
-        std::vector<glm::vec3> path;
-        const int steps = 14;
-        for (int i = 0; i <= steps; ++i) {
-            const float t = (float)i / (float)steps;
-            const float s = 7.45f + (15.05f - 7.45f) * t;
-            const float x = sx * (1.72f - 0.14f * t + 0.10f * std::sin(t * 5.0f + (float)side));
-            path.push_back(onDeck(s, x));
-        }
-        addCable(m, path, side > 0 ? 11u : 23u);
-
-        // cable holder (wildcat): a squat, deeply waisted drum
-        const std::vector<glm::vec2> holder = {{0.80f, 0.0f},  {0.80f, 0.10f}, {0.56f, 0.20f}, {0.50f, 0.46f}, {0.62f, 0.60f},
-                                               {0.84f, 0.66f}, {0.84f, 0.78f}, {0.34f, 0.84f}, {0.30f, 1.02f}, {0.0f, 1.05f}};
-        geo::lathe(m, upright(onDeck(15.75f, sx * 1.58f, -0.02f)), holder, 20, 0.36f, false);
-
         // capstans further aft and outboard
         const std::vector<glm::vec2> capstan = {{0.52f, 0.0f},  {0.52f, 0.08f}, {0.36f, 0.20f}, {0.27f, 0.56f}, {0.36f, 0.88f},
                                                 {0.47f, 0.96f}, {0.47f, 1.05f}, {0.20f, 1.10f}, {0.0f, 1.12f}};
-        geo::lathe(m, upright(onDeck(20.6f, sx * 3.35f, -0.02f)), capstan, 16, 0.32f, false);
+        geo::lathe(m, upright(onDeck(20.6f, sx * 3.35f, -0.02f)), capstan, 32, 0.32f, false);
 
         // mooring bitts
-        const float bittStations[4] = {11.2f, 18.6f, 26.6f, 36.0f};
+        const float bittStations[4] = {11.2f, 18.6f, 26.6f, 32.4f};
         for (float s : bittStations) addBitts(m, s, sx * (deckEdgeHalf(s) - 0.85f));
 
         // breakwater: one wing of the V
@@ -153,7 +93,7 @@ MeshData build() {
     {
         const std::vector<glm::vec2> capstan = {{0.48f, 0.0f}, {0.48f, 0.08f}, {0.33f, 0.20f}, {0.25f, 0.55f}, {0.34f, 0.84f},
                                                 {0.44f, 0.92f}, {0.44f, 1.0f}, {0.18f, 1.05f}, {0.0f, 1.07f}};
-        geo::lathe(m, upright(onDeck(12.9f, 0.0f, -0.02f)), capstan, 16, 0.34f, false);
+        geo::lathe(m, upright(onDeck(12.9f, 0.0f, -0.02f)), capstan, 24, 0.34f, false);
 
         const glm::vec3 foot = onDeck(10.4f, 0.0f);
         geo::lathe(m, upright(foot), {{0.50f, 0.0f}, {0.50f, 0.12f}, {0.30f, 0.30f}, {0.28f, 0.60f}}, 14, 0.4f, false);
@@ -162,9 +102,7 @@ MeshData build() {
                                        foot + glm::vec3(-0.25f, 3.25f, -0.45f), foot + glm::vec3(-0.85f, 3.85f, -1.45f),
                                        foot + glm::vec3(-1.55f, 4.0f, -2.6f)};
         geo::tube(m, path, {0.21f, 0.19f, 0.16f, 0.13f, 0.11f}, 10, 0.4f, true, true);
-        // hook block hanging from the jib head
-        geo::cylinder(m, path.back(), path.back() + glm::vec3(0.0f, -1.3f, 0.0f), 0.018f, 0.018f, 5, 0.6f);
-        geo::blob(m, path.back() + glm::vec3(0.0f, -1.45f, 0.0f), glm::vec3(0.13f, 0.20f, 0.10f), 0.25f, 5u, 6, 8, 0.6f);
+        // Bow_gear supplies the winch, sheave block and rigging.
     }
 
     // --- No. 1 hatch: coaming and open trunk -----------------------------------------------

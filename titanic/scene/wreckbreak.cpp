@@ -99,7 +99,8 @@ void emitSheet(MeshData& m, const Sheet& s) {
     const int stride = s.nu + 1;
     for (int j = 0; j < s.nv; ++j) {
         for (int i = 0; i < s.nu; ++i) {
-            if (!s.keep.empty() && s.keep[(size_t)j * stride + i] == 0) continue;
+            // keep has one entry per quad, p/n have one per vertex.
+            if (!s.keep.empty() && s.keep.at((size_t)j * s.nu + i) == 0) continue;
             const int k0 = j * stride + i, k1 = k0 + 1, k2 = k0 + stride + 1, k3 = k0 + stride;
             const glm::vec2 uv0((float)i / s.nu, (float)j / s.nv);
             const glm::vec2 uv1((float)(i + 1) / s.nu, (float)j / s.nv);

@@ -31,7 +31,7 @@ namespace {
 constexpr float kSeaLevelY = 3804.6f;
 
 // --- body --------------------------------------------------------------------
-constexpr float kEyeHeight = 1.72f;
+constexpr float kEyeHeight = Ads::eyeHeight();
 constexpr float kCapsuleRadius = 0.60f;
 constexpr float kCapsuleHeight = 2.10f;
 constexpr float kStepHeight = 0.35f;

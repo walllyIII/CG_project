@@ -149,6 +149,12 @@ void finishBuild(Chunk& ch) {
     }
     for (int iz = 0; iz < n; ++iz) {
         for (int ix = 0; ix < n; ++ix) {
+            // An intact hold wall separates the silt *inside* the hold
+            // from the open seabed. All LODs skip cells intersecting the
+            // closed box at stations 40..60. Its own floor, crates and
+            // sediment are drawn by interior_cargo, below sea-floor level.
+            const float x=x0+ix*cell, z=z0+iz*cell;
+            if (x<5.8f && x+cell>-5.8f && z<54.21f && z+cell>33.79f) continue;
             const uint32_t i0 = (uint32_t)(iz * side + ix);
             const uint32_t i1 = i0 + 1u;
             const uint32_t i2 = i0 + (uint32_t)side;

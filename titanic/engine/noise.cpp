@@ -139,7 +139,34 @@ float seabedHeight(float x, float z) {
     float ridge = 1.35f * std::exp(-(x * x) / (2.0f * 15.0f * 15.0f)) * std::exp(-std::pow((z - 40.0f) / 50.0f, 2.0f));
     // Radial scours/furrows left by the impact.
     float furrow = 0.45f * std::sin(d * 0.55f + 1.7f) * std::exp(-(d * d) / (2.0f * 55.0f * 55.0f));
-    return h + mound + ridge + furrow;
+    // Local strike ridge on the bow. Use the same height in the chunk
+    // builder, collision, settled props and sediment deformation.
+    float delta = 0.0f;
+    if (z > -17.f && z < 33.f && std::abs(x)<27.f) {
+        const float s = z+6.f;
+        const float half=hullHalfAtMud(std::max(.65f,s));
+        const float lateral = std::max(0.f,std::abs(x)-half);
+        const float end = std::max(.65f-s,0.f);
+        float shell=std::sqrt(lateral*lateral+end*end);
+        const float starboard=.5f+.5f*std::tanh(.78f*x);
+        float v=fbm2(.18f*x+19.4f,.24f*z-8.8f,3);
+        float torn=ridged2(.60f*x,.47f*z+9.1f,3);
+        float foot=std::max(0.f,shell-(.62f+v*.56f+.35f*starboard));
+        float t=std::min(1.f,std::max(0.f,(s-18.f)/20.f));
+        float border=std::min(1.f,std::max(0.f,(9.f-shell)/3.f));
+        float mask=(1.f-t*t*(3.f-2.f*t))*border*border*(3.f-2.f*border);
+        float width=2.26f+1.2f*starboard+v;
+        float rise=(1.27f+starboard*.89f+1.04f*v+.38f*torn)*std::exp(-foot*foot/(width*width));
+        float gully=(shell-width-1.94f-.72f*v);
+        // Undercut edges and irregular tongues of displaced silt, at a
+        // scale resolved by the near 25 cm terrain grid.
+        const float face=std::min(1.f,std::max(0.f,(shell-.16f)*1.4f));
+        float crags=ridged2(1.03f*x+.14f*v,.78f*z+14.f,2);
+        float run=fbm2(shell*.76f+crags*.41f,s*.72f+7.f,3);
+        float slide=std::exp(-shell*shell/22.f)*(.40f*run+.33f*(crags-.51f));
+        delta=mask*(rise+face*slide-.49f*std::exp(-gully*gully*.58f));
+    }
+    return h + mound + ridge + furrow + delta;
 }
 
 }

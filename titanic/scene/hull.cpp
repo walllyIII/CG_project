@@ -1,5 +1,6 @@
 #include "scene/hull.hpp"
 #include "scene/geo.hpp"
+#include "scene/bow_openings.hpp"
 #include "engine/log.hpp"
 
 #include <algorithm>
@@ -53,7 +54,7 @@ std::vector<glm::vec3> gridNormals(const Grid& g) {
 // and normals are both reversed). `mirrorX` mirrors the starboard half to port.
 // Winding always agrees with the stored normal: the shader relies on gl_FrontFacing.
 // `skip(i, j)` leaves a hole where it returns true.
-void emitGrid(MeshData& m, const Grid& g, bool flip, bool mirrorX, bool (*skip)(const Grid&, int, int) = nullptr) {
+void emitGrid(MeshData& m, const Grid& g, bool flip, bool mirrorX, bool (*skip)(const Grid&, int, int) = nullptr, bool stemBar=false) {
     const std::vector<glm::vec3> n = gridNormals(g);
     const bool reverse = (flip != mirrorX);
     for (int i = 0; i + 1 < g.rows; ++i) {
@@ -74,6 +75,9 @@ void emitGrid(MeshData& m, const Grid& g, bool flip, bool mirrorX, bool (*skip)(
                 v[k].uv = g.uv[idk];
                 v[k].wear = clamp01(g.wear[idk]);
             }
+            if ((m.kind==surface_kind::kHull || m.kind==surface_kind::kDeck) && v[0].position.z < kZ0+34.0f &&
+                bow_openings::trimQuad(m,v,m.kind==surface_kind::kDeck,reverse)) continue;
+            if (stemBar && bow_openings::trimStem(m,v,reverse)) continue;
             if (reverse) m.addQuad(v[3], v[2], v[1], v[0]);
             else m.addQuad(v[0], v[1], v[2], v[3]);
         }
@@ -347,7 +351,7 @@ void addStemBar(MeshData& m) {
         }
     }
     // cross(dRow, dCol) = cross(v, tangent) = u at angle 0: outward.
-    emitGrid(m, g, false, false);
+    emitGrid(m, g, false, false, nullptr, true);
     const glm::vec3 capNormal = -tangent;
     const glm::vec3 centre(0.0f, stemY(-0.004f), stemZ(-0.004f) + 0.07f);
     for (int a = 0; a < sides; ++a) {
@@ -389,7 +393,7 @@ MeshData buildBow() {
     m.vertices.reserve(120000);
     m.indices.reserve(200000);
 
-    const std::vector<float> fcCols = makeColumns(0.0f, kForecastleEndS, 0.22f, 0.045f);
+    const std::vector<float> fcCols = makeColumns(0.0f, kForecastleEndS, 0.19f, 0.011f);
     const std::vector<float> aftCols = makeColumns(kForecastleEndS, kLength, 1.2f, 0.018f);
     const std::vector<float> wellCols = makeColumns(kForecastleEndS, kSuperstructureS0, 0.25f, 0.05f);
     // Deck columns include the exact fore and aft edges of the No. 1 hatch.
@@ -405,7 +409,7 @@ MeshData buildBow() {
     // The shader draws strakes, rivets, portholes and rust run-off on everything tagged
     // kHull, silt-covered plating on kDeck and plain corroded steel on the rest.
     m.kind = surface_kind::kHull;
-    const Grid shellFc = shellGrid(fcCols, fcTop, 34);
+    const Grid shellFc = shellGrid(fcCols, fcTop, 88);
     const Grid shellAft = shellGrid(aftCols, wellTop, 26);
     emitGrid(m, shellFc, false, false);
     emitGrid(m, shellFc, false, true);
@@ -413,6 +417,7 @@ MeshData buildBow() {
     emitGrid(m, shellAft, false, true);
 
     m.kind = surface_kind::kSteel;
+    m.append(bow_openings::build());
     addStemBar(m);
     addBreakWall(m);
 

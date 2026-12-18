@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <cstdlib>
 
 namespace {
 
@@ -70,6 +71,7 @@ bool Renderer::init(int width, int height) {
     m_fullscreen.create();
 
     if (!m_shadowShader.load("shadow.vert", "shadow.frag")) return false;
+    if (!m_prepassShader.load("surface.vert", "depth_only.frag")) return false;
     if (!m_surfaceShader.load("surface.vert", "surface.frag")) return false;
     if (!m_temporalShader.load("fullscreen.vert", "taa.frag")) return false;
 
@@ -237,6 +239,7 @@ void Renderer::shutdown() {
     tex::destroy(m_whiteTexture);
     tex::destroy(m_flatNormalTexture);
     m_shadowShader.destroy();
+    m_prepassShader.destroy();
     m_surfaceShader.destroy();
     m_temporalShader.destroy();
     m_fullscreen.destroy();
@@ -258,6 +261,7 @@ void Renderer::reloadShaders() {
     m_shadowShader.reload();
     m_shadowValid.fill(false);
     m_historyValid = false;
+    m_prepassShader.reload();
     m_surfaceShader.reload();
     m_temporalShader.reload();
     m_atmosphere.reloadShaders();
@@ -297,7 +301,7 @@ void Renderer::updateLights(const FrameInput& frame, const RenderParams& params)
         SpotLight& light = m_lights[i];
         light.position = frame.argusPosition + argusRight * (side * 2.2f) - argusDir * 0.25f;
         light.direction = argusDir;
-        light.intensity = argusColor * (params.argusIntensity * 0.75f);
+        light.intensity = argusColor * (params.argusIntensity * (side > 0.f ? 1.19f : .31f));
         light.cosInner = std::cos(params.argusInnerDeg * kDegToRad);
         light.cosOuter = std::cos(std::max(params.argusInnerDeg + 1.0f, params.argusOuterDeg) * kDegToRad);
         light.nearZ = 1.0f;
@@ -336,7 +340,15 @@ void Renderer::updateLights(const FrameInput& frame, const RenderParams& params)
         const float side = i == 4 ? -1.0f : 1.0f;
         const bool hand = (i == 5 && frame.handLampOn);
         SpotLight& light = m_lights[i];
-        light.position = lens + right * (side * params.lightSeparation) + up * 0.06f - forward * 0.08f;
+        // The suit uses a measured offset. The ROV's arms fold up and out together.
+        float offset = params.lightSeparation;
+        float rise = 0.06f;
+        if (frame.rovRig) {
+            const float arm = clampf(params.lightSeparation, 0.0f, 1.0f);
+            offset = 0.16f + arm * 0.45f;
+            rise += arm * params.lampRise * 0.50f;
+        }
+        light.position = lens + right * (side * offset) + up * rise - forward * 0.08f;
         light.direction = hand ? glm::normalize(frame.handLampDir) : forward;
         light.intensity = helmetColor * (hand ? 2.2f : 1.0f);
         light.cosInner = std::cos((hand ? 10.0f : 18.0f) * kDegToRad);
@@ -410,7 +422,7 @@ void Renderer::shadowPass(const Scene& scene) {
     }
 }
 
-void Renderer::opaquePass(const Scene& scene, const RenderParams& params) {
+void Renderer::opaquePass(const Scene& scene, const RenderParams& params, float time) {
     m_sceneFbo.bindForDraw();
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClearDepth(1.0);
@@ -450,6 +462,13 @@ void Renderer::opaquePass(const Scene& scene, const RenderParams& params) {
     s.setFloat("uLaserExtinction", m_water.laserExtinction);
     s.setInt("uAlbedoTex", 2);
     s.setInt("uNormalTex", 3);
+    s.setFloat("uWaterTime", time);
+    s.setInt("uSurveyColor", 4);
+    s.setInt("uSurveyRelief", 5);
+    glBindSampler(4, 0);
+    glBindSampler(5, 0);
+    glBindTextureUnit(4, scene.materials().surveyColor());
+    glBindTextureUnit(5, scene.materials().surveyRelief());
     // Sediment deformation heightfield (dug craters, footprints, silt blower).
     const GLuint deformTex = deformation::texture();
     glActiveTexture(GL_TEXTURE0 + 15);
@@ -501,13 +520,49 @@ void Renderer::opaquePass(const Scene& scene, const RenderParams& params) {
     };
 
     const auto& items = scene.opaqueItems();
+    static const bool earlyDepth = [] {
+        const char* value = std::getenv("TITANIC_PREPASS");
+        return !value || *value != '0';
+    }();
+    auto visibleItem = [&](size_t i, int roomIndex) {
+        const DrawItem& item = items[i];
+        return item.mesh && item.mesh->valid() &&
+               (roomIndex < 0 || roomVisible(rooms[size_t(roomIndex)]));
+    };
+    if (earlyDepth) {
+        // A single unit *behind* the surface keeps GL_LESS and the original
+        // tie order, even for coplanar rivets. The expensive weathering and
+        // shadow lookups now skip fragments hidden by other parts of the ship.
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(0.0f, 1.0f);
+        Shader& d = m_prepassShader;
+        d.use();
+        d.setMat4("uViewProj", m_viewProj);
+        d.setFloat("uWaterTime", time);
+        d.setInt("uDeformOn", deformTex != 0 ? 1 : 0);
+        d.setInt("uDeformTex", 15);
+        d.setVec4("uDeformRect", glm::vec4(deformOrigin.x, deformOrigin.y, deformation::worldSize(),
+                                           deformation::worldSize()));
+        for (size_t i = 0; i < items.size(); ++i) {
+            const DrawItem& item = items[i];
+            if (!visibleItem(i, itemInRoom(i))) continue;
+            d.setMat4("uModel", item.model);
+            item.mesh->drawVisible(m_viewProj * item.model);
+        }
+        glDisable(GL_POLYGON_OFFSET_FILL);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        s.use();
+    }
     int boundMaterial = -1;
     for (size_t itemIndex = 0; itemIndex < items.size(); ++itemIndex) {
         const DrawItem& item = items[itemIndex];
-        if (!item.mesh || !item.mesh->valid()) continue;
         const int roomIndex = itemInRoom(itemIndex);
-        if (roomIndex >= 0 && !roomVisible(rooms[(size_t)roomIndex])) continue;
+        if (!visibleItem(itemIndex, roomIndex)) continue;
         s.setMat4("uModel", item.model);
+        s.setInt("uSurveyReady", params.surveyOn && scene.materials().surveyColor() != 0 &&
+                                 (roomIndex >= 0 || scene.weatherable(itemIndex)));
+        s.setInt("uRoomId", roomIndex >= 0 ? rooms[size_t(roomIndex)].roomId : 0);
         if (boundMaterial != item.material) {
             const Material& material = scene.materials().get(item.material);
             s.setFloat("uTiling", material.tiling);
@@ -648,7 +703,7 @@ void Renderer::render(const FrameInput& frame, const Scene& scene, const RenderP
     if (params.shadowsOn) shadowPass(scene);
 
     // 2. opaque surfaces
-    opaquePass(scene, params);
+    opaquePass(scene, params, frame.time);
     updateCenterRange(frame.interactive);
 
     // 2a. deferred decals: rust run-off, silt piles, drag grooves, footprints. They

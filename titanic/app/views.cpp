@@ -13,6 +13,7 @@
 //   9 the DSV ARGONAUT overhead (proves the vehicle is visible geometry)
 namespace {
 
+constexpr float kLampsOut = 0.85f;  // survey lamps on the ROV arms
 constexpr float kHelmetOffset = 0.16f;  // default helmet rig, B extends to 0.85 m
 constexpr float kLampsIn = 0.12f;    // lamps pulled in beside the lens (backscatter demo)
 
@@ -117,6 +118,26 @@ ViewPose fixedView(int index) {
             // rivets, thrusters idling (natural-light + helmet-lamp close work).
             return makeView("ADS swim / hull", glm::vec3(17.0f, 8.6f, 2.0f), glm::vec3(6.0f, 8.2f, 9.0f),
                             kHelmetOffset);
+        case 15:
+            return makeView("wildcats", {3.950f,14.150f,4.350f}, {0.600f,12.330f,10.800f}, kLampsOut);
+        case 16:
+            return makeView("cable run", {2.300f,13.120f,-0.120f}, {2.000f,12.400f,6.000f}, kLampsOut);
+        case 17:
+            return makeView("deck survey", {-4.950f,16.600f,-8.000f}, {0.000f,11.900f,9.800f}, kLampsOut);
+        case 18:
+            return makeView("bower anchor", {8.300f,8.400f,1.900f}, {2.480f,8.390f,2.800f}, kLampsOut);
+        case 19:
+            return makeView("strake profile", {13.300f,9.200f,-10.900f}, {1.200f,8.830f,2.800f}, kLampsOut);
+        case 20:
+            return makeView("sidelights", {9.900f,10.100f,15.800f}, {4.100f,9.500f,7.800f}, kLampsOut);
+        case 21:
+            return makeView("cargo hold", {1.450f,0.840f,43.150f}, {0.300f,-0.850f,48.300f}, kLampsOut);
+        case 22:
+            return makeView("staircase", {-2.850f,16.300f,85.500f}, {0.680f,17.600f,82.720f}, kLampsOut);
+        case 23:
+            return makeView("boiler catwalk", {-0.530f,14.230f,97.770f}, {0.220f,12.540f,105.100f}, kLampsOut);
+        case 24:
+            return makeView("radio bench", {1.370f,22.370f,132.570f}, {1.450f,22.320f,134.210f}, kLampsOut);
         default:
             return fixedView(1);
     }
@@ -154,4 +175,80 @@ ViewPose recordPathPose(float u) {
     out.lightSeparation = kHelmetOffset;
     out.name = "record";
     return out;
+}
+
+ViewPose bowTourPose(int shot, float u) {
+    struct Key { glm::vec3 from, aim; };
+    static const Key shots[kSurveyShots][5] = {
+        { // Out of the blue, then along the right-hand shell to the stockless bower.
+            {{15.7f,9.5f,-14.3f},{.6f,9.6f,1.9f}},
+            {{13.3f,9.2f,-10.9f},{1.2f,8.83f,2.8f}},
+            {{11.4f,8.9f,-6.55f},{2.2f,8.55f,2.7f}},
+            {{9.45f,8.5f,-2.15f},{2.67f,8.44f,2.7f}},
+            {{8.3f,8.4f,1.9f},{2.48f,8.39f,2.8f}}
+        },
+        { // Sweep past the stem and rise above the rail.
+            {{6.12f,9.92f,-13.65f},{.5f,10.18f,-2.8f}},
+            {{4.25f,11.57f,-12.1f},{.2f,10.86f,-3.8f}},
+            {{1.8f,13.62f,-10.63f},{.2f,11.47f,-1.1f}},
+            {{-1.75f,15.44f,-8.78f},{.36f,11.91f,4.9f}},
+            {{-4.9f,16.1f,-5.47f},{.41f,11.84f,8.47f}}
+        },
+        { // Follow the starboard chain just clear of the crane and the brakes.
+            {{1.25f,15.53f,-4.7f},{.42f,11.72f,2.65f}},
+            {{1.73f,14.34f,-1.78f},{.95f,12.11f,4.95f}},
+            {{2.62f,13.56f,1.87f},{1.69f,12.29f,8.45f}},
+            {{3.74f,14.06f,4.25f},{.69f,12.33f,10.8f}},
+            {{3.38f,13.49f,5.99f},{1.45f,12.19f,9.8f}}
+        }
+    };
+    const auto& k=shots[shot>=1 && shot<=kSurveyShots ? shot-1 : 0];
+    float t=4.f*(.82f*clampf(u,0,1)+.18f*smoothstep01(u));
+    int i=t>=4.f?3:static_cast<int>(t);
+    t-=i;
+    const Key &a=k[i>0?i-1:0], &b=k[i], &c=k[i+1], &d=k[i<3?i+2:4];
+    return makeView("survey",catmullRom(a.from,b.from,c.from,d.from,t),
+                    catmullRom(a.aim,b.aim,c.aim,d.aim,t),kLampsOut);
+}
+
+ViewPose cabinTourPose(int shot, float u) {
+    struct Point { glm::vec3 eye, look; };
+    static const Point path[kCabinLast-kCabinFirst+1][5] = {
+        { // Descend alongside the cargo ladder, ending on the radiator.
+            {{0.350f,5.800f,42.100f},{0.220f,-1.320f,47.150f}},
+            {{0.670f,4.340f,42.160f},{0.100f,-1.080f,47.400f}},
+            {{1.130f,2.200f,42.650f},{0.090f,-0.860f,47.720f}},
+            {{1.530f,0.790f,43.650f},{0.300f,-0.780f,48.300f}},
+            {{2.100f,0.270f,44.920f},{0.250f,-0.770f,48.110f}}
+        },
+        { // Rise beneath the broken steps, toward the chandelier.
+            {{-3.110f,15.030f,86.100f},{-0.400f,17.460f,82.430f}},
+            {{-2.970f,15.780f,85.730f},{0.260f,17.520f,82.750f}},
+            {{-2.850f,16.300f,85.500f},{0.680f,17.600f,82.720f}},
+            {{-2.680f,16.570f,85.170f},{0.780f,17.620f,83.490f}},
+            {{-2.330f,16.730f,84.950f},{0.680f,17.480f,84.140f}}
+        },
+        { // Inspect the furnace doors from the aft firing bay.
+            {{-0.240f,9.910f,121.500f},{2.950f,8.750f,119.080f}},
+            {{0.270f,9.650f,121.630f},{2.700f,8.640f,119.080f}},
+            {{1.150f,9.300f,121.850f},{2.530f,8.530f,119.080f}},
+            {{2.120f,8.920f,121.770f},{2.220f,8.470f,119.080f}},
+            {{2.760f,8.720f,121.230f},{2.210f,8.530f,119.080f}}
+        },
+        { // Sweep from the wireless panel to the induction coil.
+            {{0.050f,22.350f,131.140f},{1.750f,22.330f,134.150f}},
+            {{0.680f,22.420f,131.550f},{1.810f,22.340f,134.150f}},
+            {{1.620f,22.430f,131.970f},{1.820f,22.320f,134.280f}},
+            {{2.320f,22.470f,132.310f},{1.740f,22.300f,134.320f}},
+            {{2.940f,22.550f,132.690f},{1.710f,22.340f,134.340f}}
+        }
+    };
+    const auto& k=path[isCabinShot(shot) ? shot-kCabinFirst : 0];
+    u=clampf(u,0.f,1.f);
+    float t=4.f*(.73f*u+.27f*smoothstep01(u));
+    int i=t>=4.f ? 3 : static_cast<int>(t);
+    t-=i;
+    const Point &a=k[i>0?i-1:0], &b=k[i], &c=k[i+1], &d=k[i<3?i+2:4];
+    return makeView("cabin",catmullRom(a.eye,b.eye,c.eye,d.eye,t),
+                    catmullRom(a.look,b.look,c.look,d.look,t),kLampsOut);
 }
