@@ -4,6 +4,7 @@
 #include "engine/noise.hpp"
 #include "scene/hull.hpp"
 #include "scene/collision.hpp"
+#include "scene/break_plant.hpp"
 
 #include <cmath>
 
@@ -62,7 +63,10 @@ bool finite(float v) { return std::isfinite(v); }
 // Is the point inside the wreck solid, inflated by the vehicle margin?
 bool insideHull(const glm::vec3& p) {
     float floor;
-    return !collision::roomFloorAt(p,floor) && hull::shape::insideSolid(p, kHullMargin);
+    if (collision::roomFloorAt(p,floor)) return false;
+    if (p.z>136.f && p.z<149.f && p.y<13.f &&
+        break_plant::contact(p).inside>-kHullMargin) return true;
+    return hull::shape::insideSolid(p,kHullMargin);
 }
 
 // Push a penetrating point out along the cheapest axis and return the outward
@@ -214,8 +218,12 @@ void Rov::step(float dt, const PilotInput& pilot) {
 void Rov::applyWorldLimits() {
     // Sediment: keep the camera (and the lamps) clear of the seafloor.
     float floor=0.f;
-    const float ground = collision::roomFloorAt(m_state.position,floor) ? floor+kSeabedClearance :
-                         noise::seabedHeight(m_state.position.x,m_state.position.z)+kSeabedClearance;
+    const auto& p=m_state.position;
+    if (!collision::roomFloorAt(p,floor)) {
+        const float bed=noise::seabedHeight(p.x,p.z);
+        floor=std::max(bed,break_plant::siltTop(p.x,p.z,bed-.23f));
+    }
+    const float ground=floor+kSeabedClearance;
     if (m_state.position.y < ground) {
         m_state.position.y = ground;
         if (m_state.velocity.y < 0.0f) m_state.velocity.y = 0.0f;

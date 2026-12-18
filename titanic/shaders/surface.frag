@@ -66,6 +66,7 @@ uniform float uLaserExtinction;
 #define KIND_ANCHOR 15
 #define KIND_RAIL 16
 #define KIND_BRONZE 17
+#define KIND_FURNACE 18
 
 // Must match scene/hull.hpp (hull::shape).
 const float kHullZ0 = -6.0;

@@ -211,6 +211,30 @@ ViewPose bowTourPose(int shot, float u) {
                     catmullRom(a.aim,b.aim,c.aim,d.aim,t),kLampsOut);
 }
 
+
+// Fly down from port, skim across the cable shadow and approach
+// the open firebox obliquely. Aim points are interpolated in world space,
+// avoiding any 0/360 degree wrap on the cross-over.
+ViewPose fractureTourPose(float u) {
+    struct Key { glm::vec3 eye, aim; };
+    static const Key k[] = {
+        {{-9.28f,11.52f,161.48f},{-2.12f,8.24f,144.42f}},
+        {{-7.17f,10.01f,158.64f},{-1.89f,7.58f,144.60f}},
+        {{-5.05f, 8.55f,155.85f},{-1.17f,6.96f,144.93f}},
+        {{-3.26f, 7.44f,153.28f},{ -.50f,6.18f,145.26f}},
+        {{-1.22f, 6.61f,150.92f},{ -.40f,5.88f,145.43f}},
+        {{  .58f, 5.94f,149.28f},{ -.71f,5.54f,145.48f}},
+        {{ 1.26f, 5.53f,148.47f},{-1.08f,5.43f,145.43f}},
+    };
+    u=clampf(u,0.f,1.f);
+    float t=6.f*(.80f*u+.20f*smoothstep01(u));
+    const int i=std::min(static_cast<int>(t),5);
+    t-=i;
+    const auto &a=k[std::max(i-1,0)], &b=k[i], &c=k[i+1], &d=k[std::min(i+2,6)];
+    return makeView("fracture",catmullRom(a.eye,b.eye,c.eye,d.eye,t),
+                    catmullRom(a.aim,b.aim,c.aim,d.aim,t),kLampsOut);
+}
+
 ViewPose cabinTourPose(int shot, float u) {
     struct Point { glm::vec3 eye, look; };
     static const Point path[kCabinLast-kCabinFirst+1][5] = {

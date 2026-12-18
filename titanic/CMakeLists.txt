@@ -66,7 +66,7 @@ if(BUILD_TESTING)
     add_executable(bow_survey tests/bow_survey.cpp app/rov.cpp app/views.cpp
         engine/log.cpp engine/noise.cpp
         scene/hull.cpp scene/hulltrim.cpp scene/bow_openings.cpp scene/anchors.cpp scene/bow_gear.cpp
-        scene/bow_weather.cpp scene/railings.cpp scene/rusticles.cpp scene/wreckbreak.cpp
+        scene/bow_weather.cpp scene/railings.cpp scene/rusticles.cpp scene/wreckbreak.cpp scene/break_plant.cpp scene/plates.cpp
         scene/collision.cpp scene/stern.cpp scene/interior_boiler.cpp scene/interior_cargo.cpp
         scene/interior_marconi.cpp scene/interior_stairs.cpp)
     target_include_directories(bow_survey PRIVATE ${TITANIC_DIR}

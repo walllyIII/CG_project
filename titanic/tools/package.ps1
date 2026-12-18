@@ -69,7 +69,7 @@ $ascii = New-Object System.Text.ASCIIEncoding
 # Use relative shader and map paths even when the extraction path contains Chinese.
 function Write-WrecklightLauncher([string]$Name, [string]$Options, [int]$Tour = 0) {
     $free = [int]($Tour -gt 0)
-    $laser = [int]($Tour -ne 21)
+    $laser = [int]($Tour -notin 8,21)
     $cmd = @"
 @echo off
 setlocal
@@ -96,6 +96,7 @@ Write-WrecklightLauncher 'START-potato.bat' '--windowed --width 1280 --height 72
 Write-WrecklightLauncher '01_Survey.cmd' '--windowed --width 1600 --height 900 --view 19' 19
 Write-WrecklightLauncher '02_Explore.cmd' '--windowed --width 1600 --height 900 --view 1'
 Write-WrecklightLauncher '03_Cabins.cmd' '--windowed --width 1600 --height 900 --view 21' 21
+Write-WrecklightLauncher '04_Fracture.cmd' '--windowed --width 1600 --height 900 --view 8' 8
 
 $readme = @"
 WRECKLIGHT - TITANIC WRECK EXPLORATION
@@ -105,6 +106,7 @@ WRECKLIGHT - TITANIC WRECK EXPLORATION
   1. 把整个文件夹解压出来，请保留 titanic.exe、shaders 和 assets 三项。
      Unzip the whole folder. Keep titanic.exe, shaders and assets together.
   2. 双击 01_Survey.cmd 自动巡航船艏，02_Explore.cmd 穿潜水服寻物，03_Cabins.cmd 自动巡航四舱。
+     04_Fracture.cmd 从船艏段断口靠近外露锅炉，按 F10 重启或停止巡航。
   3. 双击 START.bat              - 全屏，最高画质
      双击 START-smooth.bat       - 1600x900 窗口，70% 渲染分辨率（核显/轻薄本用这个）
      双击 START-potato.bat       - 1280x720 窗口，50% 渲染分辨率（最低负载）
@@ -125,7 +127,7 @@ WRECKLIGHT - TITANIC WRECK EXPLORATION
   Q / E           扫描附近目标 / 拾取已显露的物品
   鼠标右键        按住吹开泥沙
   收齐四件物品后，返回 ARGONAUT 回收点。
-  自由相机下用 Y / U 开关船艏和舱内巡航，P 暂停，WASD 接管，0 / I / J 切换船艏、舱口和舱内机位。
+  自由相机下用 Y / U / F10 开关船艏、舱内和断口巡航，P 暂停，WASD 接管，0 / I / J 切换船艏、舱口和舱内机位。
   自由相机下用 Q / E 下潜和上浮。M 对照材质，K 切换测量激光。贴图来源见 assets\salvage\maps.json。
   L / G / B       ROV 灯 / Argus 顶灯 / 灯臂收放（看后向散射）
   V / N / H       体积散射 / 海雪 / 阴影 开关

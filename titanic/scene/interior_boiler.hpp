@@ -14,6 +14,10 @@
 namespace interior_boiler {
 Room build();
 
+// Reuse the room's furnace assembly in a collapsed bay. Position is the
+// centre of the tube sheet, angles are in degrees about world Y and local Z.
+void appendExposedBoiler(MeshData& dst, glm::vec3 face, float yaw, float roll, uint32_t seed);
+
 // World-space centre of the boiler-room nameplate (W4 pickup). It is bolted flat on the
 // inner face of the aft bulkhead and faces forward, so the player sees it on the way aft.
 glm::vec3 nameplatePos();

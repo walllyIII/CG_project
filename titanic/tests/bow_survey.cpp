@@ -14,6 +14,8 @@
 #include "scene/interior_marconi.hpp"
 #include "scene/interior_stairs.hpp"
 #include "scene/wreckbreak.hpp"
+#include "scene/plates.hpp"
+#include "scene/break_plant.hpp"
 #include "scene/hulltrim.hpp"
 #include "app/rov.hpp"
 #include "app/views.hpp"
@@ -159,6 +161,87 @@ void checkPortal(const Room& r) {
     std::printf("PASS ROV descending and ascending through %s\n",r.name);
     collision::clearCarvedRooms();
 }
+
+// Test the actual torn shell, equipment and freestanding debris with the
+// recorder's Catmull-Rom path. Also exercise taking control at the close-up.
+void fracture(const MeshData& mesh) {
+    require(nextTourShot(kFractureShot)==kFractureShot,"fracture loop must be independent");
+    MeshData detail;
+    const auto main=wreckbreak::build(&detail);
+    geometry(main,"break at distance");
+    geometry(detail,"break close detail");
+    require(main.triangles()+detail.triangles()==mesh.triangles(),"break batch lost triangles");
+    for(const auto& v:detail.vertices)
+        require(v.kind==surface_kind::kRusticle,"distance gate lost structural geometry");
+    require(!break_plant::visibleDetail({0,6,166},false) &&
+            break_plant::visibleDetail({0,6,166},true) &&
+            !break_plant::visibleDetail({0,6,169},true),"unstable detail selection");
+    require(break_plant::visibleDetail(fractureTourPose(0).position,false),"first-frame details absent");
+    MeshData debris=plates::build();
+    geometry(debris,"break debris");
+    auto last=fractureTourPose(0.f);
+    float arc=0.f;
+    float margin=100.f;
+    constexpr int segments=144;
+    for(int i=1;i<=segments;++i) {
+        auto p=fractureTourPose(i/float(segments));
+        require(finite(p.position)&&std::isfinite(p.yawDeg)&&std::isfinite(p.pitchDeg),"invalid break path");
+        const vec3 delta=p.position-last.position;
+        const float step=glm::length(delta);
+        require(step>.0001f && step<.26f,"fracture camera jumped");
+        require(!hit(mesh,-1,last.position,delta/step,0,step),"path intersects structure");
+        require(!hit(debris,-1,last.position,delta/step,0,step),"path intersects debris");
+        require(!insideSolid(p.position,.7f),"fracture path enters hull");
+        require(break_plant::visibleDetail(p.position,true),"close detail dropped");
+        require(p.position.y>collision::groundHeight(p.position.x,p.position.z)+.80f,"fracture path hits silt");
+        margin=std::min(margin,-break_plant::contact(p.position).inside);
+        arc+=step;
+        last=p;
+    }
+    require(margin>.71f,"insufficient ROV clearance");
+    std::printf("PASS fracture path %.3f m, %d swept segments, equipment clearance %.3f m\n",
+                arc,segments,margin);
+
+    // Check the literal holes through the tube sheets separately from
+    // the virtual collision envelope. Grates and doors are separate kinds.
+    for(const auto& b:break_plant::boilers) {
+        vec3 axis=b.axis(),right=glm::cross(vec3(0,1,0),axis);
+        float phi=glm::radians(b.roll);
+        for(int j=-1;j<=1;++j) {
+            float x=1.25f*j;
+            vec3 p=b.face+right*(std::cos(phi)*x-.30f*std::sin(phi))+
+                   vec3(0,std::sin(phi)*x+.30f*std::cos(phi),0);
+            bool open=j==int(b.seed%3u)-1;
+            require(hit(mesh,surface_kind::kFurnace,p+axis*.15f,-axis,.08f,.17f)!=open,"incorrect port cut");
+            if(open) require(hit(mesh,surface_kind::kVoid,p+axis*.15f,-axis,1.5f,1.8f),"missing recessed flue");
+        }
+    }
+    require(break_plant::contact({2.77f,6.33f,146.96f}).inside>.25f,"steam main contact");
+    require(break_plant::contact({-6.2f,9.28f,145.63f}).inside>0.f,"walkway contact");
+    const auto& b=break_plant::boilers[1];
+    auto contactPoint=b.face+.25f*b.axis();
+    require(collision::insideHull(contactPoint),"boiler contact");
+    vec3 n(0.f);
+    const float dist=collision::raycast(b.face+b.axis()*20.f,-b.axis(),30.f,&n);
+    require(std::abs(dist-19.67f)<.04f,"ray missed faceplate");
+    vec3 feet=b.face+vec3(0,-.9f,.44f),velocity(0,0,-1);
+    require(collision::resolveCapsule(feet,velocity,.6f,2.1f,0.f,1.f/120.f) &&
+            feet.z>b.face.z+.90f,"suit entered boiler");
+    Rov camera;
+    camera.setPose(last.position,last.yawDeg,last.pitchDeg);
+    PilotInput pilot;
+    pilot.surge=1.f;
+    bool contact=false;
+    for(int i=0;i<580;++i) {
+        camera.update(1.f/120.f,pilot);
+        const auto& state=camera.state();
+        require(finite(state.position)&&break_plant::contact(state.position).inside<-.67f,"ROV entered boiler");
+        contact|=state.touchingHull;
+    }
+    require(contact,"ROV did not reach equipment");
+    std::printf("PASS 3 open flues, 6 closed doors, boiler ray, suit and ROV contacts\n");
+}
+
 void track() {
     require(nextTourShot(3)==1 && nextTourShot(21)==22 && nextTourShot(24)==21,
             "room and deck cycles must stay separate");
@@ -186,6 +269,7 @@ int main() {
         geometry(rusticles::build(),"oxide");
         auto a=wreckbreak::build(), b=wreckbreak::build();
         geometry(a,"torn break");
+        fracture(a);
         require(a.indices==b.indices,"nondeterministic break");
         checkPortal(interior_cargo::build());
         checkPortal(interior_stairs::build());

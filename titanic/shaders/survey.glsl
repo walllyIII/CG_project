@@ -52,7 +52,7 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
     bool deck = kind==KIND_DECK || timber;
     bool fringe = kind==KIND_RUSTICLE;
     bool shell = kind==KIND_HULL;
-    bool castIron=kind==KIND_ANCHOR;
+    bool castIron=kind==KIND_ANCHOR || kind==KIND_FURNACE;
     bool tube=kind==KIND_RAIL;
     bool iron = kind==KIND_STEEL || kind==KIND_SHACKLE || castIron || tube;
     bool rock = kind==KIND_ROCK;
@@ -207,6 +207,61 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
             slope+=flakes.slope*2.45;
         }
         if(tube) { rough=.937; f0=.009; }
+        // A tube sheet has a dark mill-scale core and a much rougher
+        // bloom around the three forged rims. Its UVs are metres in
+        // that sheet's own frame, while water stains run straight down.
+        float bay = smoothstep(137.,142.,P.z)*(1.-smoothstep(149.,154.,P.z)) *
+                    (1.-smoothstep(13.,17.,abs(P.x)));
+        if(bay>0. && (iron || fringe || deck)) {
+            float strand=P.x+P.z*.59;
+            float leak=fbm2(vec2(strand*7.1+coarse*.65+.19*chip,.72*P.y),3);
+            float tooth=smoothstep(.26,.82,.60*chipMask+.42*(1.-flakes.cavity)+.24*chip);
+            float trace=smoothstep(.37,.80,.68*leak+.18*runoff+.23*tooth);
+            float mineral=clamp(.45+3.7*pore+2.12*pit,.30,1.24);
+            float cavity=clamp(flakes.cavity*oxidation.cavity,.36,1.);
+            vec3 oxideSkin=mix(vec3(.046,.014,.006),vec3(.157,.057,.018),
+                                smoothstep(.30,.80,trace*.40+tooth*.58+.12*coarse))*mineral;
+            vec3 coal=mix(vec3(.007,.008,.009),vec3(.046,.036,.026),.67*coarse+.30*chipMask);
+            vec3 corrosion=mix(coal,oxideSkin,smoothstep(.31,.85,.40*trace+.28*coarse+.39*tooth));
+            float blend=.43;
+            if(kind==KIND_FURNACE) {
+                vec2 d=vec2(vUv.x-clamp(round(vUv.x/1.25),-1.,1.)*1.25,vUv.y-.30);
+                float door=length(d*vec2(1.05,.96));
+                float lip=min(abs(door-.57),abs(length(vUv)-2.21));
+                float stain=exp(-lip*8.);
+                float joint=exp(-lip*22.);
+                float plume=exp(-abs(abs(d.x)-.41)*8.)*smoothstep(-1.89,-.50,d.y)*
+                            (1.-smoothstep(-.48,-.05,d.y));
+                float coarseScale=fbm2(vec2(P.x*1.91+P.z*1.21+.09*tooth,P.y*1.21),3);
+                float age=.33*trace+.21*tooth+.21*coarse+.17*stain+.19*plume+.42*coarseScale;
+                corrosion=mix(coal*mineral,oxideSkin,smoothstep(.29,.71,age));
+                corrosion*=1.-.44*joint;
+                corrosion*=.74+.53*smoothstep(-2.2,1.48,vUv.y);
+                corrosion*=vec3(1.03,.92,.81)*(.69+.67*tooth);
+                blend=.89;
+                bump+=close*(.007*stain*tooth-.0039*joint);
+                rough=clamp(.853+.12*tooth-.20*stain,.5,.978);
+                f0=.017+.013*stain;
+            } else if(fringe) {
+                corrosion=mix(oxideSkin,vec3(.042,.018,.008),.24+.32*chip);
+                blend=.74;
+            } else if(kind==KIND_SHACKLE || tube) {
+                corrosion*=.63;
+                blend=.42;
+            } else if(deck) {
+                blend=.26;
+            }
+            base=mix(base,corrosion,bay*blend)*mix(1.,.62+.45*cavity,bay);
+            slope+=flakes.slope*(2.75*bay*close);
+            if(kind==KIND_FURNACE) {
+                // Break up the cast surface at a scale finer than the rim,
+                // without the stamped plate pattern from the intact decks.
+                float pores=fbm2(P.xy*vec2(35.,43.)+vec2(P.z*30.,P.z*13.),2);
+                base*=.39+.97*pores+.27*trace;
+                bump+=.008*close*(pores-.5);
+            }
+            bump+=bay*close*(.006*tooth+.0037*trace);
+        }
         if(!fringe && aperture<.98) {
             SamplePBR grit=readSurvey(P,n,2.,.67,dx,dy);
             float gritL = dot(grit.base,vec3(.25,.58,.17));

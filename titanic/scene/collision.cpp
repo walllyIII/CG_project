@@ -5,6 +5,7 @@
 #include "scene/deformation.hpp"
 #include "scene/hull.hpp"
 #include "scene/stern.hpp"
+#include "scene/break_plant.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -148,6 +149,12 @@ inline Sd takeMax(Sd best, const Sd& candidate) {
 
 Sd hullSd(const glm::vec3& p) {
     Sd best = hullBodySd(p);
+    // Analytic proxies share the barrel axes and bent walkway with the mesh.
+    // Keep even distant rays conservative as the pipe projects past z=145.
+    if (p.z>131.f && p.y<24.f) {
+        const auto plant=break_plant::contact(p);
+        best=takeMax(best,Sd{plant.inside,plant.normal});
+    }
     const float s = p.z - kZ0;
 
     // --- forecastle break bulkhead at s = 34 (the 2.4 m step down to the well deck) --
@@ -412,6 +419,11 @@ void selfTest() {
     logger::info("[collision] self-test done: %d passed, %d failed", passed, failed);
 }
 
+float sedimentAt(float x,float z) {
+    const float raw=deformation::heightAt(x,z);
+    return std::max(raw,break_plant::siltTop(x,z,raw-.23f));
+}
+
 void debugOnce() {
     if (g_checked) return;
     g_checked = true;
@@ -426,7 +438,7 @@ void debugOnce() {
 // public API
 // ===========================================================================
 float groundHeight(float x, float z) {
-    const float sediment = deformation::heightAt(x, z);
+    const float sediment = sedimentAt(x,z);
     float wreck = walkTopAt(x, z);
     if (sternCollisionEnabled()) {
         const float sternTop = stern::solidTop(x, z);
@@ -446,7 +458,7 @@ bool resolveCapsule(glm::vec3& position, glm::vec3& velocity, float radius, floa
     // --- 1) keep the feet on top of the sediment (deformation included) ------------
     // Skipped inside a carved room: the sediment surface is outside the hull there.
     if (!pointCarved(position)) {
-        const float sediment = deformation::heightAt(position.x, position.z);
+        const float sediment = sedimentAt(position.x, position.z);
         if (position.y < sediment) {
             position.y = sediment;
             if (velocity.y < 0.0f) velocity.y = 0.0f;
@@ -551,7 +563,7 @@ bool resolveCapsule(glm::vec3& position, glm::vec3& velocity, float radius, floa
 
     // --- 4) final sediment clamp (the push-out may have moved us sideways) ---------
     if (!pointCarved(position)) {
-        const float sediment = deformation::heightAt(position.x, position.z);
+        const float sediment = sedimentAt(position.x, position.z);
         if (position.y < sediment) {
             position.y = sediment;
             if (velocity.y < 0.0f) velocity.y = 0.0f;
@@ -629,21 +641,21 @@ float raycast(const glm::vec3& origin, const glm::vec3& dir, float maxDist, glm:
         float t = 0.0f;
         for (int i = 0; i < 512; ++i) {
             const glm::vec3 p = origin + d * t;
-            const float gap = p.y - deformation::heightAt(p.x, p.z);
+            const float gap = p.y - sedimentAt(p.x, p.z);
             if (gap <= 0.0f) {
                 float lo = prev, hi = t;
                 for (int b = 0; b < 14; ++b) {
                     const float mid = 0.5f * (lo + hi);
                     const glm::vec3 q = origin + d * mid;
-                    if (q.y - deformation::heightAt(q.x, q.z) <= 0.0f) hi = mid; else lo = mid;
+                    if (q.y - sedimentAt(q.x, q.z) <= 0.0f) hi = mid; else lo = mid;
                 }
                 tGround = hi;
                 const glm::vec3 q = origin + d * tGround;
                 const float e = 0.25f;
-                const float hl = deformation::heightAt(q.x - e, q.z);
-                const float hr = deformation::heightAt(q.x + e, q.z);
-                const float hd = deformation::heightAt(q.x, q.z - e);
-                const float hu = deformation::heightAt(q.x, q.z + e);
+                const float hl = sedimentAt(q.x - e, q.z);
+                const float hr = sedimentAt(q.x + e, q.z);
+                const float hd = sedimentAt(q.x, q.z - e);
+                const float hu = sedimentAt(q.x, q.z + e);
                 nGround = glm::normalize(glm::vec3(hl - hr, 2.0f * e, hd - hu));
                 break;
             }

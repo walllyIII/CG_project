@@ -5,6 +5,7 @@
 #include "engine/noise.hpp"
 #include "engine/timer.hpp"
 #include "scene/collision.hpp"
+#include "scene/break_plant.hpp"
 #include "scene/deformation.hpp"
 #include "scene/fauna.hpp"
 #include "scene/silt_blow.hpp"
@@ -209,7 +210,7 @@ bool App::init() {
     applyView(m_options.view);
     bool tour=false;
     if(interactive && m_freecam && envFlag("TITANIC_FLYBY",tour) && tour)
-        m_surveyShot=isCabinShot(m_viewIndex)?m_viewIndex:1;
+        m_surveyShot=(isCabinShot(m_viewIndex) || m_viewIndex==kFractureShot)?m_viewIndex:1;
     logger::info("app initialised: mode=%d view=%d render=%dx%d", (int)m_options.mode, m_options.view,
                  renderWidth, renderHeight);
     return true;
@@ -314,6 +315,7 @@ float App::probeRange(float maxRange) const {
             continue;
         }
         if (p.y < noise::seabedHeight(p.x, p.z) || hull::shape::insideSolid(p, 0.0f)) return t;
+        if (p.z>144.f && p.z<149.f && p.y<13.f && break_plant::contact(p).inside>=0.f) return t;
     }
     return maxRange;
 }
@@ -348,6 +350,15 @@ void App::updateArgus(float dt, bool snap) {
         const float t = clampf((m_subjectRange - dimNear) / std::max(0.1f, dimEnd - dimNear), 0.0f, 1.0f);
         wantDimmer = 1.0f + (dimFar - 1.0f) * t * t * (3.0f - 2.0f * t);
     }
+    // At the fracture, the overhanging decks shield the tube sheets from
+    // the high lamp. Keep the light sled aft and let the ROV fill the gap.
+    // Blend by position AND aim so turning away restores the usual light plan.
+    const float bay = m_freecam ? glm::smoothstep(144.f,151.f,cam.position.z) *
+        (1.f-glm::smoothstep(157.f,173.f,cam.position.z)) *
+        (1.f-glm::smoothstep(9.f,19.f,std::abs(cam.position.x))) *
+        (1.f-glm::smoothstep(10.f,17.f,cam.position.y)) *
+        glm::smoothstep(.23f,.88f,-viewForward.z) : 0.f;
+    if (m_params.lampAuto) wantDimmer=std::max(wantDimmer,.56f*bay);
     float floor;
     if (m_params.lampAuto && collision::roomFloorAt(cam.position,floor))
         wantDimmer=std::max(wantDimmer,.64f);
@@ -372,6 +383,7 @@ void App::updateArgus(float dt, bool snap) {
     float height = 7.7f, lead = 0.5f;
     envNumber("TITANIC_ARGUSH", height);     // dev: placement experiments
     envNumber("TITANIC_ARGUSLEAD", lead);
+    lead *= 1.f - .76f*bay;
     const glm::vec3 subject = cam.position + viewForward * range;
     const float horizontal = range * std::sqrt(std::max(0.0f, 1.0f - viewForward.y * viewForward.y));
     glm::vec3 wantPosition = cam.position + levelForward * (lead * horizontal);
@@ -379,12 +391,23 @@ void App::updateArgus(float dt, bool snap) {
     const glm::vec3 wantTarget = subject;
 
     using namespace hull::shape;
+    // With a clear view of the bay, fly the sled outside the last
+    // overhang instead of popping up onto the deck when the ROV moves in.
+    if (m_freecam && cam.position.z>144.f && cam.position.z<161.f) {
+        const float w=glm::smoothstep(144.f,148.f,cam.position.z)*
+                      (1.f-glm::smoothstep(12.f,19.f,std::abs(cam.position.x)))*
+                      (1.f-glm::smoothstep(11.f,18.f,cam.position.y))*
+                      (1.f-glm::smoothstep(158.f,161.f,cam.position.z));
+        wantPosition.z=glm::mix(wantPosition.z,std::max(152.8f,wantPosition.z),w);
+    }
     const float station = wantPosition.z - kZ0;
-    if (station > -6.0f && station < kLength + 6.0f) {
+    if (station > -6.0f && station < kLength + 7.5f) {
         const float sc = clampf(station, 0.5f, kLength);
         const float halfBeam = halfWidthAt(sc, wellTop(sc)) + 5.0f;
         if (std::abs(wantPosition.x) < halfBeam) {
-            wantPosition.y = std::max(wantPosition.y, solidTop(sc, wantPosition.x) + 5.0f);
+            const float clearance=std::max(wantPosition.y,solidTop(sc,wantPosition.x)+5.f);
+            const float leave=glm::smoothstep(kLength+6.f,kLength+7.5f,station);
+            wantPosition.y=glm::mix(clearance,wantPosition.y,leave);
         }
     }
     wantPosition.y = std::max(wantPosition.y, noise::seabedHeight(wantPosition.x, wantPosition.z) + 6.0f);
@@ -487,9 +510,12 @@ void App::renderFrame(float time, float dt, bool cameraCut, bool still, bool ove
 void App::fillOsd(OsdData& data, float time) const {
     const Camera cam = activeCamera();
     data.depthMeters = kSeaLevelY - cam.position.y;
-    float insideFloor;
-    const float bed=collision::roomFloorAt(cam.position,insideFloor)
-        ? insideFloor : deformation::heightAt(cam.position.x,cam.position.z);
+    float bed;
+    if (!collision::roomFloorAt(cam.position,bed)) {
+        const float x=cam.position.x,z=cam.position.z;
+        bed=deformation::heightAt(x,z);
+        bed=std::max(bed,break_plant::siltTop(x,z,bed-.23f));
+    }
     data.altitudeMeters = std::max(0.0f,cam.position.y-bed);
     data.headingDeg = std::fmod(cam.yaw * kRadToDeg + 720.0f, 360.0f);
     data.pitchDeg = cam.pitch * kRadToDeg;
@@ -686,11 +712,14 @@ void App::handleHotkeys(bool keyboard) {
         toast("PORTAL %s   Q descends, E ascends",room.name);
         logger::info("ROV: portal %s, centre %.2f %.2f %.2f",room.name,centre.x,centre.y,centre.z);
     }
-    if ((input.pressed(GLFW_KEY_Y) || input.pressed(GLFW_KEY_U)) && m_freecam) {
+    if (m_freecam && (input.pressed(GLFW_KEY_Y) || input.pressed(GLFW_KEY_U) || input.pressed(GLFW_KEY_F10))) {
         const bool cabin=input.pressed(GLFW_KEY_U);
-        const bool sameTour=m_surveyShot!=0 && cabin==isCabinShot(m_surveyShot);
-        m_surveyShot=sameTour ? 0 : (cabin?kCabinFirst:1);
-        if (m_surveyShot) m_viewIndex=cabin?kCabinFirst:19;
+        const bool fracture=input.pressed(GLFW_KEY_F10);
+        const int start=fracture?kFractureShot:(cabin?kCabinFirst:1);
+        const bool sameTour=m_surveyShot==start || (cabin && isCabinShot(m_surveyShot)) ||
+                            (start==1 && m_surveyShot>0 && m_surveyShot<=kSurveyShots);
+        m_surveyShot=sameTour ? 0 : start;
+        if (m_surveyShot) m_viewIndex=start==1?19:start;
         m_surveyElapsed=0.f;
         m_cameraCut=true;
         m_lightSepTarget=kLampsOut;
@@ -915,7 +944,7 @@ void App::drawUi(float dt) {
                 "Space / Ctrl   ascend / descend      suit: E recover, Q scan\n"
                 "Shift          thruster boost   Alt        fine control\n"
                 "ROV: Q / E  down / up   RMB  zoom    wheel  thruster gain\n"
-                "ROV: Y  bow tour   U  cabin tour   I  hatch   J  room    Suit: RMB  jet\n"
+                "ROV: Y  bow   U  cabins   F10  fracture   I  hatch   J  room    Suit: RMB  jet\n"
                 "Suit: hold middle mouse to aim the hand lamp\n"
                 "Z  depth hold    X  level the camera    K  scaling lasers\n"
                 "\n"
@@ -1033,7 +1062,8 @@ void App::runInteractive() {
         if (m_freecam && m_surveyShot) {
             readPilot(false);  // discard accumulated mouse deltas
             const bool cabin=isCabinShot(m_surveyShot);
-            const float duration=cabin?kCabinSeconds:kSurveySeconds;
+            const bool fracture=m_surveyShot==kFractureShot;
+            const float duration=fracture?kFractureSeconds:(cabin?kCabinSeconds:kSurveySeconds);
             if(m_surveyElapsed>=duration) {
                 m_surveyElapsed-=duration;
                 m_surveyShot=nextTourShot(m_surveyShot);
@@ -1041,7 +1071,8 @@ void App::runInteractive() {
             }
             if(cabin) m_viewIndex=m_surveyShot;
             const float t=m_surveyElapsed/duration;
-            const auto pose=cabin ? cabinTourPose(m_surveyShot,t) : bowTourPose(m_surveyShot,t);
+            const auto pose=fracture ? fractureTourPose(t) :
+                            cabin ? cabinTourPose(m_surveyShot,t) : bowTourPose(m_surveyShot,t);
             m_rov.setPose(pose.position,pose.yawDeg,pose.pitchDeg);
             if(!m_timeFrozen && !m_panelVisible) m_surveyElapsed+=dt;
         } else if (m_freecam) {
@@ -1290,7 +1321,8 @@ int App::runRecord() {
 void App::setPathPose(int frame, int totalFrames) {
     const float u = totalFrames > 1 ? (float)frame / (float)(totalFrames - 1) : 0.0f;
     // The benchmark and recorder must see the same pose and light rig.
-    const ViewPose p = isCabinShot(m_pathShot) ? cabinTourPose(m_pathShot, u)
+    const ViewPose p = m_pathShot==kFractureShot ? fractureTourPose(u)
+                     : isCabinShot(m_pathShot) ? cabinTourPose(m_pathShot, u)
                      : m_pathShot >= 1 && m_pathShot <= kSurveyShots ? bowTourPose(m_pathShot, u)
                      : recordPathPose(u);
     if (m_freecam) m_rov.setPose(p.position, p.yawDeg, p.pitchDeg);

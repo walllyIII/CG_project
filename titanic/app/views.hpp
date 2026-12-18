@@ -21,6 +21,11 @@ constexpr int kSurveyShots = 3;
 constexpr int kSurveySeconds = 8;
 ViewPose bowTourPose(int shot, float u);
 
+// The cut end of the bow, a continuous orbit from outside the debris.
+constexpr int kFractureShot = 8;
+constexpr int kFractureSeconds = 12;
+ViewPose fractureTourPose(float u);
+
 // Four interior inspection shots, sharing their numbers with fixed views.
 // These are cuts between rooms, separate from the continuous recovery route.
 constexpr int kCabinFirst = 21;
@@ -28,6 +33,7 @@ constexpr int kCabinLast = 24;
 constexpr int kCabinSeconds = 6;
 constexpr bool isCabinShot(int shot) { return shot>=kCabinFirst && shot<=kCabinLast; }
 constexpr int nextTourShot(int shot) {
+    if (shot==kFractureShot) return kFractureShot;
     return isCabinShot(shot) ? (shot==kCabinLast?kCabinFirst:shot+1) : shot%kSurveyShots+1;
 }
 ViewPose cabinTourPose(int shot, float u);

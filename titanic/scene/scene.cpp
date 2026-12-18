@@ -13,6 +13,7 @@
 #include "scene/deckgear.hpp"
 #include "scene/forecastle.hpp"
 #include "scene/wreckbreak.hpp"
+#include "scene/break_plant.hpp"
 #include "scene/plates.hpp"
 #include "scene/hulltrim.hpp"
 #include "scene/argonaut.hpp"
@@ -43,7 +44,10 @@ void Scene::build() {
     wreck.append(forecastle::build());
     const size_t superstructureTriangles =
         wreck.triangles() - hullTriangles - fittingsTriangles - deckgearTriangles;
-    wreck.append(wreckbreak::build());
+    MeshData fine;
+    wreck.append(wreckbreak::build(&fine));
+    m_fractureFine.upload(fine.vertices,fine.indices,GL_TRIANGLES,2.f);
+    logger::info("fracture close detail: %zu tris",fine.triangles());
     wreck.append(plates::build());
     wreck.append(hulltrim::build());
     wreck.append(debris_field::build());
@@ -106,7 +110,7 @@ void Scene::build() {
     buildBaseItems();
 
     logger::info("base scene: %d triangles (%zu draw items, %zu rooms)", triangleCount(), m_opaque.size(), m_rooms.size());
-    logger::info("  wreck     : %zu tris (shell + decks %zu, fittings %zu, deck gear %zu, superstructure %zu, break %zu)",
+    logger::info("  wreck     : %zu tris (shell + decks %zu, fittings %zu, deck gear %zu, superstructure %zu, other steelwork %zu)",
                  wreck.triangles(), hullTriangles, fittingsTriangles, deckgearTriangles, superstructureTriangles,
                  wreck.triangles() - hullTriangles - fittingsTriangles - deckgearTriangles - superstructureTriangles);
     logger::info("  argus     : %zu tris", argusData.triangles());
@@ -125,6 +129,8 @@ void Scene::buildBaseItems() {
         if (mesh && mesh->valid()) m_baseItems.push_back(DrawItem{mesh, glm::mat4(1.0f), material, castShadow});
     };
     add(&m_wreck, material_id::kCorrosion, true);
+    m_fractureFineItem=int(m_baseItems.size());
+    m_baseItems.push_back({nullptr,glm::mat4(1.f),material_id::kCorrosion,true});
     add(&m_rusticles, material_id::kCorrosion, true);
     add(&m_debris, material_id::kCorrosion, true);
     for (auto& mesh : m_roomMeshes) {
@@ -159,6 +165,8 @@ void Scene::destroy() {
     m_pickupMeshes.clear();
     m_pickupInfo.clear();
     m_wreck.destroy();
+    m_fractureFine.destroy();
+    m_fractureFineItem=-1;
     m_rusticles.destroy();
     m_debris.destroy();
     m_argus.destroy();
@@ -200,6 +208,11 @@ void Scene::setGearVisible(bool visible) {
 }
 
 void Scene::update(const glm::vec3& focus) {
+    if (m_fractureFineItem>=0 && m_fractureFine.valid()) {
+        const size_t i=size_t(m_fractureFineItem);
+        const bool visible=break_plant::visibleDetail(focus,m_baseItems[i].mesh!=nullptr);
+        m_opaque[i].mesh=m_baseItems[i].mesh=visible?&m_fractureFine:nullptr;
+    }
     seabed_chunks::update(focus);
     if (seabed_chunks::revision() != m_chunkRevision) {
         m_chunkRevision = seabed_chunks::revision();
