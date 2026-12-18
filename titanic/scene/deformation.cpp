@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
+#include <filesystem>
 #include <sstream>
 #include <string>
 
@@ -28,7 +29,7 @@ int texelOfZ(float z) { return (int)std::floor((z - kMinZ) / kTexelWorld); }
 float smooth(float t) { return t * t * (3.0f - 2.0f * t); }
 
 std::string readTextFile(const std::string& path) {
-    std::ifstream in(path, std::ios::binary);
+    std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
     if (!in) return std::string();
     std::ostringstream ss;
     ss << in.rdbuf();

@@ -31,6 +31,12 @@ To distribute a Windows build with its textures, run **.\titanic\tools\package.p
 
 Open `07_StandOff.cmd` or launch `titanic.exe --view 27` for the 20-second ROV loop. The camera stays 45 m from the stem head with a 24° vertical field of view. The floodlight carrier holds position near the bow. Press **G** to compare the lighting, **P** to pause, and **F4** to toggle the loop. The original view 0 remains on the descent path. See [capture and benchmark commands](titanic/FREE_BOW.md).
 
+For Windows, extract the game to a writable directory. UTF-8 names are supported for assets, shaders, logs, F12 screenshots and command-line output. Press **F12** to save a PNG next to the executable in the screenshots folder. To test the packaged build in a fresh directory with non-ASCII characters, spaces and punctuation, run the following command in PowerShell. Add `-WithVideo` if FFmpeg and FFprobe are on PATH to check two recordings in the same directory.
+
+```powershell
+.\titanic\tools\verify_paths.ps1 -Zip .\build\dist\TitanicROV.zip
+```
+
 In the diving suit, use **WASD** and the mouse to explore, **Space** to swim up and **Left Ctrl** to descend. Press **Q** to display a bearing, hold the **right mouse button** to clear silt and press **E** to recover an exposed item within reach. In the normal suit, **I** requests or cancels a refit at ARGONAUT. Swim within 6 m to replace the scrubber and battery. **L** switches the work lights. Either resource running out starts a ten-second emergency reserve. Press **Enter** after a failed dive to restart. **F1** opens the settings panel. **V** toggles volumetric scattering and **H** toggles shadows.
 
 Collision uses simplified hull and furniture bounds. Some decorative objects are permeable. The Titanic prototype has no persistent save. The original game’s controls and save system below apply to `wrecklight.exe`.

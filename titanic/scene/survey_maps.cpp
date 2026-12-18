@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <memory>
 #include <string>
+#define STBI_WINDOWS_UTF8
 #define STBI_ONLY_JPEG
 #define STBI_MAX_DIMENSIONS 4096
 #define STB_IMAGE_IMPLEMENTATION
@@ -45,8 +46,8 @@ GLuint makeLayers(GLenum format) {
 void MaterialLibrary::loadSurveyMaps() {
     const char* flag = std::getenv("TITANIC_MAPS");
     if (flag && std::string(flag)=="0") return;
-    const char* custom=std::getenv("TITANIC_ASSETS");
-    const std::string root=(custom && *custom) ? std::string(custom) : paths::join(paths::exeDir(),"assets\\salvage");
+    const auto custom=paths::fromEnv(L"TITANIC_ASSETS");
+    const auto root=custom.empty() ? paths::join(paths::exeDir(),"assets\\salvage") : custom;
     m_surface = makeLayers(GL_SRGB8_ALPHA8);
     m_relief = makeLayers(GL_RGBA8);
     std::vector<unsigned char> color(kSize*kSize*4), detail(kSize*kSize*4);

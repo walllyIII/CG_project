@@ -1,5 +1,6 @@
 #include "engine/log.hpp"
 #include <cstdio>
+#include <filesystem>
 #include <cstdarg>
 #include <mutex>
 
@@ -24,7 +25,8 @@ namespace logger {
 void init(const std::string& filePath) {
     std::lock_guard<std::mutex> lock(g_mutex);
     if (g_file) std::fclose(g_file);
-    g_file = std::fopen(filePath.c_str(), "w");
+    g_file = _wfopen(std::filesystem::u8path(filePath).c_str(), L"w");
+    if (!g_file) std::fprintf(stderr, "Cannot write log %s\n",filePath.c_str());
 }
 void shutdown() {
     std::lock_guard<std::mutex> lock(g_mutex);

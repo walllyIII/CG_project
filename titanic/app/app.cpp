@@ -25,6 +25,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <fstream>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -43,11 +44,7 @@ std::string parentDirOf(const std::string& path) {
 }
 
 bool writePngFile(const std::string& path, int width, int height, const std::vector<uint8_t>& rgba) {
-    const int wideLen = MultiByteToWideChar(CP_ACP, 0, path.c_str(), -1, nullptr, 0);
-    if(wideLen<=0) return false;
-    std::wstring widePath((size_t)wideLen, L'\0');
-    MultiByteToWideChar(CP_ACP, 0, path.c_str(), -1, widePath.data(), wideLen);
-    FILE* file = _wfopen(widePath.c_str(), L"wb");
+    FILE* file = _wfopen(std::filesystem::u8path(path).c_str(), L"wb");
     if (!file) {
         logger::error("cannot open PNG for writing: %s", path.c_str());
         return false;
@@ -56,8 +53,8 @@ bool writePngFile(const std::string& path, int width, int height, const std::vec
         std::fwrite(data, 1, (size_t)size, (FILE*)context);
     };
     const int ok = stbi_write_png_to_func(writeFunc, file, width, height, 4, rgba.data(), width * 4);
-    std::fclose(file);
-    return ok != 0;
+    const bool wrote = !std::ferror(file);
+    return std::fclose(file)==0 && wrote && ok!=0;
 }
 
 double percentile(const std::vector<double>& sorted, double p) {
@@ -1093,12 +1090,22 @@ void App::saveScreenshot() {
     std::vector<uint8_t> pixels;
     m_renderer.captureRGBA8(pixels);
     const std::string dir = paths::join(paths::exeDir(), "screenshots");
-    paths::ensureDir(dir);
+    if(!paths::ensureDir(dir)) {
+        toast("CANNOT CREATE SCREENSHOT DIRECTORY");
+        return;
+    }
     char name[96];
     const std::time_t now = std::time(nullptr);
     std::strftime(name, sizeof(name), "titanic_%Y%m%d_%H%M%S.png", std::localtime(&now));
-    const std::string path = paths::join(dir, name);
+    const std::string stem=std::filesystem::path(name).stem().string();
+    std::string path=paths::join(dir,name);
+    std::error_code error;
+    for (int i=1;std::filesystem::exists(std::filesystem::u8path(path),error);++i) {
+        std::snprintf(name,sizeof(name),"%s_%d.png",stem.c_str(),i);
+        path=paths::join(dir,name);
+    }
     if (writePngFile(path, m_renderer.width(), m_renderer.height(), pixels)) {
+        logger::info("screenshot saved: screenshots/%s", name);
         toast("SCREENSHOT SAVED: screenshots/%s", name);
     } else {
         toast("SCREENSHOT FAILED");
@@ -1403,6 +1410,8 @@ void App::runInteractive() {
         }
         m_window->swapBuffers();
         if(smokeFrames>0 && ++framesDone>=smokeFrames) {
+            bool screenshot=false;
+            if(envFlag("TITANIC_SMOKE_SCREENSHOT",screenshot) && screenshot) saveScreenshot();
             checkGLError("smoke",framesDone,"interactive");
             const auto cam=activeCamera();
             logger::info("interactive smoke OK: %d frames, freecam=%d hud=%d survey shot=%d position=(%.3f,%.3f,%.3f)",
@@ -1567,24 +1576,39 @@ int App::runRecord() {
         updateArgus(dt, false);
         renderFrame((float)i * dt, dt, false, false, true);
         m_renderer.captureRGBA8(pixels);
-        char file[1024];
-        std::snprintf(file, sizeof(file), "%s/frame_%05d.png", m_options.outputPath.c_str(), i);
+        char name[32];
+        std::snprintf(name, sizeof(name), "frame_%05d.png", i);
+        const auto file=paths::join(m_options.outputPath,name);
         if (!writePngFile(file, m_renderer.width(), m_renderer.height(), pixels)) {
-            logger::error("record failed at frame %d (%s)", i, file);
+            logger::error("record failed at frame %d (%s)", i, file.c_str());
             return 1;
         }
         if (i % 60 == 0) logger::info("record: %d / %d", i, totalFrames);
     }
 
-    const std::string pattern = paths::join(m_options.outputPath, "frame_%05d.png");
     const std::string mp4 = paths::join(m_options.outputPath, "titanic_teaser.mp4");
-    const std::string command = "ffmpeg -y -hide_banner -loglevel error -framerate " + std::to_string(m_options.fps) +
-                                " -i \"" + pattern + "\" -c:v libx264 -preset medium -crf 17 -pix_fmt yuv420p \"" +
-                                mp4 + "\"";
-    logger::info("ffmpeg: %s", command.c_str());
-    const int rc = std::system(command.c_str());
+    // Use the output folder as the child's working directory. The FFmpeg
+    // sequence parser never sees '%' in a folder name. The explicit frame
+    // count keeps a shorter second take from including stale frames.
+    const auto dir=std::filesystem::u8path(m_options.outputPath);
+    std::wstring args=L"ffmpeg.exe -y -hide_banner -loglevel error -framerate " +
+        std::to_wstring(m_options.fps) + L" -i frame_%05d.png -frames:v " +
+        std::to_wstring(totalFrames) +
+        L" -c:v libx264 -preset medium -crf 17 -pix_fmt yuv420p titanic_teaser.mp4";
+    logger::info("ffmpeg: %d frames at %d fps -> %s", totalFrames, m_options.fps, mp4.c_str());
+    STARTUPINFOW startup{};
+    startup.cb=sizeof(startup);
+    PROCESS_INFORMATION child{};
+    DWORD rc=1;
+    if (CreateProcessW(nullptr,args.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,
+                       nullptr,dir.c_str(),&startup,&child)) {
+        if (WaitForSingleObject(child.hProcess,INFINITE)==WAIT_OBJECT_0)
+            GetExitCodeProcess(child.hProcess,&rc);
+        CloseHandle(child.hThread);
+        CloseHandle(child.hProcess);
+    } else rc=GetLastError();
     if (rc == 0) logger::info("record OK: %s", mp4.c_str());
-    else logger::warn("ffmpeg encode failed (exit %d); PNG sequence left in %s", rc, m_options.outputPath.c_str());
+    else logger::warn("ffmpeg encode failed (exit %lu), PNG sequence left in %s", rc, m_options.outputPath.c_str());
     return 0;
 }
 
@@ -1646,7 +1670,7 @@ int App::runBenchmark() {
 
     const std::string parent = parentDirOf(m_options.outputPath);
     if (!parent.empty()) paths::ensureDir(parent);
-    std::ofstream csv(m_options.outputPath, std::ios::out | std::ios::trunc);
+    std::ofstream csv(std::filesystem::u8path(m_options.outputPath), std::ios::out | std::ios::trunc);
     if (!csv) {
         logger::error("cannot write benchmark csv: %s", m_options.outputPath.c_str());
         return 1;

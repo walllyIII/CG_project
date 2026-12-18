@@ -4,6 +4,7 @@
 
 #include <cstdio>
 #include <fstream>
+#include <filesystem>
 #include <sstream>
 #include <vector>
 
@@ -12,7 +13,7 @@ Shader::~Shader() { destroy(); }
 namespace {
 
 std::string readRawFile(const std::string& path) {
-    std::ifstream in(path, std::ios::binary);
+    std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
     if (!in) return std::string();
     std::ostringstream ss;
     ss << in.rdbuf();
