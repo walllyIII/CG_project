@@ -11,8 +11,8 @@
 // carries the floodlights that light the site.
 //
 // Built in LOCAL space: origin at the centre of the 3.0 m pressure sphere, +Y up,
-// -Z forward (the nose points at the wreck, i.e. the vehicle hangs above the site
-// and looks down at it).  The scene places this mesh at the Argus light position:
+// -Z forward. The independently aimed lamp bank hangs above the site.
+// The scene places this mesh at the Argus light position:
 // the Argus spot light sits exactly at the LOCAL ORIGIN, so the visible lamp heads
 // and viewports live on the -Z / -Y side of the vehicle.
 //
@@ -34,7 +34,7 @@
 //   * the umbilical: strain-relieved cable curving up and aft ~20 m into the dark.
 //
 // Every face is emitted with geo::quadFacing / geo::triFacing so normals point
-// outward.  Vertex kinds: kSteel for machinery, kVoid for glass / dark openings.
+// outward. The final assembly assigns the active vessel its own paint materials.
 // =============================================================================
 namespace argonaut {
 namespace {
@@ -182,14 +182,14 @@ void buildPressureSphere(MeshData& m) {
     profile.push_back(glm::vec2(0.40f, -1.335f));
     profile.push_back(glm::vec2(0.40f, cutY));      // lock-ring skirt outer wall
     profile.push_back(glm::vec2(cutR, cutY));       // flat annular bottom face (normal down)
-    const int sphereSteps = 15;
+    const int sphereSteps = 34;
     for (int i = 1; i <= sphereSteps; ++i) {
         const float a = cutTheta + (84.0f * kDeg - cutTheta) * (float)i / (float)sphereSteps;
         profile.push_back(glm::vec2(kSphereR * std::cos(a), kSphereR * std::sin(a)));
     }
     profile.push_back(glm::vec2(0.10f, 1.4967f));
     lathe(m, frameY(glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f)),
-          profile, 24, kWearBody, true);
+          profile, 64, kWearBody, true);
 
     // Welded seams: equatorial girth seam plus two latitude seams.
     addTorus(m, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f), kSphereR, 0.020f, 40, 5, kWearClean);
@@ -429,8 +429,7 @@ void addThrusterDuct(MeshData& m, const glm::vec3& centre, const glm::vec3& axis
     const glm::vec3 a = unitOr(axis);
     const Frame duct = frameY(centre - a * 0.10f, a, tiltSign >= 0.0f ? glm::vec3(1.0f, 0.0f, 0.0f)
                                                                     : glm::vec3(0.0f, 0.0f, 1.0f));
-    m.kind = surface_kind::kSteel;
-
+    m.kind=surface_kind::kSubTrim;
     // shroud: a thick band with rounded lips
     lathe(m, duct,
           {glm::vec2(0.335f, 0.0f), glm::vec2(0.400f, 0.0f), glm::vec2(0.400f, 0.20f),
@@ -440,6 +439,7 @@ void addThrusterDuct(MeshData& m, const glm::vec3& centre, const glm::vec3& axis
     addTorus(m, centre + a * 0.10f, a, 0.355f, 0.040f, 20, 5, kWearBody);
     addTorus(m, centre - a * 0.10f, a, 0.355f, 0.040f, 20, 5, kWearBody);
 
+    m.kind=surface_kind::kSteel;
     // three-bladed rotor on a hub
     const glm::vec3 hubCentre = centre - a * 0.01f;
     lathe(m, frameY(hubCentre - a * 0.05f, a, glm::vec3(1.0f, 0.0f, 0.0f)),
@@ -735,6 +735,12 @@ MeshData build() {
     m.indices.reserve(72000);
 
     buildPressureSphere(m);
+    for(auto& v:m.vertices) if(v.kind==surface_kind::kSteel && v.wear==kWearBody)
+    {
+        v.kind=surface_kind::kSubHull;
+        if(v.position.y>-1.179f && v.position.y<1.496f)
+            v.normal=unitOr(v.position);
+    }
     buildViewports(m);
     buildConningTower(m);
     buildLampRig(m);
@@ -742,6 +748,31 @@ MeshData build() {
     buildSkids(m);
     for (int side = -1; side <= 1; side += 2) addManipulatorArm(m, side);
     buildUmbilical(m);
+
+    // Guard rails and independently visible port and starboard beacons.
+    for(float side:{-1.f,1.f}) {
+        m.kind=surface_kind::kSubTrim;
+        tube(m,{{side*1.04f,-.51f,-.98f},{1.335f*side,-.522f,-1.222f},
+                {1.354f*side,-.895f,-1.27f}},.031f,8,kWearBody);
+        tube(m,{{side*.87f,-1.8f,.02f},{side*.87f,-1.81f,-.67f},
+                {side*.714f,-1.69f,-1.13f},{side*.505f,-1.52f,-1.18f}},
+             .025f,8,kWearClean);
+        const glm::vec3 p{side*1.136f,.90f,-.61f};
+        const glm::vec3 dir=unitOr(p);
+        m.kind=surface_kind::kSubFrame;
+        cylinder(m,dir*1.476f,dir*1.598f,.082f,.070f,14,kWearBracket,true);
+        m.kind=surface_kind::kSubLens;
+        cylinder(m,dir*1.598f,dir*1.686f,.058f,.047f,14,kWearClean,true);
+        m.kind=surface_kind::kSubFrame;
+        cylinder(m,dir*1.687f,dir*1.698f,.052f,.044f,14,kWearBracket,true);
+        m.kind=surface_kind::kSubTrim;
+        const glm::vec3 pillar{side*1.255f,-.52f,.98f};
+        tube(m,{pillar,pillar+glm::vec3(.14f*side,.31f,0),
+                pillar+glm::vec3(.14f*side,.48f,-1.98f),pillar+glm::vec3(0,0,-1.96f)},
+             .024f,7,kWearClean);
+    }
+    for(auto& v:m.vertices) if(v.kind==surface_kind::kSteel || v.kind==surface_kind::kDeck)
+        v.kind=surface_kind::kSubFrame;
 
     return m;
 }

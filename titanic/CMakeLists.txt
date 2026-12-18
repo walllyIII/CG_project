@@ -63,11 +63,13 @@ add_custom_command(TARGET titanic POST_BUILD
     COMMENT "Staging shaders and CC0 maps for offline exploration")
 
 if(BUILD_TESTING)
-    add_executable(bow_survey tests/bow_survey.cpp app/rov.cpp app/views.cpp
+    add_executable(bow_survey tests/bow_survey.cpp app/rov.cpp app/views.cpp app/ads.cpp app/manifest.cpp
         engine/log.cpp engine/noise.cpp
         scene/hull.cpp scene/hulltrim.cpp scene/bow_openings.cpp scene/anchors.cpp scene/bow_gear.cpp
         scene/bow_weather.cpp scene/railings.cpp scene/rusticles.cpp scene/wreckbreak.cpp scene/break_plant.cpp scene/plates.cpp
-        scene/collision.cpp scene/stern.cpp scene/interior_boiler.cpp scene/interior_cargo.cpp
+        scene/collision.cpp scene/case_collision.cpp scene/case_props.cpp scene/interior_b64.cpp
+        scene/ads_gear.cpp scene/argonaut.cpp scene/artifacts.cpp
+        scene/superstructure.cpp scene/stern.cpp scene/interior_boiler.cpp scene/interior_cargo.cpp
         scene/interior_marconi.cpp scene/interior_stairs.cpp)
     target_include_directories(bow_survey PRIVATE ${TITANIC_DIR}
         ${TITANIC_DIR}/third_party/glad/include ${TITANIC_DIR}/third_party/glm)

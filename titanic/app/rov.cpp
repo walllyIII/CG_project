@@ -4,6 +4,7 @@
 #include "engine/noise.hpp"
 #include "scene/hull.hpp"
 #include "scene/collision.hpp"
+#include "scene/case_collision.hpp"
 #include "scene/break_plant.hpp"
 
 #include <cmath>
@@ -250,8 +251,11 @@ void Rov::applyWorldLimits() {
         m_state.velocity.z = std::max(m_state.velocity.z, 0.0f);
     }
     // The wreck is solid: slide along the plating instead of flying through it.
+    glm::vec3 fixtureBase=m_state.position-glm::vec3(0,.21f,0);
+    const bool fixture=manifest::resolveFixtures(fixtureBase,m_state.velocity,.21f,.42f);
+    if(fixture)m_state.position=fixtureBase+glm::vec3(0,.21f,0);
     const glm::vec3 pushDir = resolveHull(m_state.position);
-    m_state.touchingHull = glm::dot(pushDir, pushDir) > 0.0f;
+    m_state.touchingHull = fixture || glm::dot(pushDir, pushDir) > 0.0f;
     if (m_state.touchingHull) {
         const float into = glm::dot(m_state.velocity, pushDir);
         if (into < 0.0f) m_state.velocity -= pushDir * into;   // kill the inward component

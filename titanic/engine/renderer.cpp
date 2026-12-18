@@ -345,8 +345,13 @@ void Renderer::updateLights(const FrameInput& frame, const RenderParams& params)
         float rise = 0.06f;
         if (frame.rovRig) {
             const float arm = clampf(params.lightSeparation, 0.0f, 1.0f);
-            offset = 0.16f + arm * 0.45f;
-            rise += arm * params.lampRise * 0.50f;
+            // Fold the booms as the camera gets close to the washstand.
+            // Otherwise the parallel cones miss the centre below one metre.
+            float desk=glm::smoothstep(112.4f,114.04f,lens.z)*(1.f-glm::smoothstep(115.88f,117.f,lens.z))*
+                       (1.f-glm::smoothstep(.78f,1.66f,std::abs(lens.y-15.48f)))*
+                       glm::smoothstep(6.5f,7.18f,lens.x)*(1.f-glm::smoothstep(8.01f,9.1f,lens.x));
+            offset = 0.16f + arm * 0.45f*(1.f-.65f*desk);
+            rise += arm * params.lampRise * .50f*(1.f-.79f*desk);
         }
         light.position = lens + right * (side * offset) + up * rise - forward * 0.08f;
         light.direction = hand ? glm::normalize(frame.handLampDir) : forward;
@@ -516,7 +521,7 @@ void Renderer::opaquePass(const Scene& scene, const RenderParams& params, float 
         for (size_t r = 0; r < roomItems.size() && r < rooms.size(); ++r) {
             if ((size_t)roomItems[r] == index) return (int)r;
         }
-        return -1;
+        return scene.caseRoom(index);
     };
 
     const auto& items = scene.opaqueItems();
@@ -562,7 +567,9 @@ void Renderer::opaquePass(const Scene& scene, const RenderParams& params, float 
         s.setMat4("uModel", item.model);
         s.setInt("uSurveyReady", params.surveyOn && scene.materials().surveyColor() != 0 &&
                                  (roomIndex >= 0 || scene.weatherable(itemIndex)));
-        s.setInt("uRoomId", roomIndex >= 0 ? rooms[size_t(roomIndex)].roomId : 0);
+        s.setInt("uMovingCase", scene.movingCase(itemIndex) || item.sourceRoom>=0);
+        s.setFloat("uResidue",item.residue);
+        s.setInt("uRoomId", roomIndex >= 0 ? rooms[size_t(roomIndex)].roomId : std::max(0,item.sourceRoom));
         if (boundMaterial != item.material) {
             const Material& material = scene.materials().get(item.material);
             s.setFloat("uTiling", material.tiling);

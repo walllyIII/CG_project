@@ -261,11 +261,15 @@ void buildVisorAperture(MeshData& m) {
 // ---------------------------------------------------------------------------
 // left arm: armoured suit arm + hand-held floodlight / water-jet tool
 // ---------------------------------------------------------------------------
+constexpr glm::vec3 rigOffset(-.212f,-.184f,.030f);
+constexpr glm::vec3 leftElbow(-.300f,-.300f,-.480f);
+constexpr glm::vec3 leftWrist(-.200f,-.120f,-.680f);
+glm::vec3 toolDirection(){return unitOr({.120f,.095f,-1.f});}
+glm::vec3 toolGrip(){return leftWrist+unitOr(leftWrist-leftElbow)*.055f-glm::vec3(0,.010f,0);}
 void buildLeftArmGeometry(MeshData& m) {
     m.kind = surface_kind::kSuit;   // dark exosuit shell
     const glm::vec3 shoulder(-0.330f, -0.500f, -0.260f);
-    const glm::vec3 elbow(-0.300f, -0.300f, -0.480f);
-    const glm::vec3 wrist(-0.200f, -0.120f, -0.680f);
+    const glm::vec3 elbow=leftElbow, wrist=leftWrist;
     const glm::vec3 armDir = unitOr(elbow - shoulder);
     const glm::vec3 foreDir = unitOr(wrist - elbow);
 
@@ -300,8 +304,7 @@ void buildLeftArmGeometry(MeshData& m) {
          {0.014f, 0.014f, 0.014f, 0.013f, 0.012f}, 5, kWearDark, true, false);
 
     // --- hand-held tool ------------------------------------------------------
-    const glm::vec3 toolDir = unitOr(glm::vec3(0.120f, 0.095f, -1.0f));
-    const glm::vec3 grip = wrist + foreDir * 0.055f + glm::vec3(0.0f, -0.010f, 0.0f);
+    const glm::vec3 toolDir=toolDirection(), grip=toolGrip();
     const glm::vec3 toolUp = unitOr(glm::vec3(0.0f, 1.0f, 0.0f) - toolDir * toolDir.y);
     const Frame tool = frameY(grip, toolDir, toolUp);
     m.kind = surface_kind::kSuit;
@@ -355,9 +358,7 @@ void buildRightArmGeometry(MeshData& m) {
     m.kind = surface_kind::kSuit;   // dark exosuit shell
     const glm::vec3 shoulder(0.330f, -0.500f, -0.260f);
     const glm::vec3 elbow(0.300f, -0.300f, -0.480f);
-    const glm::vec3 wrist(0.200f, -0.120f, -0.680f);
     const glm::vec3 armDir = unitOr(elbow - shoulder);
-    const glm::vec3 foreDir = unitOr(wrist - elbow);
 
     // shoulder + upper arm
     {
@@ -371,47 +372,8 @@ void buildRightArmGeometry(MeshData& m) {
                   0.42f);
     addTorus(m, glm::mix(shoulder, elbow, 0.55f), armDir, 0.063f, 0.010f, 10, 3, 0.35f);
     addTorus(m, elbow, armDir, 0.057f, 0.018f, 12, 4, 0.38f);
-    // forearm (lighter than the tool arm)
-    armourSegment(m, elbow + foreDir * 0.02f, wrist, 0.070f, 0.060f, glm::vec3(1.0f, 0.0f, 0.0f), 4, 12,
-                  0.42f);
-    for (int i = 0; i < 2; ++i) {
-        const float t = 0.28f + 0.30f * (float)i;
-        addTorus(m, glm::mix(elbow, wrist, t), foreDir, 0.068f - 0.005f * (float)i, 0.009f, 12, 3, 0.36f);
-    }
-    addTorus(m, wrist, foreDir, 0.060f, 0.014f, 12, 4, 0.38f);
-    actuator(m, glm::mix(shoulder, elbow, 0.62f) + glm::vec3(0.052f, 0.012f, 0.030f),
-             glm::mix(elbow, wrist, 0.40f) + glm::vec3(0.048f, 0.010f, 0.030f), 0.028f, 0.013f, kWearTool);
-    tube(m, {shoulder + glm::vec3(0.05f, 0.03f, 0.02f), glm::mix(shoulder, elbow, 0.6f) + glm::vec3(0.072f, 0.02f, 0.025f),
-             elbow + glm::vec3(0.072f, 0.02f, 0.02f), wrist + glm::vec3(0.055f, 0.02f, 0.02f)},
-         {0.013f, 0.013f, 0.013f, 0.012f}, 5, kWearDark, true, false);
-
-    // --- three-finger claw ---------------------------------------------------
-    const glm::vec3 clawDir = unitOr(glm::vec3(-0.105f, 0.135f, -1.0f));
-    const glm::vec3 palm = wrist + clawDir * 0.045f;
-    const Frame claw = frameY(palm, clawDir, glm::vec3(0.0f, 1.0f, 0.0f));
-    // wrist joint + palm block
-    cylinder(m, wrist - foreDir * 0.020f, wrist + foreDir * 0.030f, 0.062f, 0.058f, 10, kWearShell, true);
-    plate(m, claw, glm::vec3(0.0f, 0.012f, 0.0f), glm::vec3(0.055f, 0.035f, 0.050f), kWearShell);
-    addTorus(m, palm + clawDir * 0.050f, clawDir, 0.062f, 0.013f, 12, 4, kWearTool);
-    // three fingers, evenly spaced, open in the rest pose
-    m.kind = surface_kind::kSuitAmber;   // painted knuckles / pads
-    for (int i = 0; i < 3; ++i) {
-        const float a = kTwoPi * (float)i / 3.0f + 1.05f;
-        const glm::vec3 radial = claw.x * std::cos(a) + claw.y * std::sin(a);
-        const glm::vec3 knuckle = palm + clawDir * 0.055f + radial * 0.050f;
-        const glm::vec3 mid = knuckle + clawDir * 0.085f + radial * 0.022f;
-        const glm::vec3 tip = mid + clawDir * 0.060f - radial * 0.020f;
-        cylinder(m, knuckle - radial * 0.012f, knuckle + radial * 0.012f, 0.020f, 0.020f, 8, kWearTool, true);
-        tube(m, {knuckle, mid, tip}, {0.019f, 0.015f, 0.010f}, 7, kWearShell, true, true);
-        addTorus(m, mid, unitOr(tip - knuckle), 0.016f, 0.006f, 8, 3, kWearTool);
-        // fingertip pad
-        plate(m, frameY(tip, unitOr(tip - mid), radial), glm::vec3(0.0f, 0.006f, 0.0f),
-              glm::vec3(0.012f, 0.008f, 0.016f), kWearDark);
-    }
-    // small hook/basket lug under the claw
-    m.kind = surface_kind::kSuitAmber;
-    tube(m, {palm + clawDir * 0.02f + glm::vec3(0.0f, -0.045f, 0.0f),
-             palm + clawDir * 0.08f + glm::vec3(0.0f, -0.040f, 0.0f)}, 0.010f, 5, kWearTool, true, false);
+    geo::blob(m,elbow,{.069f,.069f,.069f},.015f,108u,9,15,kWearTool);
+    tube(m,{shoulder+glm::vec3(.04f,.022f,0),elbow+glm::vec3(.062f,.02f,0)},.012f,6,kWearDark,true);
 }
 
 }  // namespace
@@ -423,6 +385,9 @@ MeshData buildHelmetFrame() {
     return m;
 }
 
+glm::vec3 nozzle() {
+    return toolGrip()+toolDirection()*.230f-glm::vec3(0,.050f,0)+rigOffset;
+}
 MeshData buildLeftArm() {
     MeshData m;
     m.kind = surface_kind::kSteel;
@@ -430,19 +395,83 @@ MeshData buildLeftArm() {
     return m;
 }
 
-MeshData buildRightArm() {
-    MeshData m;
-    m.kind = surface_kind::kSteel;
-    buildRightArmGeometry(m);
-    return m;
+// Local +Y points down the hydraulic shaft. All collars have constant
+// radius and the fingers pivot at the pins rather than scaling shut.
+std::array<MeshData,JointCount> manipulator() {
+    std::array<MeshData,JointCount> parts;
+    using V=glm::vec3;
+    const V y(0,1,0);
+    for(int i=0;i<3;++i){
+        auto& p=parts[size_t(i)];
+        float radius=.069f-.012f*i;
+        p.kind=surface_kind::kSuit;
+        geo::lathe(p,Frame{},{{radius,.0f},{radius,1.f}},16,kWearTool,false);
+        p.kind=i==0?surface_kind::kSuitAmber:surface_kind::kSuit;
+        for(float k:{.07f,.83f,.94f})
+            cylinder(p,y*k,y*(k+.045f),radius+.005f,radius+.005f,16,kWearShell,true);
+        for(float s:{-1.f,1.f}){
+            V hose{s*radius,0,0};
+            cylinder(p,hose+.109f*y,hose+.83f*y,.007f,.007f,7,kWearDark,true);
+        }
+    }
+    auto& w=parts[Wrist];
+    w.kind=surface_kind::kSuit;
+    geo::blob(w,{0,0,0},{.064f,.064f,.064f},.015f,18u,10,15,kWearTool);
+    geo::lathe(w,Frame{},{{.063f,.012f},{.068f,.04f},{.053f,.065f},{.063f,.083f},{.062f,.101f}},18,kWearShell);
+    w.kind=surface_kind::kSuitAmber;
+    addTorus(w,y*.043f,y,.068f,.0041f,18,6,kWearTool);
+    addTorus(w,y*.085f,y,.064f,.005f,18,6,kWearTool);
+    for(int i=0;i<3;++i){
+        auto& p=parts[Finger0+i];
+        const V zero(0),mid(.029f,.084f,0),tip(.003f,.145f,0);
+        p.kind=surface_kind::kSuit;
+        cylinder(p,{0,0,-.025f},{0,0,.025f},.021f,.021f,12,kWearTool,true);
+        p.kind=surface_kind::kSuitAmber;
+        tube(p,{zero,mid,tip},{.019f,.016f,.012f},9,kWearShell,true,true);
+        p.kind=surface_kind::kSuit;
+        cylinder(p,mid-V(0,0,.019f),mid+V(0,0,.019f),.016f,.016f,10,kWearTool,true);
+        plate(p,frameY(tip,unitOr(tip-mid),{1,0,0}),{0,.002f,0},{.011f,.014f,.014f},kWearDark);
+    }
+    return parts;
+}
+
+Actuators reach(glm::vec3 tip,float grip) {
+    using V=glm::vec3;
+    const V elbow{.48f,-.47f,-.454f};
+    const V dir=unitOr(tip-elbow,{0,0,-1});
+    const float span=std::max(.061f,glm::length(tip-elbow)-.245f);
+    const V wrist=elbow+dir*span;
+    const auto axis=frameFromY(wrist,dir,V(0,1,0));
+    auto matrix=[](V o,V x,V y,V z) {
+        return glm::mat4(glm::vec4(x,0),glm::vec4(y,0),glm::vec4(z,0),glm::vec4(o,1));
+    };
+    Actuators pose;
+    for(int i=0;i<3;++i) {
+        const float length=span/(3.f-2.f*.14f);
+        pose[size_t(i)]=matrix(elbow+dir*(i*.86f*length),axis.x,length*dir,axis.z);
+    }
+    pose[Wrist]=matrix(wrist,axis.x,dir,axis.z);
+    const float angle=glm::clamp(grip,0.f,1.f)*.33f-.061f;
+    for(int i=0;i<3;++i){
+        const float a=kTwoPi*i/3.f+1.05f;
+        const V x=axis.x*std::cos(a)+axis.z*std::sin(a);
+        const V pivot=wrist+.10f*dir+.051f*x;
+        pose[Finger0+i]=matrix(pivot,x*std::cos(angle)+dir*std::sin(angle),
+                              dir*std::cos(angle)-x*std::sin(angle),glm::cross(x,dir));
+    }
+    return pose;
 }
 
 MeshData build() {
     MeshData m;
     m.kind = surface_kind::kSteel;
     const MeshData helmet = buildHelmetFrame();
-    const MeshData left = buildLeftArm();
-    const MeshData right = buildRightArm();
+    MeshData left = buildLeftArm();
+    MeshData right;
+    buildRightArmGeometry(right);
+    // Clear the centre of the sightline. Right elbow matches reach().
+    for(auto& v:left.vertices) v.position+=rigOffset;
+    for(auto& v:right.vertices) v.position+=glm::vec3(.18f,-.17f,.026f);
     m.vertices.reserve(helmet.vertices.size() + left.vertices.size() + right.vertices.size());
     m.indices.reserve(helmet.indices.size() + left.indices.size() + right.indices.size());
     m.append(helmet);

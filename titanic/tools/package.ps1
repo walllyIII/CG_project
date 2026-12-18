@@ -69,7 +69,8 @@ $ascii = New-Object System.Text.ASCIIEncoding
 # Use relative shader and map paths even when the extraction path contains Chinese.
 function Write-WrecklightLauncher([string]$Name, [string]$Options, [int]$Tour = 0) {
     $free = [int]($Tour -gt 0)
-    $laser = [int]($Tour -notin 8,21)
+    $laser = [int](($Tour -notin 8,21) -and ($Options -notmatch '--view 26'))
+    $demo = [int]($Options -match '--guided-demo')
     $cmd = @"
 @echo off
 setlocal
@@ -78,7 +79,9 @@ set "TITANIC_ASSETS=.\assets\salvage"
 set "TITANIC_SHADERS=.\shaders"
 set "TITANIC_MAPS=1"
 set "TITANIC_SURVEY=1"
+set "TITANIC_GEAR=1"
 set "TITANIC_FREECAM=$free"
+set "TITANIC_INFINITE=$demo"
 set "TITANIC_NOHUD=$free"
 set "TITANIC_FLYBY=$free"
 set "TITANIC_LASER=$laser"
@@ -97,6 +100,8 @@ Write-WrecklightLauncher '01_Survey.cmd' '--windowed --width 1600 --height 900 -
 Write-WrecklightLauncher '02_Explore.cmd' '--windowed --width 1600 --height 900 --view 1'
 Write-WrecklightLauncher '03_Cabins.cmd' '--windowed --width 1600 --height 900 --view 21' 21
 Write-WrecklightLauncher '04_Fracture.cmd' '--windowed --width 1600 --height 900 --view 8' 8
+Write-WrecklightLauncher '05_Manifest.cmd' '--windowed --width 1600 --height 900 --view 26'
+Write-WrecklightLauncher '06_Demo.cmd' '--windowed --width 1600 --height 900 --view 26 --guided-demo'
 
 $readme = @"
 WRECKLIGHT - TITANIC WRECK EXPLORATION
@@ -105,8 +110,11 @@ WRECKLIGHT - TITANIC WRECK EXPLORATION
 运行 / HOW TO RUN
   1. 把整个文件夹解压出来，请保留 titanic.exe、shaders 和 assets 三项。
      Unzip the whole folder. Keep titanic.exe, shaders and assets together.
-  2. 双击 01_Survey.cmd 自动巡航船艏，02_Explore.cmd 穿潜水服寻物，03_Cabins.cmd 自动巡航四舱。
+  2. 双击 01_Survey.cmd 自动巡航船艏，02_Explore.cmd 穿潜水服寻物，03_Cabins.cmd 自动巡航五舱。
      04_Fracture.cmd 从船艏段断口靠近外露锅炉，按 F10 重启或停止巡航。
+     05_Manifest.cmd 从断口的 B-64 铜牌开始寻宝，有氧气和电量限制。
+     06_Demo.cmd 适合课堂，F3 移到当前目标附近，保留实际交互，暂停消耗氧气和电量。
+     05 starts the full B-64 dive. For a short live demo use 06 and press F3 between stops.
   3. 双击 START.bat              - 全屏，最高画质
      双击 START-smooth.bat       - 1600x900 窗口，70% 渲染分辨率（核显/轻薄本用这个）
      双击 START-potato.bat       - 1280x720 窗口，50% 渲染分辨率（最低负载）
@@ -120,16 +128,30 @@ WRECKLIGHT - TITANIC WRECK EXPLORATION
 
 操作 / CONTROLS
   鼠标            转动镜头（窗口点一下进入操控，Esc 释放鼠标）
-  W / S           前后（沿视线方向）
+  W / S           前后，游泳时保持深度，升降用空格和左 Ctrl
   A / D           左右平移
   Space / Ctrl    上浮 / 下潜
   Shift           加速
-  Q / E           扫描附近目标 / 拾取已显露的物品
+  Q / E           显示方向与距离 / 调查或拾取眼前的目标
   鼠标右键        按住吹开泥沙
-  收齐四件物品后，返回 ARGONAUT 回收点。
+  F / J           切换主线与 B-64 导航 / 查阅潜水日志
+  I               潜水服模式呼叫或取消补给。接近 ARGONAUT 自动更换电池与洗涤罐。
+                  耗尽后有十秒可返回。超时可按回车重新下潜。06 演示模式无需补给。
+  B-64 支线       读断口铜牌，穿过右舷破口到梳妆台找钥匙，再到无线电室抄电码。
+                  从前货舱舱口下降，沿汽车右侧到保险柜。右键冲沙，E 用钥匙。
+                  锁盘上按 J 查电码，键入三位数字，回车确认，退格修改，Esc 离开。
+                  等柜门打开，E 取吊坠。接近黄白色 ARGONAUT 至 6 米内自动交付。
+  课堂演示        06 中以 E 调查、F3 到下一站。抓取时稍停两秒，看清机械爪的动作。
+                  取完吊坠按 F3 后再按 W 游近母艇。B-64 5/5 表示支线完成。
+  原寻物主线      收齐船钟、铭牌、线圈、罗经柜后返回 ARGONAUT，吊坠单独结算。
+  游玩提示        两条路线在同一次运行中都能完成。退出后本次进度不会保留。
+  Suit controls   Q guide, F switch route, J log, E inspect. Hold RMB to clear silt.
+                  J checks the tape at the dials. Type 3 digits and press Enter.
+                  Take the pendant and swim to within 6 m of ARGONAUT.
+                  I requests or cancels a refit in the normal suit. L switches the work lights.
   自由相机下用 Y / U / F10 开关船艏、舱内和断口巡航，P 暂停，WASD 接管，0 / I / J 切换船艏、舱口和舱内机位。
   自由相机下用 Q / E 下潜和上浮。M 对照材质，K 切换测量激光。贴图来源见 assets\salvage\maps.json。
-  L / G / B       ROV 灯 / Argus 顶灯 / 灯臂收放（看后向散射）
+  L / G / B       工作灯 / Argus 顶灯 / 灯臂收放（看后向散射）
   V / N / H       体积散射 / 海雪 / 阴影 开关
   F1              调试面板（画质、灯光、后期参数）
   F2              控制说明卡片

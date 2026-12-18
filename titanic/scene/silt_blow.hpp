@@ -1,5 +1,6 @@
 #pragma once
 #include "engine/math.hpp"
+#include <string>
 
 // -----------------------------------------------------------------------------
 // W4 silt-blow tool (v2 9.4): the right-mouse water jet.
@@ -56,6 +57,7 @@ int liveSiltBursted();              // silt particles spawned in the last call (
 // --- buried artifacts -------------------------------------------------------
 void registerArtifact(const char* name, const glm::vec3& position, float radius, float revealDepth);
 int artifactCount();
+float clearing(const std::string& name);
 const Artifact* artifacts();
 int revealedArtifactCount();
 // Pops one pending "artifact exposed" event (the gameplay layer shows the prompt and

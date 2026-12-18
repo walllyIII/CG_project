@@ -136,6 +136,10 @@ ViewPose fixedView(int index) {
             return makeView("staircase", {-2.850f,16.300f,85.500f}, {0.680f,17.600f,82.720f}, kLampsOut);
         case 23:
             return makeView("boiler catwalk", {-0.530f,14.230f,97.770f}, {0.220f,12.540f,105.100f}, kLampsOut);
+        case 25:
+            return makeView("B-64 stateroom", {11.535f,15.808f,114.581f},{7.32f,15.245f,115.55f},kLampsOut);
+        case 26:
+            return makeView("B-64 manifest", {1.10f,6.91f,149.15f},{.32f,6.51f,145.83f},kLampsOut);
         case 24:
             return makeView("radio bench", {1.370f,22.370f,132.570f}, {1.450f,22.320f,134.210f}, kLampsOut);
         default:
@@ -265,6 +269,13 @@ ViewPose cabinTourPose(int shot, float u) {
             {{1.620f,22.430f,131.970f},{1.820f,22.320f,134.280f}},
             {{2.320f,22.470f,132.310f},{1.740f,22.300f,134.320f}},
             {{2.940f,22.550f,132.690f},{1.710f,22.340f,134.340f}}
+        },
+        { // From the side breach, across the brass bed to the key tray.
+            {{12.25f,15.826f,115.484f},{7.30f,15.250f,115.884f}},
+            {{11.08f,15.676f,114.851f},{7.68f,15.232f,116.111f}},
+            {{9.89f,15.594f,114.534f},{7.41f,15.294f,115.565f}},
+            {{8.89f,15.814f,114.763f},{7.06f,15.554f,114.862f}},
+            {{7.992f,15.665f,114.982f},{7.28f,15.290f,114.801f}}
         }
     };
     const auto& k=path[isCabinShot(shot) ? shot-kCabinFirst : 0];

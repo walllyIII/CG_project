@@ -6,6 +6,14 @@
 #include <cmath>
 
 void Gameplay::init(const Scene& scene) {
+    m_trail=manifest::Trail{};
+    m_lastPickup=-1;
+    m_focus=-1;
+    m_basketHooked=false;
+    m_changed=false;
+    m_messageTimer=m_scanTimer=0.f;
+    m_message.clear();
+    m_scanContacts=0;
     m_count = std::min(scene.pickupCount(), 16);
     for (int i = 0; i < m_count; ++i) {
         const PickupInfo& info = scene.pickupInfo(i);
@@ -36,24 +44,31 @@ void Gameplay::update(float dt, const Camera& camera, bool interact, bool scan, 
     m_messageTimer = std::max(0.0f, m_messageTimer - dt);
     if (m_messageTimer <= 0.0f) m_message.clear();
 
-    if (scan && m_scanTimer <= 0.0f) {
+    const bool returning=trail().returning();
+    const char* event=m_trail.update(dt,camera,interact,atArgus,m_revealed && m_revealed("Safe lock"));
+    if(event) {
+        m_changed=true;
+        m_message=event;
+        m_messageTimer=trail().delivered()?6.f:2.55f;
+        logger::info("B-64: %s",event);
+    }
+
+    if (!event && scan && m_scanTimer <= 0.0f) {
         m_scanTimer = 2.0f;
         m_scanContacts = 0;
         for (int i = 0; i < m_count; ++i) {
             if (m_items[i].collected) continue;
             if (glm::length(m_items[i].position - camera.position) < 22.0f) ++m_scanContacts;
         }
-        m_message = "SONAR: " + std::to_string(m_scanContacts) + " CONTACTS";
-        m_messageTimer = 2.0f;
+        // The directional sonar overlay carries the range and bearing.
     }
     m_scanTimer = std::max(0.0f, m_scanTimer - dt);
 
-    if (interact && !m_basketHooked) {
+    m_focus=-1;
+    if (!m_basketHooked && !m_trail.entering()) {
         const glm::vec3 dir = camera.forward();
         const glm::vec3 origin = camera.position;
-        int best = -1;
         float bestDist = 1.0e9f;
-        bool buriedHit = false;
         for (int i = 0; i < m_count; ++i) {
             if (m_items[i].collected || m_items[i].sideQuest) continue;
             const glm::vec3 to = m_items[i].position - origin;
@@ -64,34 +79,42 @@ void Gameplay::update(float dt, const Camera& camera, bool interact, bool scan, 
             glm::vec3 normal;
             const float hit = collision::raycast(origin, to / std::max(dist, 1.0e-4f), dist - m_items[i].radius * 0.5f, &normal);
             if (hit > 0.0f) continue;
-            if (m_revealed && !m_revealed(m_items[i].name)) {
-                buriedHit = true;
-                continue;
-            }
-            if (dist < bestDist) { bestDist = dist; best = i; }
+            if (dist < bestDist) { bestDist = dist; m_focus = i; }
         }
-        if (best >= 0) {
-            m_items[best].collected = true;
-            m_changed = true;
-            m_message = "RECOVERED: " + m_items[best].name + " (" + std::to_string(collected()) + "/4)";
-            m_messageTimer = 3.0f;
-            logger::info("gameplay: recovered '%s' (%d/4)", m_items[best].name.c_str(), collected());
-        } else if (buriedHit) {
-            m_message = "BURIED - BLAST THE SILT AWAY (RMB)";
-            m_messageTimer = 1.6f;
-        } else {
-            m_message = "NO ARTIFACT IN REACH";
-            m_messageTimer = 1.2f;
+        if (interact && !event) {
+            const int best=m_focus;
+            if (best >= 0 && m_revealed && !m_revealed(m_items[best].name)) {
+                m_message = "BURIED  /  HOLD RMB TO CLEAR THE SILT";
+                m_messageTimer = 1.6f;
+            } else if (best >= 0) {
+                m_items[best].collected = true;
+                m_lastPickup=best;
+                m_focus=-1;
+                m_changed = true;
+                m_message = "RECOVERED  /  " + m_items[best].name + " (" + std::to_string(collected()) + "/4)";
+                m_messageTimer = 3.0f;
+                logger::info("gameplay: recovered '%s' (%d/4)", m_items[best].name.c_str(), collected());
+            } else {
+                m_message = "NOTHING IN REACH";
+                m_messageTimer = 1.2f;
+            }
         }
     }
 
     if (atArgus && collected() >= 4 && !m_basketHooked) {
         m_basketHooked = true;
         m_changed = true;
-        m_message = "BASKET HOOKED - MISSION COMPLETE";
+        m_message = returning ? "4 ARTIFACTS AND PENDANT DELIVERED" : "4 ARTIFACTS DELIVERED  /  MISSION COMPLETE";
         m_messageTimer = 8.0f;
         logger::info("gameplay: basket hooked on the ARGONAUT - mainline complete");
     }
+}
+
+const char* Gameplay::prompt() const {
+    if (const auto* p=m_trail.prompt()) return p;
+    if (m_focus<0) return nullptr;
+    return m_revealed && !m_revealed(m_items[m_focus].name) ?
+        "HOLD RMB   CLEAR THE SILT" : "E   RECOVER ARTIFACT";
 }
 
 const char* Gameplay::objective() const {

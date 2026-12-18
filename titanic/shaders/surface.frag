@@ -17,6 +17,10 @@
 #include "probe_gi.glsl"
 
 in vec3 vWorldPos;
+in vec3 vRestPos;
+uniform mat4 uModel;
+uniform int uMovingCase;
+uniform float uResidue;
 in vec3 vNormal;
 in vec2 vUv;
 in float vWear;
@@ -67,6 +71,15 @@ uniform float uLaserExtinction;
 #define KIND_RAIL 16
 #define KIND_BRONZE 17
 #define KIND_FURNACE 18
+#define KIND_BRASS 19
+#define KIND_ENAMEL 20
+#define KIND_GARNET 21
+#define KIND_LINEN 22
+#define KIND_MIRROR 23
+#define KIND_SUB_HULL 24
+#define KIND_SUB_FRAME 25
+#define KIND_SUB_TRIM 26
+#define KIND_SUB_LENS 27
 
 // Must match scene/hull.hpp (hull::shape).
 const float kHullZ0 = -6.0;
@@ -235,6 +248,13 @@ void main() {
     vec3 V = toCamera / max(viewDist, 1e-4);
     float px = viewDist * uPixelAngle;          // world size of one pixel here (m)
     int kind = int(vKind + 0.5);
+
+    // Keep scratches on the turning lock and door attached to the steel.
+    // Only rigid components use this frame. Lighting stays in world space.
+    if(uMovingCase!=0) {
+        P=vRestPos;
+        Ng=transpose(mat3(uModel))*Ng;
+    }
 
     // Two octaves of tiling detail: ~4 m tiles for the mid range, ~0.7 m for close-ups.
     Detail coarse = triplanarDetail(P, Ng, uTiling, 0.55);
@@ -463,6 +483,51 @@ void main() {
             albedo=vWear>.99?vec3(.0017):vec3(.052,.045,.033);
             rough=.24;
         }
+    } else if (kind>=KIND_BRASS && kind<=KIND_MIRROR) {
+        // Small salvage details stay legible through roughness and hue.
+        // They participate in shadows and extinction, never in emission.
+        float scuff=fbm3(P*vec3(15.,9.,18.)+vWear*4.1,3);
+        float pore=vnoise3(P*94.);
+        float damage=smoothstep(.49,.77,.62*scuff+.21*pore+.32*vWear);
+        float dust=smoothstep(.4,.98,Ng.y)*smoothstep(.26,.68,scuff)*vWear;
+        albedo=mix(vec3(.275,.146,.043),vec3(.034,.088,.075),damage);
+        f0=mix(.28,.033,damage);
+        rough=mix(.31,.79,damage);
+        height=.00032*(pore+.5*scuff)*nearFade;
+        if(kind==KIND_ENAMEL) {
+            albedo=mix(vec3(.265,.234,.182),vec3(.066,.048,.036),damage);
+            rough=mix(.36,.81,damage);
+            f0=.046;
+        } else if(kind==KIND_LINEN) {
+            float weave=.5+.5*sin(dot(P,vec3(461.,320.,207.)));
+            albedo=mix(vec3(.19,.158,.108),vec3(.053,.058,.048),clamp(.48*vWear+.52*damage,0.,1.));
+            albedo*=.86+.14*weave*nearFade;
+            if(uRoomId==4) {
+                float damp=fbm3(P*vec3(2.9,3.8,2.4)+vec3(16.,48.,2.7),3);
+                float rot=smoothstep(.35,.68,.4*scuff+.65*damp+.15*(pore-.5));
+                albedo=mix(vec3(.069,.055,.038),vec3(.011,.015,.012),rot)*(.81+.25*weave);
+                height=.0014*scuff+.00031*weave*nearFade;
+            }
+            f0=.019;
+            rough=.91;
+        } else if(kind==KIND_GARNET) {
+            // Facet-dependent absorption. Keep the polished crown free of patina.
+            albedo=mix(vec3(.241,.003,.012),vec3(.030,.001,.005),clamp(vWear+.14*scuff,0.,1.));
+            N=Ng; f0=.041; rough=.215+.043*damage; height=0.; dust=0.;
+        } else if(kind==KIND_MIRROR) {
+            float silver=smoothstep(.315,.62,scuff+.21*pore-.33*vWear);
+            float flake=smoothstep(.36,.67,fbm3(P*4.51,4)+.17*(pore-.51));
+            albedo=mix(vec3(.022,.016,.009),vec3(.060,.078,.077),silver*flake);
+            f0=.014+.02*silver; rough=.89-.17*silver;
+        }
+        if(kind==KIND_BRASS && uRoomId==4 && vWear<.31) {
+            albedo=mix(vec3(.48,.276,.061),vec3(.15,.081,.022),.6*damage);
+            rough=.39+.16*damage;
+            f0=.18;
+        }
+        albedo=mix(albedo,vec3(.093,.087,.07),.54*dust);
+        albedo*=.77+.37*scuff+.11*pore;
+        siltMax=kind==KIND_GARNET?0.:.16;
     } else if (kind==KIND_BRONZE) {
         // Fine copper windings, gauge rims and ornate fittings. Non-metallic
         // turquoise deposits interrupt the more reflective copper surface.
@@ -475,6 +540,36 @@ void main() {
         height=.00065*vnoise3(P*55.)*nearFade;
         siltMax=.26;
         suitDamping=.8;
+    } else if(kind>=KIND_SUB_HULL && kind<=KIND_SUB_LENS) {
+        // Active vehicle coatings: fine, local scuffs on maintained paint,
+        // with high-visibility bands on the shoulders of the pressure hull.
+        vec3 q=vRestPos;
+        float grains=vnoise3(q*97.);
+        float wear=fbm3(q*vec3(6.,21.,8.)+vWear*5.7,3);
+        float flake=smoothstep(.76,.88,.53*grains+.47*wear);
+        vec3 yellow=vec3(.61,.267,.016);
+        vec3 rubber=vec3(.014,.022,.026);
+        vec3 steel=vec3(.086,.102,.111);
+        albedo=mix(steel,rubber,smoothstep(.13,.26,vWear));
+        rough=.44+.15*wear;
+        f0=.056;
+        if(kind==KIND_SUB_HULL) {
+            float band=1.-smoothstep(.120,.127,abs(q.y-.51));
+            band+=1.-smoothstep(.016,.023,abs(q.y-.297));
+            albedo=mix(vec3(.362,.395,.36),yellow,band);
+            if(q.y<-.67) albedo=mix(steel,rubber,.36);
+            if(abs(q.y+.63)<.027)albedo=yellow;
+            rough=.32+.16*wear;
+            f0=.036;
+        }
+        if(kind==KIND_SUB_TRIM)albedo=yellow;
+        if(kind==KIND_SUB_LENS) {
+            albedo=rubber;
+            emission=(q.x>0.?vec3(.15,2.1,1.35):vec3(2.8,.31,.043))*.84;
+        }
+        albedo=mix(albedo,steel,.82*flake)*(.81+.26*wear+.10*grains);
+        N=Ng;
+        siltMax=0.;
     } else if (kind == KIND_EMISSIVE) {
         // ---------------- lamp lenses / glowing heads ----------------
         // These are the light sources themselves. The colour is warm-white LED / HMI,
@@ -502,14 +597,14 @@ void main() {
         f0 = 0.030;
         siltMax = 0.10;
         height = 0.0;
-        suitDamping = 0.30;
+        suitDamping = 0.104;
     } else if (kind == KIND_SUIT_AMBER) {
         // Warm painted accents on the rig (tool housings, lamp bezels).
         albedo = vec3(0.30, 0.19, 0.055) * detailTint;
         rough = 0.6;
         f0 = 0.04;
         siltMax = 0.05;
-        suitDamping = 0.35;
+        suitDamping = 0.157;
     } else {
         // ---------------- generic corroded steel: fittings, rails, anchors, stem ----------------
         albedo = corrodedSteel(P, vWear) * detailTint;
@@ -535,7 +630,24 @@ void main() {
         f0 = mix(f0, 0.004, silt);
         height *= 1.0 - 0.6 * silt;
     }
+    // Material attached to the three mounted finds. Abrasion opens
+    // connected gaps through the sediment crust as the jet sweeps it.
+    if(uResidue>.0001) {
+        float grain=vnoise3(P*115.);
+        float crust=.53*fbm3(P*11.,3)+.29*grain+.18*vnoise3(P*4.8);
+        float stay=smoothstep(.68,.91,crust+uResidue*.55+.09*Ng.y);
+        vec3 sand=mix(vec3(.061,.049,.034),vec3(.223,.199,.147),grain)*(.57+.70*crust);
+        albedo=mix(albedo,sand,stay);
+        height=mix(height,.009*crust,stay);
+        f0=mix(f0,.014,stay);
+        rough=mix(rough,.94,stay);
+    }
     N = bumpNormal(P, N, height);
+    if(uMovingCase!=0) {
+        P=vWorldPos;
+        Ng=mat3(uModel)*Ng;
+        N=mat3(uModel)*N;
+    }
     // Never let a detail normal face away from the viewer (avoids black speckle).
     float NdotV = dot(N, V);
     if (NdotV < 0.02) {
@@ -591,7 +703,10 @@ void main() {
         float F = f0 + (1.0 - f0) * pow(1.0 - VdotH, 5.0);
 
         diffuseSum += E * (shadow * diffuse);
-        specularSum += E * (shadow * min(D * vis * F * NdotL, 4.0));
+        // The broad lamp reflector subtends a large solid angle at
+        // arm's length. Avoid turning a whole polished facet white.
+        float peak=kind==KIND_GARNET?.029:4.;
+        specularSum += E * (shadow * min(D * vis * F * NdotL, peak));
     }
     // Interior fill: flooded wreck rooms still scatter light around (suspended silt,
     // painted bulkheads); this keeps the inside readable without touching the exterior.
@@ -600,10 +715,13 @@ void main() {
         // Cold scattered light under each breach, fading away from its
         // projected footprint. Primary highlights still use PCSS.
         vec3 mouth = uRoomId==1 ? vec3(0,8.98,42.9) : uRoomId==2 ? vec3(0,21.19,84.) :
-                     uRoomId==3 ? vec3(0,18.98,95.) : vec3(0,23.1,130.8);
+                     uRoomId==3 ? vec3(0,18.98,95.) : (uRoomId==4 ? vec3(12.56,15.64,115.3) : vec3(0,23.1,130.8));
         vec3 d = mouth - P;
         vec2 radius = uRoomId==2 ? vec2(4.8,5.1) : (uRoomId==5 ? vec2(1.97,1.84) : vec2(2.97,2.5));
         float key=exp(-length(d.xz/(radius+.20*abs(d.y))))*exp(-.073*abs(d.y));
+        if (uRoomId==4) {
+            key=exp(-length(d.yz/(vec2(1.30,1.74)+.18*abs(d.x))))*exp(-.23*abs(d.x));
+        }
         float facing=clamp(dot(Ng,d/max(.05,length(d))),0.,1.);
         float bounce=.22+.78*facing;
         interiorAmbient=vec3(.008,.017,.021)*(.38+.62*max(Ng.y,0.)) +
@@ -617,6 +735,22 @@ void main() {
         // The probe lattice spans decks. Reject the strong unoccluded light
         // leaking through the ceiling at the edge of a room.
         float occ=uRoomId==3 ? .71 : (uRoomId==1?.78:.56);
+        if (uRoomId==4) {
+            // Contact under the frame, vanity and trunks. Match the
+            // asymmetric drifts rather than darkening the whole room.
+            vec2 uv=vec2(115.30-P.z,P.x-6.42);
+            vec2 bedD=abs(uv-vec2(-1.70,1.58))-vec2(.78,1.11);
+            vec2 washD=abs(uv-vec2(.84,.64))-vec2(.98,.47);
+            vec2 trunkD=abs(uv-vec2(2.58,1.145))-vec2(.67,.475);
+            float contact=min(length(max(bedD,0.)),min(length(max(washD,0.)),length(max(trunkD,0.))));
+            float rim=exp(-max(0.,3.78-abs(uv.x))*4.)+exp(-max(0.,uv.y)*4.);
+            float low=1.-smoothstep(14.35,14.86,P.y);
+            float ao=1.-low*clamp(.65*exp(-contact*6.1)+.44*rim,0.,.78);
+            ambient*=ao*.76;
+            interiorAmbient*=ao;
+            fillSum*=ao;
+            if(kind==KIND_DRIFT) diffuseSum*=.60+.40*ao;
+        }
         ambient*=occ;
         fillSum*=.78;
         interiorAmbient*=uRoomId==3 ? 1.66 : (uRoomId==5?.78:1.32);

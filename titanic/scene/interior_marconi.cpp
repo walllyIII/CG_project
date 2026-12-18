@@ -414,7 +414,8 @@ void tapeDesk(MeshData& m) {
     }
     m.kind = surface_kind::kSteel;
     // the operator's chair, collapsed
-    const float chairZ = 133.4f, chairX = -2.1f;
+    // The collapsed chair lies to the side of the slip, not through it.
+    const float chairZ = 132.86f, chairX = -3.04f;
     const float fy = floorY(chairZ, chairX);
     for (int k = -1; k <= 1; k += 2) {
         geo::tube(m, {V(chairX + 0.22f * (float)k, fy, chairZ - 0.20f),
@@ -561,7 +562,7 @@ void debris(MeshData& m) {
             z = kPortalZ1 + 0.6f;   // keep the cables out of the open roof hole
         }
         const float len = rng.range(0.7f, 1.5f);
-        if (z>131.6f && x>-.4f && x<3.45f) z=128.1f;
+        if (z>131.6f && x>-2.39f && x<3.45f) z=128.1f;
         std::vector<glm::vec3> path;
         for (int k = 0; k <= 4; ++k) {
             const float t = (float)k / 4.0f;

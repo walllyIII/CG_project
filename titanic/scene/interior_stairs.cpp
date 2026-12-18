@@ -993,7 +993,12 @@ Room build() {
     balustradeRun(m, V(kWellX, 0.0f, kWellZ0 + 1.9f), V(kWellX, 0.0f, kWellZ1 - 1.0f), kBl, 5u);
     balustradeRun(m, V(-kWellX, 0.0f, kWellZ0 + 1.0f), V(-kWellX, 0.0f, kWellZ1 - 1.9f), kBl, 7u);
     balustradeRun(m, V(-kWellX, 0.0f, kWellZ0), V(kWellX - 1.0f, 0.0f, kWellZ0), kBl, 9u);
-    balustradeRun(m, V(-kWellX + 0.6f, 0.0f, kWellZ1), V(kWellX, 0.0f, kWellZ1), kBl, 11u);
+    // A fallen section of the aft balustrade leaves the bell within
+    // reach. Keep both broken ends past the manipulator's sweep.
+    balustradeRun(m,V(-kWellX+.6f,0,kWellZ1),V(-.24f,0,kWellZ1),kBl,11u);
+    balustradeRun(m,V(1.92f,0,kWellZ1),V(kWellX,0,kWellZ1),kBl,17u);
+    geo::tube(m,{V(-.24f,kBl+1.06f,kWellZ1),V(.03f,kBl+.92f,kWellZ1-.12f),
+                 V(.15f,kBl+.45f,kWellZ1-.22f)},.033f,8,.68f);
     balustradeRun(m, V(-kWellX, 0.0f, kWellZ0 + 0.9f), V(-kWellX, 0.0f, kWellZ1 - 1.9f), kCl, 13u);
     balustradeRun(m, V(kWellX, 0.0f, kWellZ0 + 1.9f), V(kWellX, 0.0f, kWellZ1 - 0.9f), kCl, 15u);
     balustradeRun(m, V(-kWellX + 0.8f, 0.0f, kWellZ0), V(kWellX, 0.0f, kWellZ0), kCl, 17u);

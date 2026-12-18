@@ -14,16 +14,15 @@
 // scene can draw each one as its own DrawItem with an identity model; `position` is kept as
 // the interaction anchor for the quest system.
 //
-// The registry is ordered: the four main-line items first, then the side-quest safe.
+// This registry holds the four main items. See case_props.cpp for the separate B-64 recovery.
 // id is the stable save-game key; name is the HUD/loot display name; radius is the
 // interaction sphere around position (metres).
 //
 // Positions (world, metres, Y up):
 //   ship_bell         interior_stairs::keyItemPosition()      (1.00, 18.05,  89.10)
 //   boiler_nameplate  interior_boiler::nameplatePos()         (1.30,  9.45, 122.63)
-//   marconi_coil      placeholder until scene/interior_marconi.cpp exports its one
+//   marconi_coil      interior_marconi::keyItemPosition()    (2.25, 22.44, 134.45)
 //   compass_binnacle  compass platform top at s = 144         (-3.15, 22.79, 138.15)
-//   safe              forward cargo hold, after-starboard     (4.05, -1.47,  52.60)
 // ===========================================================================
 namespace artifacts {
 

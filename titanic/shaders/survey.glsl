@@ -134,6 +134,10 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
         if(fringe) {
             base=mix(base*.78,oxidized*1.55,.47);
             base*=(.52+.49*chip)*vec3(1.,.83,.67);
+            if (uRoomId==4) {
+                float scale=clamp(.27+.58*wear+.36*patina,.25,1.);
+                base=mix(cold,base,scale)*vec3(.73,.78,.84);
+            }
         } else if(deck) {
             // Distinguish waterlogged plank remnants, exposed fasteners,
             // and cracked steel through patchy deposits on the deck.
@@ -297,7 +301,7 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
         float y=P.y;
         float stainU=abs(n.x)>abs(n.z)?P.z:P.x;
         float rise=uRoomId==1 ? 2.30 : (uRoomId==2 ? 3. : 1.61);
-        float baseLine=uRoomId==1 ? -1.15 : (uRoomId==2 ? 11. : (uRoomId==3?6.:21.26));
+        float baseLine=uRoomId==1 ? -1.15 : (uRoomId==2 ? 11. : (uRoomId==3?6.:(uRoomId==4?14.18:21.26)));
         float band=mod(y-baseLine,rise);
         float under=rise-band;
         float foot=clamp(exp(-max(0.,y-baseLine+.1)*1.79),0.,1.);
@@ -315,7 +319,7 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
             float side=(1.-smoothstep(.25,.92,abs(n.y)));
             vec3 lead=uRoomId==1 ? vec3(.029,.034,.032) :
                       uRoomId==2 ? vec3(.097,.102,.079) :
-                      uRoomId==3 ? vec3(.024,.025,.020) : vec3(.081,.090,.070);
+                      uRoomId==3 ? vec3(.024,.025,.020) : (uRoomId==4 ? vec3(.069,.054,.039) : vec3(.081,.090,.070));
             float patina=smoothstep(.32,.76,.30*chip+.38*runoff+.48*aged+.062*(wear-.52));
             vec3 finish=lead*(.23+patina*.95)*(.84+.46*raking);
             vec3 pitted=mix(vec3(.013,.007,.004),vec3(.119,.051,.021),smoothstep(.30,.76,scratch));

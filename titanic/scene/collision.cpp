@@ -6,6 +6,7 @@
 #include "scene/hull.hpp"
 #include "scene/stern.hpp"
 #include "scene/break_plant.hpp"
+#include "scene/case_collision.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -247,6 +248,7 @@ struct CarvedRoom {
     float halfV = 0.0f;
     float floorY = 0.0f;          // walkable room floor (world Y)
     float interiorSign = -1.0f;   // +1: the room lies along +n from the quad
+    bool side=false;
     bool hasFloor = true;         // false for a throat volume (portal at its bottom)
     bool enabled = true;
 };
@@ -264,6 +266,10 @@ bool insideAabb(const glm::vec3& lo, const glm::vec3& hi, const glm::vec3& p) {
 
 bool inPortalPrism(const CarvedRoom& r, const glm::vec3& p) {
     const glm::vec3 d = p - r.quad;
+    if(r.side) {
+        return std::fabs(glm::dot(d,r.u))<=r.halfU && std::fabs(glm::dot(d,r.v))<=r.halfV &&
+               std::fabs(glm::dot(d,r.n))<=1.05f;
+    }
     return std::fabs(glm::dot(d, r.u)) <= r.halfU && std::fabs(glm::dot(d, r.v)) <= r.halfV &&
            std::fabs(glm::dot(d, r.n)) <= kPortalHalfDepth;
 }
@@ -284,6 +290,7 @@ float carvedFloorAt(const glm::vec3& feet) {
     for (const CarvedRoom& r : g_carved) {
         if (!r.enabled || !r.hasFloor) continue;
         if (inPortalPrism(r, feet)) return r.floorY;
+        if(r.side && insideAabb(r.lo,r.hi,feet))return r.floorY;
         if (!insideAabb(r.lo, r.hi, feet)) continue;
         if (glm::dot(feet - r.quad, r.n) * r.interiorSign > kRoomEntryDepth) return r.floorY;
     }
@@ -466,6 +473,10 @@ bool resolveCapsule(glm::vec3& position, glm::vec3& velocity, float radius, floa
         }
     }
 
+    // Keep the capsule on the cabin side of a wall before evaluating the
+    // hull's enclosing solid. Furniture uses the same axes as the meshes.
+    if(!g_carved.empty() && manifest::resolveFixtures(position,velocity,r,h))pushed=true;
+
     // --- 2) push the capsule out of the wreck, preserving tangential velocity ------
     constexpr int kSamples = 3;
     for (int iter = 0; iter < 8; ++iter) {
@@ -595,6 +606,25 @@ float raycast(const glm::vec3& origin, const glm::vec3& dir, float maxDist, glm:
     if (len < 1e-6f) return 0.0f;
     const glm::vec3 d = dir / len;
 
+    // Short interaction rays stay in their actual interior. A ray cannot
+    // pass from one carved room into steel, or across a deck unnoticed.
+    float tRoom=0.f;
+    glm::vec3 nRoom(0,1,0);
+    if(!g_carved.empty()) {
+        tRoom=manifest::furnitureRay(origin,d,maxDist,nRoom);
+        if(pointCarved(origin)) {
+            for(float t=0.f;;t=std::min(t+.049f,maxDist)) {
+                const glm::vec3 p=origin+d*t;
+                float floor;
+                if ((roomFloorAt(p,floor) && p.y<floor) ||
+                    (!pointCarved(p) && hullSd(p).d>0.f)) {
+                    if(!tRoom || t<tRoom){tRoom=std::max(.0001f,t);nRoom=-d;}
+                    break;
+                }
+                if(t>=maxDist || (tRoom>0 && t>=tRoom))break;
+            }
+        }
+    }
     // --- hull: sphere-trace the union signed distance -----------------------------
     // From inside a carved W3 room the hull solid is open space (the room shell is not
     // collidable yet), so only the stern and the sediment can be hit.
@@ -604,6 +634,11 @@ float raycast(const glm::vec3& origin, const glm::vec3& dir, float maxDist, glm:
         float t = 0.0f;
         for (int i = 0; i < 192; ++i) {
             const glm::vec3 p = origin + d * t;
+            if(pointCarved(p)) {
+                t+=.055f;
+                if(t>maxDist)break;
+                continue;
+            }
             const Sd sd = hullSd(p);
             if (sd.d > -2e-3f) {          // touching / inside: that is the hit
                 tHull = t;
@@ -641,6 +676,11 @@ float raycast(const glm::vec3& origin, const glm::vec3& dir, float maxDist, glm:
         float t = 0.0f;
         for (int i = 0; i < 512; ++i) {
             const glm::vec3 p = origin + d * t;
+            if(pointCarved(p)) {
+                prev=t;t+=.12f;
+                if(t>maxDist)break;
+                continue;
+            }
             const float gap = p.y - sedimentAt(p.x, p.z);
             if (gap <= 0.0f) {
                 float lo = prev, hi = t;
@@ -673,6 +713,7 @@ float raycast(const glm::vec3& origin, const glm::vec3& dir, float maxDist, glm:
             nHit = n;
         }
     };
+    consider(tRoom,nRoom);
     consider(tHull, nHull);
     consider(tStern, nStern);
     consider(tGround, nGround);
@@ -713,14 +754,21 @@ void addCarvedRoom(const glm::vec3& boundsMin, const glm::vec3& boundsMax, const
             r.interiorSign = glm::dot(roomCentre - r.quad, r.n) >= 0.0f ? 1.0f : -1.0f;
             // a real room hangs below its entrance (portal near the AABB top); a throat
             // volume sits above its quad and must not act as a floor when descending it
-            r.hasFloor = roomCentre.y < r.quad.y - 0.30f;
+            r.side=std::abs(r.n.y)<.20f;
+            r.hasFloor = r.side || roomCentre.y < r.quad.y - 0.30f;
+            if(r.side) {
+                // A side entry is a horizontal passage, not a shaft.
+                // Leave headroom for the capsule near the uneven sill.
+                r.halfU=.5f*lenU+.03f;
+                r.halfV=.5f*lenV+.173f;
+            }
         }
     }
     (void)c2;
     g_carved.push_back(r);
 }
 
-void clearCarvedRooms() { g_carved.clear(); }
+void clearCarvedRooms() { g_carved.clear(); manifest::setDoorContact(0.f); }
 
 float groundHeight(const glm::vec3& feet) {
     const float room = carvedFloorAt(feet);

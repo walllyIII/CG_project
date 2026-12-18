@@ -17,6 +17,7 @@ uniform vec4 uDeformRect;    // xy = world-space min (x,z), zw = world size
 uniform int uDeformOn;
 
 out vec3 vWorldPos;
+out vec3 vRestPos;
 out vec3 vNormal;
 out vec2 vUv;
 out float vWear;
@@ -35,7 +36,10 @@ void main() {
         nlocal.z-=dXdz*nlocal.x;
     }
     vec4 world = uModel * vec4(local, 1.0);
-    vec3 normal = mat3(uModel) * nlocal;
+    // Compressed silt and telescoping cylinders have nonuniform scale.
+    bool stretched=aKind==13. || aKind==10. || aKind==11.;
+    vec3 normal = stretched ? transpose(inverse(mat3(uModel))) * nlocal
+                              : mat3(uModel) * nlocal;
     if (uDeformOn == 1 && aKind > 8.5 && aKind < 9.5) {
         vec2 uv = (world.xz - uDeformRect.xy) / uDeformRect.zw;
         float depth = texture(uDeformTex, uv).r;
@@ -49,6 +53,7 @@ void main() {
         normal = normalize(normal + vec3(ex, 0.0, ez) * 0.9);
     }
     vWorldPos = world.xyz;
+    vRestPos = aPosition;
     vNormal = normal;
     vUv = aUv;
     vWear = aWear;

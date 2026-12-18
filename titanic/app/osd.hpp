@@ -4,6 +4,8 @@
 #include "engine/shader.hpp"
 
 #include <vector>
+#include <array>
+#include <string>
 
 // Everything the on-screen display needs.
 struct OsdData {
@@ -29,12 +31,28 @@ struct OsdData {
     bool walking = false;           // WALK / SWIM annunciator
     float oxygen = 1.0f;            // 0..1 remaining life support
     float battery = 1.0f;           // 0..1
+    bool diveEnded=false;
+    float reserve=-1.f;
     bool lowOxygen = false;         // < 8 min: red strobe
     bool lowBattery = false;        // < 20%: amber warning + lamps dim/yellow
     const char* taskLine = nullptr; // one short objective line
     float taskProgress = 0.0f;      // 0..1 (artifacts recovered / total)
     float scanProgress = 0.0f;      // Q sonar pulse age 0..1 (0 = idle)
     float breathePhase = 0.0f;      // 0..1, drives the visor fog pulse
+    bool guidedDemo=false;
+    int caseSteps=0;
+    bool caseActive=false, logVisible=false, combination=false, rejected=false;
+    std::string inputDigits;
+    const char* tapeHint=nullptr;
+    std::array<std::string,5> evidence;
+    const char* action=nullptr;
+    const char* news=nullptr;
+    float exposureProgress=-1.f;
+    const char* waypoint=nullptr;
+    glm::vec2 projected{0}; // unjittered screen coordinates, down positive
+    float headingError=0.f;
+    float range=0, rise=0;
+    bool pointing=false;
     bool freecam = false;           // F8 development camera
 };
 

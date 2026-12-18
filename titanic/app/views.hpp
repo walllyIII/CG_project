@@ -26,10 +26,10 @@ constexpr int kFractureShot = 8;
 constexpr int kFractureSeconds = 12;
 ViewPose fractureTourPose(float u);
 
-// Four interior inspection shots, sharing their numbers with fixed views.
+// Five interior inspection shots, sharing their numbers with fixed views.
 // These are cuts between rooms, separate from the continuous recovery route.
 constexpr int kCabinFirst = 21;
-constexpr int kCabinLast = 24;
+constexpr int kCabinLast = 25;
 constexpr int kCabinSeconds = 6;
 constexpr bool isCabinShot(int shot) { return shot>=kCabinFirst && shot<=kCabinLast; }
 constexpr int nextTourShot(int shot) {

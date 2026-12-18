@@ -19,6 +19,7 @@
 #include "scene/argonaut.hpp"
 #include "scene/ads_gear.hpp"
 #include "scene/interior_cargo.hpp"
+#include "scene/interior_b64.hpp"
 #include "scene/interior_stairs.hpp"
 #include "scene/interior_boiler.hpp"
 #include "scene/interior_marconi.hpp"
@@ -62,6 +63,8 @@ void Scene::build() {
     m_debris.upload(debrisData.vertices, debrisData.indices,GL_TRIANGLES,10.f);
     m_argus.upload(argusData.vertices, argusData.indices);
     m_gear.upload(gearData.vertices, gearData.indices);
+    const auto arm=ads_gear::manipulator();
+    for(size_t i=0;i<arm.size();++i)m_joints[i].upload(arm[i].vertices,arm[i].indices);
 
     // W3 interiors: each room is a closed mesh with one portal quad. Portal culling is
     // done by the renderer; the rooms are registered here in roomId order.
@@ -69,7 +72,7 @@ void Scene::build() {
     m_rooms.clear();
     collision::clearCarvedRooms();
     for (Room room : {interior_cargo::build(), interior_stairs::build(), interior_boiler::build(),
-                     interior_marconi::build()}) {
+                     interior_b64::build(), interior_marconi::build()}) {
         if (room.mesh.triangles() == 0) continue;
         auto mesh = std::make_unique<Mesh>();
         mesh->upload(room.mesh.vertices, room.mesh.indices);
@@ -80,6 +83,17 @@ void Scene::build() {
                                  m_rooms.back().portal);
         logger::info("room '%s' (%d): %zu tris (carved for collision)", m_rooms.back().name,
                      m_rooms.back().roomId, room.mesh.triangles());
+    }
+
+    for(int j=0;j<manifest::parts;++j) {
+        const auto part=manifest::Part(j);
+        const auto geo=manifest::build(part);
+        m_caseProps[j].upload(geo.vertices,geo.indices);
+        const int id=manifest::roomId(part);
+        m_caseRooms[j]=-1;
+        for(size_t r=0;r<m_rooms.size();++r)
+            if(m_rooms[r].roomId==id)m_caseRooms[j]=int(r);
+        logger::info("B-64 part %d, room %d, triangles %zu", j,id,geo.triangles());
     }
 
     // W4 collectables: each artifact is its own DrawItem so the quest system can hide it.
@@ -141,6 +155,10 @@ void Scene::buildBaseItems() {
         add(mesh.get(), material_id::kCorrosion, true);
         m_pickupItems.push_back((int)m_baseItems.size() - 1);
     }
+    // Keep stable slots even while a recovered key or cleared silt is hidden.
+    m_caseFirst=m_baseItems.size();
+    for(auto& part:m_caseProps)
+        m_baseItems.push_back({&part,glm::mat4(1.f),material_id::kCorrosion,true});
     // The DSV must not cast shadows: its own Argus flood sits inside it, so a shadow
     // pass would black out the whole wreck underneath. Same for the first-person gear.
     add(&m_argus, material_id::kCorrosion, false);
@@ -165,12 +183,14 @@ void Scene::destroy() {
     m_pickupMeshes.clear();
     m_pickupInfo.clear();
     m_wreck.destroy();
+    for(auto& part:m_caseProps)part.destroy();
     m_fractureFine.destroy();
     m_fractureFineItem=-1;
     m_rusticles.destroy();
     m_debris.destroy();
     m_argus.destroy();
     m_gear.destroy();
+    for(auto& mesh:m_joints)mesh.destroy();
     m_argusItem = -1;
     m_gearItem = -1;
     m_dynamicStart = 0;
@@ -222,6 +242,49 @@ void Scene::update(const glm::vec3& focus) {
 void Scene::setDynamicItems(const std::vector<DrawItem>& items) {
     m_opaque.resize(m_dynamicStart);
     m_opaque.insert(m_opaque.end(), items.begin(), items.end());
+}
+
+void Scene::setCaseState(bool keyTaken,bool jewelTaken,float clearing,float open,const manifest::LockPose& pose) {
+    using namespace manifest;
+    auto place=[&](Part part,bool visible,glm::mat4 model=glm::mat4(1.f)) {
+        const size_t i=m_caseFirst+size_t(part);
+        if(i>=m_baseItems.size() || i>=m_opaque.size())return;
+        auto& slot=m_baseItems[i];
+        slot.mesh=visible?&m_caseProps[int(part)]:nullptr;
+        slot.model=model;
+        m_opaque[i]=slot;
+    };
+    place(Part::Key,!keyTaken);
+    place(Part::Jewel,!jewelTaken);
+    place(Part::Door,true,doorModel(open));
+    place(Part::Wheel,true,wheelModel(open));
+    place(Part::Insert,pose.inserted,keyModel(open,pose.turned));
+    for(int i=0;i<3;++i)
+        place(Part(int(Part::Dial0)+i),true,dialModel(open,i,pose.dial[size_t(i)]));
+    const V p=lock-up*.40f;
+    const auto compress=glm::translate(glm::mat4(1.f),p)*
+        glm::scale(glm::mat4(1.f),V(1.f-.51f*clearing,1.f-.95f*clearing,1.f-.51f*clearing))*
+        glm::translate(glm::mat4(1.f),-p);
+    place(Part::Silt,clearing<1.f,compress);
+}
+
+void Scene::appendArm(const glm::mat4& gear,const ads_gear::Actuators& pose) {
+    for(size_t i=0;i<pose.size();++i)
+        m_opaque.push_back({&m_joints[i],gear*pose[i],material_id::kCorrosion,false});
+}
+void Scene::appendRecovered(int index,manifest::Target clue,const glm::mat4& model) {
+    const Mesh* mesh=nullptr;
+    if(index>=0 && index<pickupCount())mesh=m_pickupMeshes[size_t(index)].get();
+    else if(clue==manifest::Target::Key)mesh=&m_caseProps[int(manifest::Part::Key)];
+    else if(clue==manifest::Target::Jewel)mesh=&m_caseProps[int(manifest::Part::Jewel)];
+    const int source=clue==manifest::Target::Key?4:(clue==manifest::Target::Jewel?1:0);
+    if(mesh)m_opaque.push_back({mesh,model,material_id::kCorrosion,true,0.f,source});
+}
+
+void Scene::setResidue(int index,float amount) {
+    if(index<0 || index>=int(m_pickupItems.size()))return;
+    const size_t i=size_t(m_pickupItems[size_t(index)]);
+    m_baseItems[i].residue=m_opaque[i].residue=glm::clamp(amount,0.f,1.f);
 }
 
 void Scene::setPickupVisible(int index, bool visible) {

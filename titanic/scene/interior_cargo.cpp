@@ -1,4 +1,5 @@
 ﻿#include "scene/interior_cargo.hpp"
+#include "scene/case_layout.hpp"
 #include "scene/geo.hpp"
 #include "scene/hull.hpp"
 #include "engine/log.hpp"
@@ -1074,11 +1075,11 @@ Room build() {
     room.portal[1] = glm::vec4(kHoleX, py, z0, 1.0f);
     room.portal[2] = glm::vec4(kHoleX, py, z1, 1.0f);
     room.portal[3] = glm::vec4(-kHoleX, py, z1, 1.0f);
-    room.boundsMin = glm::vec3(-kXWall - 0.25f, kFloorY - 0.35f, kZ0w + kS0 - 0.15f);
+    room.boundsMin = glm::vec3(-kXWall - 0.25f, kSiltTop - 0.20f, kZ0w + kS0 - 0.15f);
     room.boundsMax = glm::vec3(kXWall + 0.25f, ceilY(kHatchS, 0.0f) + 0.20f, kZ0w + kS1 + 0.15f);
 
-    logger::info("interior_cargo: %zu verts, %zu tris; portal y=%.3f; safe world (4.05, %.2f, %.1f)",
-                 room.mesh.vertices.size(), room.mesh.triangles(), py, kSiltTop + 0.62f, kZ0w + 58.6f);
+    logger::info("interior_cargo: %zu verts, %zu tris; portal y=%.3f; safe world (%.2f, %.2f, %.2f)",
+                 room.mesh.vertices.size(), room.mesh.triangles(), py, manifest::safeOrigin.x, manifest::safeOrigin.y, manifest::safeOrigin.z);
     return room;
 }
 

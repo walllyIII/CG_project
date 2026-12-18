@@ -13,6 +13,7 @@ struct Options {
     int frames = 600;
     int warmup = 120;
     bool benchmarkPath = false;
+    bool guidedDemo = false;    // enable F3 inspection stops, without completing tasks
     int vsync = 1;
     bool windowed = false;    // interactive: start in a window instead of borderless fullscreen
     float scale = 1.0f;       // interactive: render resolution = window pixels * scale
@@ -20,7 +21,7 @@ struct Options {
     bool help = false;
 };
 
-constexpr int kViewCount = 25;
+constexpr int kViewCount = 27;
 
 bool parseOptions(int argc, char** argv, Options& out, std::string& error);
 void printUsage();

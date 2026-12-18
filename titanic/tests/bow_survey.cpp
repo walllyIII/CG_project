@@ -1,6 +1,15 @@
 // Geometry and collision checks. This test runs without creating an OpenGL
 // context. The undisturbed seabed below is the CPU heightfield before digging.
 #include "scene/anchors.hpp"
+#include "scene/ads_gear.hpp"
+#include "scene/argonaut.hpp"
+#include "scene/artifacts.hpp"
+#include "scene/superstructure.hpp"
+#include "scene/interior_b64.hpp"
+#include "scene/case_collision.hpp"
+#include "scene/case_props.hpp"
+#include "app/manifest.hpp"
+#include "app/ads.hpp"
 #include "scene/bow_openings.hpp"
 #include "scene/bow_gear.hpp"
 #include "scene/bow_weather.hpp"
@@ -103,13 +112,13 @@ void checkPortal(const Room& r) {
     collision::addCarvedRoom(r.boundsMin,r.boundsMax,r.portal);
     vec3 center=(vec3(r.portal[0])+vec3(r.portal[1])+vec3(r.portal[2])+vec3(r.portal[3]))*.25f;
     float start=center.y+3.1f;
-    auto preset=fixedView(r.roomId==5 ? 24 : 20+r.roomId);
+    auto preset=fixedView(r.roomId==4?25:r.roomId==5?24:20+r.roomId);
     float floor;
     require(collision::roomFloorAt(preset.position,floor) && preset.position.y>=floor+.85f,
             std::string("room camera outside: ")+r.name);
     // Inside the actual triangle mesh the inspection camera must not
     // cross any portal beams, props or lines between sample points.
-    const int shot=r.roomId==5?kCabinLast:20+r.roomId;
+    const int shot=r.roomId==4?25:r.roomId==5?24:20+r.roomId;
     require(isCabinShot(shot),"missing tour");
     auto last=cabinTourPose(shot,0.f);
     float arc=0.f;
@@ -127,6 +136,50 @@ void checkPortal(const Room& r) {
         last=now;
     }
     std::printf("PASS interior tour %d: %.2f m, 90 unobstructed camera segments\n",shot,arc);
+    if (r.roomId==4) {
+        using namespace manifest;
+        auto shell=superstructure::build();
+        geometry(shell,"decks around B-64");
+        for(float u:{-.68f,0.f,.68f})for(float v:{-.72f,0.f,.72f}) {
+            const V origin=breach+V(2.f,v,u);
+            require(!hit(shell,-1.f,origin,{-1,0,0},0,2.69f),"steel closes cabin");
+            require(!hit(r.mesh,-1.f,origin,{-1,0,0},0,2.69f),"prop closes cabin");
+        }
+        const V sideOrigin=breach+V(2.f,.3f,1.86f);
+        require(hit(r.mesh,-1.f,sideOrigin,{-1,0,0},0,2.69f),"side frame lost");
+        Rov rov;
+        rov.setPose({16.2f,15.8f,centerZ},270,0);
+        PilotInput pilot;
+        for(int leg=0;leg<2;++leg) {
+            pilot.surge=leg?-1.f:1.f;
+            for(int i=0;i<1500;++i) {
+                rov.update(1.f/120.f,pilot);
+                V q=rov.state().position;
+                require(finite(q) && std::abs(q.z-centerZ)<.11f,"ROV slid out the side");
+                if(leg?q.x>15.6f:q.x<10.67f)break;
+            }
+            require(leg?rov.state().position.x>15.6f:rov.state().position.x<10.67f,"ROV side route");
+        }
+        for(bool walk:{false,true}){
+            Ads suit;
+            suit.init({walk?10.4f:16.5f,walk?14.32f:14.54f,centerZ},walk?.5f*kPi:1.5f*kPi,0);
+            AdsInput cmd;
+            cmd.moveForward=1;
+            cmd.boost=true;
+            for(int i=0;i<1200;++i) {
+                const V before=suit.state().position;
+                suit.update(1.f/120.f,cmd);
+                const V p=suit.state().position;
+                require(finite(p) && glm::length(p-before)<.06f,"suit jumped at the sill");
+                if(walk?p.x>15.4f:p.x<9.9f) break;
+            }
+            require(walk?suit.state().position.x>15.4f:suit.state().position.x<9.9f,"suit passage");
+            if(walk)require(suit.state().mode==AdsMode::Swimming,"walked in open water");
+        }
+        std::printf("PASS B-64 open skin, ROV round trip, ADS ingress and walk off sill\n");
+        collision::clearCarvedRooms();
+        return;
+    }
     float end=std::max(center.y-3.1f,r.boundsMin.y+.51f);
     vec3 pos(center.x,start,center.z);
     for(int leg=0;leg<2;++leg) {
@@ -242,8 +295,93 @@ void fracture(const MeshData& mesh) {
     std::printf("PASS 3 open flues, 6 closed doors, boiler ray, suit and ROV contacts\n");
 }
 
+void trailChecks() {
+    using namespace manifest;
+    auto add=[](const Room& room){collision::addCarvedRoom(room.boundsMin,room.boundsMax,room.portal);};
+    collision::clearCarvedRooms();
+    add(interior_cargo::build());add(interior_b64::build());add(interior_marconi::build());
+    for(int i=0;i<parts;++i) {
+        auto mesh=manifest::build(Part(i));
+        geometry(mesh,("trail part "+std::to_string(i)).c_str());
+    }
+    auto aim=[](V eye,V p){
+        Camera cam;
+        V v=p-eye;
+        cam.position=eye;
+        cam.yaw=std::atan2(v.x,-v.z);
+        cam.pitch=std::atan2(v.y,std::hypot(v.x,v.z));
+        return cam;
+    };
+    // Rigid lock transforms keep the bit in the keyway and all dial
+    // centres attached as the wheel drives the door around the hinge.
+    for(float t:{0.f,.13f,.6f,1.f}){
+        auto map=[](glm::mat4 m,V p){return V(m*glm::vec4(p,1.f));};
+        require(glm::length(map(doorModel(t),hinge)-hinge)<.0001f,"hinge moved");
+        require(glm::length(map(keyModel(t,.75f),keyhole)-map(doorModel(t),keyhole))<.0001f,"key slipped");
+        for(int i=0;i<3;++i){
+            const V axle=dialLocal(i);
+            const V p=safeOrigin+axle.x*safeRight+axle.y*up+axle.z*safeFront;
+            require(glm::length(map(dialModel(t,i,4.f),p)-map(doorModel(t),p))<.0001f,"loose dial");
+        }
+    }
+    const Camera tray=aim({8.47f,16.04f,114.83f},key);
+    const Camera paper=aim({-1.72f,22.94f,132.4f},tape);
+    const Camera face=aim({3.f,-.22f,50.72f},lock);
+    const Camera rear=aim(safeOrigin-safeFront*1.47f,lock);
+    const Camera gem=aim(face.position,pendant);
+    auto check=[&](bool tapeFirst) {
+        setDoorContact(0.f);
+        Trail t;
+        auto use=[&](const Camera& c,bool clean=true){return t.update(1.f/60.f,c,true,false,clean);};
+        require(!use(rear) && !t.inspected(),"reached through rear of safe");
+        require(!use(aim({6.25f,15.72f,114.82f},key)),"reached through cabin wall");
+        require(!use(aim({7.04f,14.45f,114.82f},key)),"reached through dresser");
+        require(!use(aim({7.04f,15.81f,117.58f},key)),"key beyond arm reach");
+        require(!use(aim({8.47f,16.04f,114.83f},{10.f,16.f,114.8f})),"key behind diver");
+        require(!use(aim({-1.9f,21.71f,134.2f},tape)),"reached through recorder");
+        require(use(face,false) && t.inspected() && !t.outerOpen(),"muddy safe");
+        require(use(face) && !t.outerOpen() && !t.entering(),"safe without key");
+        if(tapeFirst)require(use(paper) && t.hasTape(),"tape-first route");
+        require(use(tray) && t.hasKey() && !use(tray),"key duplicated or lost");
+        if(!tapeFirst) {
+            require(use(face) && t.outerOpen() && !t.entering(),"entered without reading tape");
+            require(use(paper) && t.hasTape(),"tape after unlocking outer door");
+        }
+        require(!use(paper),"copied tape still consuming the action key");
+        require(use(face,false) && !t.entering(),"uncleared inner lock");
+        require(use(face) && t.entering(),"keypad did not open");
+        t.press(4);t.press(3);t.press(Trail::Erase);
+        require(t.digits()=="4","backspace");
+        t.press(Trail::Accept);
+        require(t.entering() && !t.unlocked(),"short entry");
+        t.press(Trail::Cancel);
+        require(t.outerOpen() && !t.entering() && t.digits().empty(),"cancel lost key or kept digits");
+        require(use(face) && t.entering(),"retry");
+        t.update(.02f,tray,false,false,true);
+        require(!t.entering(),"input after leaving safe");
+        require(use(face) && t.entering(),"approach again");
+        for(int n:{8,7,4,2})t.press(n);
+        require(t.digits()=="874","fourth digit should be ignored");
+        t.press(Trail::Accept);
+        require(t.rejected() && t.entering() && !t.unlocked(),"wrong code accepted");
+        for(const char* c=code;*c;++c)t.press(*c-'0');
+        t.press(Trail::Accept);
+        require(t.unlocked() && !t.entering() && t.openAmount()==0.f,"code did not release door");
+        require(!t.update(swingSeconds*.5f,gem,true,false,true) && !t.recovered(),"pickup during swing");
+        t.update(swingSeconds,gem,false,false,true);
+        require(t.openAmount()==1.f && t.next()==Target::Jewel,"door did not open");
+        require(!use(aim(rear.position,pendant)),"jewel through safe wall");
+        require(use(gem) && !use(gem) && t.returning(),"jewel duplicate or missing");
+        require(!t.delivered() && t.update(.01f,gem,false,true,true) && t.delivered(),"delivery missing");
+        require(!t.update(.01f,gem,true,true,true) && t.next()==Target::None,"duplicate delivery");
+    };
+    check(false);check(true);
+    collision::clearCarvedRooms();
+    std::printf("PASS side quest permutations, obstruction, two locks, retry, timing and delivery\n");
+}
+
 void track() {
-    require(nextTourShot(3)==1 && nextTourShot(21)==22 && nextTourShot(24)==21,
+    require(nextTourShot(3)==1 && nextTourShot(21)==22 && nextTourShot(24)==25 && nextTourShot(25)==21,
             "room and deck cycles must stay separate");
     for(int shot=1;shot<=kSurveyShots;++shot) for(int i=0;i<=480;++i) {
         auto p=bowTourPose(shot,float(i)/480.f);
@@ -256,6 +394,46 @@ void track() {
 }
 int main() {
     try {
+        geometry(ads_gear::build(),"helmet and jet");
+        {
+            Ads lit, dark;
+            for(Ads* suit:{&lit,&dark}) {
+                suit->init({0,28,-20},0,0);
+                suit->refit();
+                suit->setInfiniteResources(false);
+            }
+            dark.setWorkLights(false);
+            for(int i=0;i<120;++i) { lit.update(1.f/60.f,{});dark.update(1.f/60.f,{}); }
+            require(dark.state().battery-lit.state().battery>.00027f,"lamp switch does not save power");
+            require(std::abs(lit.state().oxygenSeconds-dark.state().oxygenSeconds)<.01f,"lamp changes scrubber");
+            const auto charge=lit.state().battery;
+            lit.setPose({0,27,-20},10,20);
+            require(lit.state().battery==charge,"view change refilled battery");
+            lit.setGearVisible(true);
+            bool jet=false;
+            lit.onToolImpact=[&](glm::vec3 p,glm::vec3 dir){
+                const auto ref=glm::vec3(lit.gearTransform()*glm::vec4(ads_gear::nozzle(),1.f));
+                require(glm::length(p-ref)<.001f,"jet origin differs from tool");
+                require(std::abs(glm::length(dir)-1.f)<1.e-5f,"invalid jet direction");
+                jet=true;
+            };
+            AdsInput input;input.zoom=true;
+            lit.update(1.f/60.f,input);
+            require(jet,"no jet in open water");
+        }
+        geometry(argonaut::build(),"recovery vehicle");
+        for(const auto& joint:ads_gear::manipulator())geometry(joint,"claw link");
+        for(const auto& item:artifacts::pickups())geometry(item.mesh,item.name.c_str());
+        for(glm::vec3 tip : {ads_gear::parked,glm::vec3(.12f,-.04f,-2.2f),glm::vec3(0,-.7f,-.82f)}) {
+            const auto open=ads_gear::reach(tip,0.f),shut=ads_gear::reach(tip,1.f);
+            const auto fingertip=glm::vec4(.003f,.145f,0,1);
+            for (int i=ads_gear::Finger0;i<ads_gear::JointCount;++i){
+                require(glm::length(glm::vec3(shut[i]*fingertip)-tip)<.022f,"claw contact missed");
+                require(glm::length(glm::vec3(open[i]*fingertip)-tip)>.05f,"claw could not open");
+                require(glm::length(open[i][3]-shut[i][3])<1.e-5f,"finger pin moved");
+            }
+            for(const auto& joint:shut)require(glm::determinant(joint)>0.f,"claw collapsed");
+        }
         auto m=hull::buildBow();
         geometry(m,"bow skin");
         apertures(m);
@@ -275,6 +453,8 @@ int main() {
         checkPortal(interior_stairs::build());
         checkPortal(interior_boiler::build());
         checkPortal(interior_marconi::build());
+        checkPortal(interior_b64::build());
+        trailChecks();
     } catch(const std::exception& e) {
         std::fprintf(stderr,"FAIL: %s\n",e.what());
         return 1;

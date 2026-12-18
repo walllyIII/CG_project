@@ -1,4 +1,5 @@
 #include "scene/superstructure.hpp"
+#include "scene/case_layout.hpp"
 #include "scene/geo.hpp"
 #include "scene/hull.hpp"
 #include "engine/log.hpp"
@@ -441,11 +442,24 @@ void buildSideWalls(MeshData& m) {
         // ---- B deck: square balcony-suite windows -----------------------------
         {
             const Wall w = sideWall(bHalf, side);
-            windowTier(m, w, kS0, kS1, Height{nullptr, kCDeckY}, Height{nullptr, kBDeckY}, bCenters, kBW,
-                       Height{nullptr, kBY0}, Height{nullptr, kBY1}, 0.18f, false);
+            // Split the starboard wall, leaving two missing windows and
+            // the sheared pier between them. The room owns the ragged lip.
+            const float split=manifest::centerZ-kZ0;
+            auto tier=[&](float lo,float hi) {
+                std::vector<float> windows;
+                for(float c:bCenters)
+                    if(c-kBW>lo && c+kBW<hi) windows.push_back(c);
+                windowTier(m,w,lo,hi,Height{nullptr,kCDeckY},Height{nullptr,kBDeckY},
+                           windows,kBW,Height{nullptr,kBY0},Height{nullptr,kBY1},.18f,false);
+            };
+            if (side>0) {
+                tier(kS0,split-manifest::cutHalf);
+                tier(split+manifest::cutHalf,kS1);
+            } else tier(kS0,kS1);
             // vertical framing at every other pier
             for (size_t i = 1; i + 1 < bCenters.size(); i += 2) {
                 const float s = 0.5f * (bCenters[i] + bCenters[i + 1]);
+                if(side>0 && std::abs(s-split)<manifest::cutHalf+.09f) continue;
                 boxEdges(m, w.pos(s - 0.07f, kCDeckY + 0.04f), glm::vec3(0.0f, 0.0f, 0.14f),
                          glm::vec3(0.0f, kBDeckY - kCDeckY - 0.08f, 0.0f),
                          glm::vec3(side * 0.055f, 0.0f, 0.0f), wearAt(s, 15.5f));

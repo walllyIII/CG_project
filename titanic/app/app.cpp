@@ -1,10 +1,12 @@
 #include "app/app.hpp"
+#include "app/guidance.hpp"
 #include "engine/input.hpp"
 #include "engine/log.hpp"
 #include "engine/paths.hpp"
 #include "engine/noise.hpp"
 #include "engine/timer.hpp"
 #include "scene/collision.hpp"
+#include "scene/case_collision.hpp"
 #include "scene/break_plant.hpp"
 #include "scene/deformation.hpp"
 #include "scene/fauna.hpp"
@@ -148,26 +150,7 @@ bool App::init() {
         logger::info("deformation: dev craters brushed (TITANIC_DIG)");
     }
     m_scene.build();
-    m_gameplay.init(m_scene);
-    // W4: only the genuinely silt-buried items need the water jet first (v2 9.4 wants at
-    // least three mainline artifacts to be uncovered by blowing). The deck binnacle stays
-    // reachable, the three interior items + the safe are buried.
-    const char* buriedNames[] = {"Ship's Bell", "Boiler Nameplate", "Marconi Coil", "Safe"};
-    for (int i = 0; i < m_scene.pickupCount(); ++i) {
-        const PickupInfo& info = m_scene.pickupInfo(i);
-        bool buried = false;
-        for (const char* name : buriedNames) {
-            if (info.name == name) buried = true;
-        }
-        if (buried) silt_blow::registerArtifact(info.name.c_str(), info.position, info.radius * 1.6f, 0.12f);
-    }
-    m_gameplay.setRevealRule([](const std::string& name) {
-        const silt_blow::Artifact* list = silt_blow::artifacts();
-        for (int i = 0; i < silt_blow::artifactCount(); ++i) {
-            if (name == list[i].name) return list[i].revealed;
-        }
-        return true;   // not registered as buried
-    });
+    initSalvage();
     m_osd.init();
 
     if (interactive) {
@@ -196,8 +179,11 @@ bool App::init() {
     // Footfalls leave real footprints in the R16F deformation field; the silt puff
     // particle burst is wired in when the W4 particle system lands.
     m_ads.onFootstep = [](const glm::vec3& foot, float radius) {
-        deformation::footprint(foot, radius, 0.05f);
-        deformation::uploadIfDirty();
+        float roomFloor;
+        if(!collision::roomFloorAt(foot,roomFloor) && foot.y<=deformation::heightAt(foot.x,foot.z)+.15f){
+            deformation::footprint(foot, radius, 0.05f);
+            deformation::uploadIfDirty();
+        }
         silt_blow::footstep(foot);
     };
     // W4 water jet (v2 9.4): silt_blow raycasts, carves the R16F sediment (max 0.4 m) and
@@ -208,12 +194,47 @@ bool App::init() {
     if (envNumber("TITANIC_TOUR", shot) && shot >= 1.0f && shot <= float(kCabinLast) &&
         shot == std::floor(shot)) m_pathShot = int(shot);
     applyView(m_options.view);
+    if (!m_freecam) {
+        m_helpVisible=false;
+        m_trackCase=m_options.view==26 || m_options.view==25;
+        m_gameplay.update(0.f,activeCamera(),false,false,false);
+    }
     bool tour=false;
     if(interactive && m_freecam && envFlag("TITANIC_FLYBY",tour) && tour)
         m_surveyShot=(isCabinShot(m_viewIndex) || m_viewIndex==kFractureShot)?m_viewIndex:1;
     logger::info("app initialised: mode=%d view=%d render=%dx%d", (int)m_options.mode, m_options.view,
                  renderWidth, renderHeight);
     return true;
+}
+
+void App::initSalvage() {
+    manifest::setDoorContact(0.f);
+    m_lockPose={};
+    m_refit=false;
+    m_replenished=m_onStation=0.f;
+    for(int i=0;i<m_scene.pickupCount();++i)m_scene.setPickupVisible(i,true);
+    m_gameplay.init(m_scene);
+    silt_blow::reset();
+    // W4: only the genuinely silt-buried items need the water jet first (v2 9.4 wants at
+    // least three mainline artifacts to be uncovered by blowing). The deck binnacle stays
+    // reachable, the safe door has a separate silt layer.
+    const char* buriedNames[] = {"Ship's Bell", "Boiler Nameplate", "Marconi Coil"};
+    for (int i = 0; i < m_scene.pickupCount(); ++i) {
+        const PickupInfo& info = m_scene.pickupInfo(i);
+        bool buried = false;
+        for (const char* name : buriedNames) {
+            if (info.name == name) buried = true;
+        }
+        if (buried) silt_blow::registerArtifact(info.name.c_str(), info.position, info.radius * 1.6f, 0.12f);
+    }
+    silt_blow::registerArtifact("Safe lock",manifest::lock,.42f,.12f);
+    m_gameplay.setRevealRule([](const std::string& name) {
+        const silt_blow::Artifact* list = silt_blow::artifacts();
+        for (int i = 0; i < silt_blow::artifactCount(); ++i) {
+            if (name == list[i].name) return list[i].revealed;
+        }
+        return true;   // not registered as buried
+    });
 }
 
 void App::shutdown() {
@@ -287,6 +308,7 @@ void App::applyEnvOverrides() {
 void App::applyView(int index) {
     if (index < 0 || index >= kViewCount) return;
     m_surveyShot = 0;
+    m_lift=Lift{};
     const ViewPose pose = fixedView(index);
     setActivePose(pose.position, pose.yawDeg, pose.pitchDeg);
     if(index>=21 && !m_freecam) m_ads.setPose(pose.position-glm::vec3(0,Ads::eyeHeight(),0),pose.yawDeg,pose.pitchDeg);
@@ -378,7 +400,7 @@ void App::updateArgus(float dt, bool snap) {
 
     // Hold station for the hand-off. Following the diver overhead would
     // keep moving the recovery point out of the 6 m interaction range.
-    if (m_gameplay.collected() >= 4 && !m_gameplay.complete()) return;
+    if (m_gameplay.awaitingPickup() || m_onStation>0.f || m_refit || m_ads.state().rescueCountdown) return;
 
     float height = 7.7f, lead = 0.5f;
     envNumber("TITANIC_ARGUSH", height);     // dev: placement experiments
@@ -463,14 +485,13 @@ void App::renderFrame(float time, float dt, bool cameraCut, bool still, bool ove
     }
 
 
-    // The DSV ARGONAUT hangs at the Argus light position and noses down at the subject:
-    // local -Z is forward, so the model matrix orients that axis along (target - position).
+    // The carrier holds a level heading over the wreck. Its light bank
+    // tracks the subject independently so the entire sub does not roll
+    // 90 degrees whenever a diver turns beneath it.
     {
         const glm::vec3 position = m_argusPosition;
-        glm::vec3 forward = m_argusTarget - position;
-        forward = glm::dot(forward, forward) > 1e-6f ? glm::normalize(forward) : glm::vec3(0.0f, -1.0f, 0.0f);
-        glm::vec3 upHint(0.0f, 1.0f, 0.0f);
-        if (std::abs(glm::dot(forward, upHint)) > 0.95f) upHint = glm::vec3(0.0f, 0.0f, 1.0f);
+        const glm::vec3 forward=glm::normalize(glm::vec3(-.29f,-.061f,-1.f));
+        const glm::vec3 upHint(0,1,0);
         const glm::vec3 right = glm::normalize(glm::cross(upHint, -forward));
         const glm::vec3 up = glm::cross(-forward, right);
         glm::mat4 model(1.0f);
@@ -481,12 +502,30 @@ void App::renderFrame(float time, float dt, bool cameraCut, bool still, bool ove
         m_scene.setArgusTransform(model);
     }
     // First-person rig rides the camera; hidden in the F8 free-flight camera.
-    m_scene.setGearTransform(m_ads.gearTransform());
+    // The camera and life support pause at the dials. Keep their physical
+    // counterparts in motion while the overlay is accepting digits.
+    const auto& trail=m_gameplay.trail();
+    const float follow=1.f-std::exp(-dt*14.f);
+    for(int i=0;i<3;++i) {
+        const char digit=trail.unlocked()?manifest::code[i]:
+            i<int(trail.digits().size()) ? trail.digits()[size_t(i)] : '0';
+        float& value=m_lockPose.dial[size_t(i)];
+        value+=std::remainder(float(digit-'0')-value,10.f)*follow;
+    }
+    m_lockPose.inserted=trail.outerOpen();
+    if(m_lockPose.inserted)m_lockPose.turned+=follow*(1.f-m_lockPose.turned);
+    m_scene.setCaseState(trail.hasKey(),trail.recovered(),silt_blow::clearing("Safe lock"),
+                         trail.openAmount(),m_lockPose);
+    for(int i=0;i<m_gameplay.total();++i)
+        m_scene.setResidue(i,1.f-silt_blow::clearing(m_gameplay.item(i).name));
+    const auto gear=m_ads.gearTransform();
+    m_scene.setGearTransform(gear);
     m_scene.setGearVisible(m_gearVisible && !m_freecam);
     m_scene.update(cam.position);
     deformation::uploadIfDirty();
     fauna::update((still || m_timeFrozen) ? 0.0f : frame.dt, time, cam.position, cam.forward());
     m_scene.setDynamicItems(fauna::items());
+    if(!m_freecam && m_gearVisible && m_ads.gearVisible())appendRecovery(gear,frame);
 
     {
         static bool trace = false;
@@ -498,7 +537,8 @@ void App::renderFrame(float time, float dt, bool cameraCut, bool still, bool ove
     }
     m_renderer.render(frame, m_scene, m_params);
 
-    if (overlay && !m_hideHud) {
+    if (overlay && (!m_hideHud || m_gameplay.trail().entering() || m_logVisible ||
+                    (!m_freecam && (m_ads.state().missionFailed || m_ads.state().rescueCountdown)))) {
         m_renderer.beginOverlay();
         OsdData data;
         fillOsd(data, time);
@@ -535,6 +575,59 @@ void App::fillOsd(OsdData& data, float time) const {
     data.taskLine = m_gameplay.objective();
     data.taskProgress = m_gameplay.progress();
     if (!m_freecam) {
+        const auto& trail=m_gameplay.trail();
+        data.caseActive=m_trackCase;
+        data.caseSteps=int(trail.hasKey())+int(trail.hasTape())+int(trail.unlocked())+
+                       int(trail.recovered())+int(trail.delivered());
+        if(!m_freecam && m_lift.age<Lift::end)data.reticle=false;
+        data.guidedDemo=m_options.guidedDemo;
+        data.logVisible=m_logVisible;
+        data.combination=trail.entering();
+        if (data.logVisible || data.combination) data.evidence=trail.log();
+        if (data.combination) {
+            data.rejected=trail.rejected();
+            data.tapeHint=m_showTape && trail.hasTape() ? manifest::code : nullptr;
+            data.inputDigits=trail.digits();
+        }
+        data.taskLine=m_trackCase ? trail.objective() : m_gameplay.objective();
+        data.hint=nullptr;
+        data.action=m_gameplay.prompt();
+        data.news=m_gameplay.lastMessage();
+        if (trail.unlocked() && trail.openAmount()>=1.f && !trail.recovered()) data.news=nullptr;
+        if(trail.unlocked() && trail.openAmount()<1.f) {
+            data.action="UNLOCKED  /  STAND CLEAR";
+            data.news=nullptr;
+        }
+        if (trail.focused()==manifest::Target::Safe) data.exposureProgress=silt_blow::clearing("Safe lock");
+        else if(m_gameplay.focusedItem()>=0)
+            data.exposureProgress=silt_blow::clearing(m_gameplay.item(m_gameplay.focusedItem()).name);
+        const bool resupply=m_refit || ads.rescueCountdown;
+        if(resupply) {
+            data.action=data.news=nullptr;
+            data.taskLine=ads.rescueCountdown?"EMERGENCY  /  RETURN TO ARGONAUT":
+                          "REFIT  /  APPROACH ARGONAUT   I TO CANCEL";
+            data.reserve=ads.rescueCountdown?std::max(0.f,Ads::reserveSeconds-ads.rescueSeconds):-1.f;
+        } else if(m_replenished>0.f && !data.news && !data.action) {
+            data.news="ARGONAUT  /  SCRUBBER AND BATTERY REPLACED";
+        }
+        data.diveEnded=ads.missionFailed;
+        const auto goal=diveBearing(m_gameplay,m_trackCase,cam.position,m_argusPosition,resupply);
+        if (goal.label && !data.action && !data.news && !data.combination && !data.logVisible) {
+            const glm::vec3 v=goal.position-cam.position;
+            data.range=glm::length(v);
+            data.rise=v.y;
+            data.waypoint=goal.label;
+            data.pointing=resupply || m_guideSeconds>0.f;
+            const float dx=std::hypot(v.x,v.z);
+            data.headingError=dx>.24f ? std::remainder(std::atan2(v.x,-v.z)-cam.yaw,2.f*kPi) : 0.f;
+            // Project with the unjittered lens, including helmet roll. Behind the
+            // camera use the shortest yaw turn, never an inverted projection.
+            const float ratio=float(data.screenWidth)/float(std::max(1,data.screenHeight));
+            const auto clip=cam.proj(ratio)*cam.view()*glm::vec4(goal.position,1.f);
+            if(clip.w>cam.nearZ) data.projected=glm::vec2(clip.x,-clip.y)/clip.w;
+            else if(dx>.24f) data.projected={std::copysign(2.f,data.headingError),0.f};
+            else data.projected={0.f,-std::copysign(2.f,v.y)};
+        }
         data.walking = ads.mode == AdsMode::Walking;
         data.oxygen = clampf(ads.oxygenSeconds / (48.0f * 60.0f), 0.0f, 1.0f);
         data.battery = clampf(ads.battery, 0.0f, 1.0f);
@@ -646,10 +739,139 @@ AdsInput App::readAds(bool keyboard) {
     return ads;
 }
 
+void App::visitObservation() {
+    if(!m_options.guidedDemo || m_gameplay.trail().entering() || m_ads.state().missionFailed) return;
+    using V=glm::vec3;
+    using manifest::Target;
+    V eye,aim;
+    const auto tender=[&]{
+        // Start 8 m away. The pilot must still close the final gap.
+        eye=m_argusPosition+V(-1.45f,1.92f,-7.7f);
+        aim=m_argusPosition;
+    };
+    if(m_trackCase){
+        switch(m_gameplay.trail().next()){
+        case Target::Tag: eye=fixedView(26).position;aim=manifest::tag;break;
+        case Target::Key: eye={8.98f,16.11f,114.919f};aim=manifest::key;break;
+        case Target::Tape:eye={-1.49f,22.91f,132.38f};aim=manifest::tape;break;
+        case Target::Safe:eye={3.047f,-.235f,50.792f};aim=manifest::lock;break;
+        case Target::Jewel:eye={3.159f,-.31f,50.871f};aim=manifest::pendant;break;
+        case Target::Tender:tender();break;
+        default:return;
+        }
+    } else {
+        if(m_gameplay.complete()) return;
+        int i=0;
+        while(i<4 && m_gameplay.collectedAt(i))++i;
+        if(i==4)tender();
+        else {
+            constexpr V stops[]={{.55f,18.52f,87.55f},{.75f,10.12f,121.f},
+                                 {1.40f,22.82f,132.99f},{-3.f,24.02f,136.62f}};
+            eye=stops[i]; aim=m_gameplay.item(i).position;
+        }
+    }
+    const V d=aim-eye;
+    m_ads.setPose(eye-V(0,Ads::eyeHeight(),0),std::atan2(d.x,-d.z)*kRadToDeg,
+                  std::atan2(d.y,std::hypot(d.x,d.z))*kRadToDeg);
+    m_logVisible=false;
+    m_helpVisible=false;
+    m_viewIndex=-1;
+    m_cameraCut=true;
+    m_lift=Lift{};
+    m_guideSeconds=6.f;
+    updateArgus(0.f,true);
+    logger::info("demo: F3 observation (%.2f, %.2f, %.2f), salvage %d/4",eye.x,eye.y,eye.z,m_gameplay.collected());
+}
+
+void App::stepDive(float dt,const AdsInput& input) {
+    auto& trail=m_gameplay.trail();
+    if(trail.entering() || m_ads.state().missionFailed) return;
+    m_ads.setWorkLights(m_params.lightsOn && m_params.lampIntensity>0.f);
+    m_ads.setRescuePoint(m_argusPosition);
+    m_ads.update(dt,input);
+    if(m_ads.state().missionFailed) return;
+    const auto cam=activeCamera();
+    const auto previous=trail.next();
+    const auto main=m_gameplay.collected();
+    const bool hadKey=trail.hasKey(),hadJewel=trail.recovered();
+    m_lift.age+=dt;
+    if(m_lift.age<Lift::end && (glm::length(cam.position-m_lift.eye)>.53f ||
+        glm::dot(cam.forward(),m_lift.forward)<.77f))m_lift=Lift{};
+    const bool atHook=glm::length(cam.position-m_argusPosition)<Ads::dockRadius;
+    const bool service=(m_refit && atHook) || m_ads.state().rescued;
+    m_replenished=service?4.f:std::max(0.f,m_replenished-dt);
+    if(service) {
+        if(!m_ads.state().rescued)m_ads.refit();
+        m_refit=false;
+        logger::info("ARGONAUT: scrubber and battery replaced");
+    }
+    m_onStation=service || (atHook && m_gameplay.awaitingPickup()) ? 7.f : std::max(0.f,m_onStation-dt);
+    const bool allow=input.interact && !m_refit && !m_ads.state().rescueCountdown;
+    m_gameplay.update(dt,cam,allow,input.scan,atHook);
+    if (m_gameplay.justChanged()) {
+        for (int i=0;i<m_scene.pickupCount();++i)
+            m_scene.setPickupVisible(i,!m_gameplay.collectedAt(i));
+    }
+    if (input.interact) {
+        using manifest::Target;
+        if (!hadKey && trail.hasKey())m_lift={-1,Target::Key,0.f,cam.position,cam.forward()};
+        if (!hadJewel && trail.recovered())m_lift={-1,Target::Jewel,0.f,cam.position,cam.forward()};
+        if (main!=m_gameplay.collected())
+            m_lift={m_gameplay.lastPickup(),Target::None,0.f,cam.position,cam.forward()};
+    }
+    if (allow && (previous!=trail.next() || trail.focused()!=manifest::Target::None)) m_trackCase=true;
+    if (main!=m_gameplay.collected()) m_trackCase=false;
+    const bool changed=previous!=trail.next() || main!=m_gameplay.collected() || service;
+    m_guideSeconds=changed || input.scan ? 10.f : std::max(0.f,m_guideSeconds-dt);
+    if (trail.entering()) { m_helpVisible=false; m_logVisible=false; m_showTape=false; }
+    glm::vec3 pos;
+    const char* name=nullptr;
+    while(silt_blow::consumeRevealEvent(pos,name))
+        logger::info("silt_blow: exposed '%s' at (%.2f %.2f %.2f)",name?name:"?",pos.x,pos.y,pos.z);
+}
+
 void App::handleHotkeys(bool keyboard) {
     Input& input = Input::instance();
 
-    // Esc always works: close the panel -> release the mouse -> quit.
+    if(!m_freecam && m_ads.state().missionFailed) {
+        if(input.pressed(GLFW_KEY_ESCAPE))glfwSetWindowShouldClose(m_window->handle(),GLFW_TRUE);
+        if(input.pressed(GLFW_KEY_F12))saveScreenshot();
+        if(input.pressed(GLFW_KEY_ENTER) || input.pressed(GLFW_KEY_KP_ENTER)) {
+            initSalvage();
+            m_ads.refit();
+            applyView(m_options.view);
+            m_trackCase=m_options.view==26 || m_options.view==25;
+            m_guideSeconds=10.f;
+            m_helpVisible=m_logVisible=m_showTape=m_hideHud=false;
+            m_gameplay.update(0.f,activeCamera(),false,false,false);
+            setCaptured(true);
+        }
+        return;
+    }
+    auto& pad=m_gameplay.trail();
+    if (pad.entering()) {
+        for(int key:input.presses()) {
+            if(!pad.entering()) break;
+            if(key>=GLFW_KEY_0 && key<=GLFW_KEY_9) pad.press(key-GLFW_KEY_0);
+            if(key>=GLFW_KEY_KP_0 && key<=GLFW_KEY_KP_9) pad.press(key-GLFW_KEY_KP_0);
+            if(key==GLFW_KEY_J) m_showTape=!m_showTape;
+            if(key==GLFW_KEY_ESCAPE) pad.press(manifest::Trail::Cancel);
+            if(key==GLFW_KEY_BACKSPACE) pad.press(manifest::Trail::Erase);
+            if(key==GLFW_KEY_ENTER || key==GLFW_KEY_KP_ENTER) pad.press(manifest::Trail::Accept);
+        }
+        return;
+    }
+    if (m_logVisible) {
+        if (input.pressed(GLFW_KEY_F)) {
+            m_trackCase=!m_trackCase;
+            m_guideSeconds=9.f;
+            m_logVisible=false;
+        } else if (input.pressed(GLFW_KEY_ESCAPE) || input.pressed(GLFW_KEY_J)) m_logVisible=false;
+        if (input.pressed(GLFW_KEY_F12)) saveScreenshot();
+        return;
+    }
+
+    // Esc closes the panel, releases the mouse, then quits.
     if (input.pressed(GLFW_KEY_ESCAPE)) {
         if (m_panelVisible) {
             m_panelVisible = false;
@@ -660,6 +882,7 @@ void App::handleHotkeys(bool keyboard) {
             glfwSetWindowShouldClose(m_window->handle(), GLFW_TRUE);
         }
     }
+    if(!m_freecam && m_ads.state().rescueCountdown) return;
     if (input.pressed(GLFW_KEY_F1) || (keyboard && input.pressed(GLFW_KEY_TAB))) {
         m_panelVisible = !m_panelVisible;
         setCaptured(!m_panelVisible);
@@ -670,7 +893,12 @@ void App::handleHotkeys(bool keyboard) {
     }
     if (input.pressed(GLFW_KEY_F8)) {
         m_surveyShot = 0;
+        m_logVisible=false;
+        m_lift=Lift{};
         m_freecam = !m_freecam;
+        std::swap(m_hideHud,m_otherHudHidden);
+        m_helpVisible=false;
+        if (!m_freecam) m_guideSeconds=10.f;
         m_params.debugView=0;
         syncControllers(m_freecam);
         m_lightSepTarget = m_freecam ? kLampsOut : 0.16f;
@@ -693,9 +921,31 @@ void App::handleHotkeys(bool keyboard) {
     }
     if (!keyboard) return;
 
+    if (m_panelVisible) return;
+    if(!m_freecam && !m_options.guidedDemo && input.pressed(GLFW_KEY_I)) {
+        m_refit=!m_refit;
+        m_guideSeconds=10.f;
+        m_hideHud=false;
+        return;
+    }
+    if (m_options.guidedDemo && !m_freecam && input.pressed(GLFW_KEY_F3)) {
+        visitObservation();
+        input.consumeMouseDelta();
+        return;
+    }
+    if (!m_freecam && input.pressed(GLFW_KEY_F)) {
+        m_trackCase=!m_trackCase;
+        m_guideSeconds=9.f;
+        m_logVisible=false;
+    }
+    if (!m_freecam && input.pressed(GLFW_KEY_J)) {
+        m_helpVisible=false;
+        m_logVisible=true;
+        return;
+    }
     if (input.pressed(GLFW_KEY_J) && m_freecam) {
-        applyView((m_viewIndex<21 || m_viewIndex>=kViewCount-1) ? 21 : m_viewIndex+1);
-        toast("ROOM %d/4  %s",m_viewIndex-20,fixedView(m_viewIndex).name);
+        applyView((m_viewIndex<21 || m_viewIndex>=kCabinLast) ? 21 : m_viewIndex+1);
+        toast("ROOM %d/5  %s",m_viewIndex-20,fixedView(m_viewIndex).name);
     }
     if (input.pressed(GLFW_KEY_I) && m_freecam && !m_scene.rooms().empty()) {
         m_surveyShot=0;
@@ -706,10 +956,12 @@ void App::handleHotkeys(bool keyboard) {
         for(int j=0;j<4;++j) centre+=.25f*glm::vec3(room.portal[j]);
         const auto d=(room.boundsMin+room.boundsMax)*.5f-centre;
         const float yaw=glm::length(glm::vec2(d.x,d.z))>.25f ? std::atan2(d.x,-d.z)*kRadToDeg : 180.f;
-        setActivePose(centre+glm::vec3(0,2.37f,0),yaw,-69.f);
+        if(room.roomId==4)setActivePose(centre+glm::vec3(3.15f,0,0),-90.f,-2.f);
+        else setActivePose(centre+glm::vec3(0,2.37f,0),yaw,-69.f);
         m_cameraCut=true;
         m_lightSepTarget=kLampsOut;
-        toast("PORTAL %s   Q descends, E ascends",room.name);
+        if(room.roomId==4)toast("B-64   W through the side breach");
+        else toast("PORTAL %s   Q descends, E ascends",room.name);
         logger::info("ROV: portal %s, centre %.2f %.2f %.2f",room.name,centre.x,centre.y,centre.z);
     }
     if (m_freecam && (input.pressed(GLFW_KEY_Y) || input.pressed(GLFW_KEY_U) || input.pressed(GLFW_KEY_F10))) {
@@ -749,7 +1001,7 @@ void App::handleHotkeys(bool keyboard) {
     }
     if (input.pressed(GLFW_KEY_L)) {
         m_params.lightsOn = !m_params.lightsOn;
-        toast("ROV LAMPS %s", m_params.lightsOn ? "ON" : "OFF");
+        toast("WORK LAMPS %s", m_params.lightsOn ? "ON" : "OFF");
     }
     if (input.pressed(GLFW_KEY_G)) {
         m_params.argusOn = !m_params.argusOn;
@@ -785,7 +1037,8 @@ void App::handleHotkeys(bool keyboard) {
         toast("DEPTH HOLD %s", m_rov.state().depthHold ? "ON" : "OFF");
     }
     if (input.pressed(GLFW_KEY_X)) {
-        m_rov.levelCamera();
+        if(m_freecam)m_rov.levelCamera();
+        else m_ads.levelCamera();
         toast("CAMERA LEVEL");
     }
     if (input.pressed(GLFW_KEY_EQUAL) || input.pressed(GLFW_KEY_KP_ADD)) {
@@ -857,7 +1110,7 @@ void App::drawPanel() {
     ImGui::SameLine();
     ImGui::Checkbox("Hide HUD (O)",&m_hideHud);
     ImGui::SeparatorText("Lights");
-    ImGui::Checkbox("ROV lamps (L)", &m_params.lightsOn);
+    ImGui::Checkbox("Work lamps (L)", &m_params.lightsOn);
     ImGui::SameLine();
     ImGui::Checkbox("Argus flood (G)", &m_params.argusOn);
     ImGui::SameLine();
@@ -945,10 +1198,11 @@ void App::drawUi(float dt) {
                 "Shift          thruster boost   Alt        fine control\n"
                 "ROV: Q / E  down / up   RMB  zoom    wheel  thruster gain\n"
                 "ROV: Y  bow   U  cabins   F10  fracture   I  hatch   J  room    Suit: RMB  jet\n"
-                "Suit: hold middle mouse to aim the hand lamp\n"
+                "Suit: F  track salvage / B-64   J  dive log   Q  bearing   E  inspect\n"
+                "Suit: I  request / cancel refit   L  lights    MMB  aim work lamp\n"
                 "Z  depth hold    X  level the camera    K  scaling lasers\n"
                 "\n"
-                "L  ROV lamps      G  Argus flood     B  lamps beside the lens (backscatter)\n"
+                "L  work lamps     G  Argus flood     B  lamps beside the lens (backscatter)\n"
                 "V  scattering     N  marine snow     H  shadows      T  AgX / ACES\n"
                 "1-9  presets    0  cycle bow    - / =  exposure    F5/6/7/9  debug\n"
                 "F8  free camera / suit    M  scan layers    O  HUD     P  pause tour/time\n"
@@ -1054,6 +1308,7 @@ void App::runInteractive() {
             }
         }
 
+        const bool usingLock=m_gameplay.trail().entering();
         handleHotkeys(!typing);
         if (m_surveyShot && (input.down(GLFW_KEY_W) || input.down(GLFW_KEY_S) ||
             input.down(GLFW_KEY_A) || input.down(GLFW_KEY_D) ||
@@ -1078,31 +1333,9 @@ void App::runInteractive() {
         } else if (m_freecam) {
             m_rov.update(dt, readPilot(!typing));
         } else {
-            const AdsInput adsInput = readAds(!typing);
-            m_ads.update(dt, adsInput);
-            m_ads.setRescuePoint(m_argusPosition);
-            const Camera cam = activeCamera();
-            const bool atArgus = glm::length(cam.position - m_argusPosition) < 6.0f;
-            m_gameplay.update(dt, cam, adsInput.interact, adsInput.scan, atArgus);
-            if (m_gameplay.justChanged()) {
-                for (int i = 0; i < m_scene.pickupCount(); ++i) {
-                    m_scene.setPickupVisible(i, !m_gameplay.collectedAt(i));
-                }
-            }
-            const char* message = m_gameplay.lastMessage();
-            if (!message) {
-                m_lastGameplayMessage.clear();
-            } else if (m_lastGameplayMessage != message) {
-                m_lastGameplayMessage = message;
-                toast("%s", message);
-            }
-            glm::vec3 revealPos(0.0f);
-            const char* revealName = nullptr;
-            while (silt_blow::consumeRevealEvent(revealPos, revealName)) {
-                toast("SEDIMENT CLEARED: %s", revealName ? revealName : "ARTIFACT");
-                logger::info("silt_blow: exposed '%s' at (%.2f %.2f %.2f)", revealName ? revealName : "?",
-                             revealPos.x, revealPos.y, revealPos.z);
-            }
+            const bool paused=usingLock || m_panelVisible || m_logVisible || typing;
+            const AdsInput adsInput = readAds(!paused);
+            if (!paused) stepDive(dt,adsInput);
         }
         if (!m_timeFrozen) m_time += dt;
 
@@ -1166,6 +1399,12 @@ void App::runInteractive() {
 // offline modes
 // ---------------------------------------------------------------------------
 
+bool App::saveDiveFrame(const char* file) {
+    std::vector<uint8_t> pixels;
+    m_renderer.captureRGBA8(pixels);
+    return writePngFile(paths::join(m_options.outputPath,file),m_renderer.width(),m_renderer.height(),pixels);
+}
+
 int App::runCapture() {
     // Dev: TITANIC_CAM="x,y,z,yawDeg,pitchDeg" overrides the preset.
     if (const char* camEnv = std::getenv("TITANIC_CAM")) {
@@ -1176,6 +1415,7 @@ int App::runCapture() {
             logger::info("TITANIC_CAM override: pos=(%.1f %.1f %.1f) yaw=%.1f pitch=%.1f", x, y, z, yaw, pitch);
         }
     }
+    if (const char* route=std::getenv("WL_VERIFY_ROUTE")) return verifyDive(route);
     // Headless interaction probe. Positions the camera near each object
     // and checks the hook distance. Does not test traversal between rooms.
     bool autoplay = false;
@@ -1192,10 +1432,12 @@ int App::runCapture() {
         int sprayed = 0;
         for (int i = 0; i < m_gameplay.total() && i < 4; ++i) {
             const Gameplay::Item& item = m_gameplay.item(i);
+            const glm::vec3 inspection[]={{.55f,18.52f,87.55f},{.75f,10.12f,121.f},
+                                          {1.40f,22.82f,132.99f},{-3.f,24.02f,136.62f}};
             // 1) Blast the silt away (W4 rule: buried items are not reachable before this).
             {
                 Camera sprayCam;
-                sprayCam.position = item.position + glm::vec3(0.55f, 0.80f, 0.55f);
+                sprayCam.position = inspection[i];
                 glm::vec3 aim = glm::normalize(item.position - sprayCam.position);
                 sprayCam.yaw = std::atan2(aim.x, -aim.z);
                 sprayCam.pitch = std::asin(glm::clamp(aim.y, -1.0f, 1.0f));
@@ -1213,8 +1455,7 @@ int App::runCapture() {
                              revealedByName(item.name) ? 1 : 0);
             }
             // 2) Claw it.
-            glm::vec3 dir = glm::normalize(glm::vec3(0.35f, 0.25f, 1.0f));
-            cam.position = item.position + dir * 1.1f;
+            cam.position = inspection[i];
             glm::vec3 fwd = glm::normalize(item.position - cam.position);
             cam.yaw = std::atan2(fwd.x, -fwd.z);
             cam.pitch = std::asin(glm::clamp(fwd.y, -1.0f, 1.0f));
@@ -1234,7 +1475,7 @@ int App::runCapture() {
     // seabed / settle the gait and life-support values.
     if (!m_freecam) {
         for (int i = 0; i < 180; ++i) {
-            m_ads.update(1.0f / 60.0f, AdsInput{});
+            stepDive(1.0f / 60.0f, AdsInput{});
             updateArgus(1.0f / 60.0f, i == 0);
         }
         m_cameraCut = true;
