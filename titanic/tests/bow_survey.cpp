@@ -159,6 +159,49 @@ void checkPromenade(const MeshData& shell, const Room& room) {
     std::printf("PASS starboard survey: %.2f m in %d s, entry through B-64\n",arc,kPromenadeSeconds);
 }
 
+void checkRelic(const MeshData& shell, const MeshData& trim, const MeshData& oxide, const Room& room) {
+    require(nextTourShot(kRelicShot)==kRelicShot && rovOnly(kRelicShot),"relic loop");
+    auto prev=fixedView(kRelicShot);
+    constexpr int samples=360;
+    float travel=0.f, maxTurn=0.f, checkFloor=0.f, maxJump=0.f;
+    int entries=0;
+    for(int i=1;i<=samples;++i) {
+        const auto pose=relicTourPose(float(i)/samples);
+        auto move=pose.position-prev.position;
+        const float d=glm::length(move);
+        require(finite(pose.position) && std::isfinite(pose.pitchDeg) && std::isfinite(pose.yawDeg) &&
+                d>1.e-5f && d<.245f,"abrupt B-64 tracking");
+        float turn=std::hypot(std::remainder(pose.yawDeg-prev.yawDeg,360.f),pose.pitchDeg-prev.pitchDeg);
+        maxTurn=std::max(maxTurn,turn);
+        for(auto part:{&shell,&trim,&oxide,&room.mesh})
+            require(!hit(*part,-1,prev.position,move/d,0,d),"B-64 camera intersects wreck");
+        if(prev.position.x>=manifest::shellX && pose.position.x<manifest::shellX) {
+            ++entries;
+            require(std::abs(pose.position.z-manifest::centerZ)<.45f &&
+                    pose.position.y>manifest::floorY+.7f &&
+                    pose.position.y<manifest::deckhead-.7f,"B-64 camera misses portal");
+        }
+        Rov rov;
+        rov.setPose(pose.position,pose.yawDeg,pose.pitchDeg);
+        rov.update(1.f/60.f,PilotInput{});
+        float jump=glm::length(rov.state().position-pose.position);
+        if(jump>.01f && jump>maxJump)
+            std::fprintf(stderr,"handoff %d (%.2f %.2f %.2f) moved %.4f\n",
+                         i,pose.position.x,pose.position.y,pose.position.z,jump);
+        maxJump=std::max(maxJump,jump);
+        travel+=d;
+        prev=pose;
+    }
+    require(travel>22.f && entries==1 && collision::roomFloorAt(prev.position,checkFloor),"relic end");
+    const auto target=manifest::key-prev.position;
+    float range=glm::length(target);
+    require(range>.85f && range<1.38f && !hit(room.mesh,-1,prev.position,target/range,.02f,range-.012f),
+            "relic tour does not end on key");
+    std::printf("PASS B-64 track: %d samples, %.2fm, turn %.3f deg, hand-off %.5fm, key %.2fm\n",
+                samples,travel,maxTurn,maxJump,range);
+    require(maxTurn<2.8f && maxJump<.01f,"B-64 camera or handoff discontinuity");
+}
+
 void checkPortal(const Room& r) {
     geometry(r.mesh,r.name);
     collision::clearCarvedRooms();
@@ -191,8 +234,11 @@ void checkPortal(const Room& r) {
     std::printf("PASS interior tour %d: %.2f m, 90 unobstructed camera segments\n",shot,arc);
     if (r.roomId==4) {
         using namespace manifest;
-        auto shell=superstructure::build();
+        MeshData oxide;
+        auto shell=superstructure::build(&oxide);
+        auto trim=hulltrim::build(&oxide);
         geometry(shell,"decks around B-64");
+        checkRelic(shell,trim,oxide,r);
         checkPromenade(shell,r);
         require(r.mesh.triangles()<136000,"stateroom detail exceeded budget");
         // The porcelain and cloth must never cover the recovery dish.

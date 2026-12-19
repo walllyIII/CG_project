@@ -49,6 +49,7 @@ T catmullRom(const T& p0, const T& p1, const T& p2, const T& p3, float t) {
 ViewPose fixedView(int index) {
     switch (index) {
         case kStandOffShot: return standOffPose(0.f);
+        case kRelicShot: return relicTourPose(0.f);
         case 0:
             // Keep this historic view in the descent path and on the 1 key.
             return makeView("near survey", glm::vec3(12.0f, 15.0f, -22.0f), glm::vec3(0.0f, 10.5f, -2.0f),
@@ -312,6 +313,47 @@ ViewPose riftTourPose(float u) {
     const float t=scaled-i;
     const auto &a=k[std::max(0,i-1)], &b=k[i], &c=k[i+1], &d=k[std::min(i+2,last)];
     return makeView("fallen gallery",catmullRom(a.eye,b.eye,c.eye,d.eye,t),
+                    catmullRom(a.aim,b.aim,c.aim,d.aim,t),kLampsOut);
+}
+
+ViewPose relicTourPose(float u) {
+    // Interpolate physical targets rather than wrapped headings. Knot spacing
+    // contracts inside the stateroom for a slow, close look at the key.
+    struct Key { glm::vec3 eye, aim; };
+    static const Key k[]={
+        {{18.970f,13.760f,135.340f},{11.910f,15.660f,130.550f}},
+        {{17.600f,14.430f,134.120f},{11.310f,15.970f,130.230f}},
+        {{16.330f,15.220f,132.670f},{11.240f,15.900f,130.090f}},
+        {{15.430f,15.790f,131.170f},{11.360f,15.760f,129.790f}},
+        {{14.920f,16.240f,129.780f},{11.830f,15.740f,128.880f}},
+        {{14.870f,16.310f,128.320f},{12.140f,15.760f,127.690f}},
+        {{14.920f,15.850f,126.900f},{12.200f,15.230f,126.010f}},
+        {{15.230f,15.270f,125.380f},{12.250f,14.870f,123.720f}},
+        {{15.870f,14.890f,123.510f},{12.360f,14.840f,120.990f}},
+        {{16.780f,14.850f,121.500f},{12.470f,15.060f,117.850f}},
+        {{17.240f,15.060f,119.330f},{12.150f,15.280f,115.630f}},
+        {{16.980f,15.400f,117.470f},{11.620f,15.460f,115.170f}},
+        {{15.940f,15.640f,116.170f},{10.570f,15.510f,115.120f}},
+        {{14.600f,15.750f,115.530f},{9.060f,15.500f,115.270f}},
+        {{13.310f,15.750f,115.340f},{8.310f,15.430f,115.580f}},
+        {{12.090f,15.730f,115.240f},{7.490f,15.390f,115.970f}},
+        {{11.210f,15.690f,115.030f},{7.450f,15.370f,116.220f}},
+        {{10.480f,15.580f,114.640f},{7.510f,15.220f,116.010f}},
+        {{9.880f,15.540f,114.350f},{7.410f,15.190f,115.450f}},
+        {{9.500f,15.750f,114.330f},{7.190f,15.360f,114.870f}},
+        {{9.210f,15.920f,114.460f},{7.060f,15.530f,114.470f}},
+        {{8.940f,16.040f,114.660f},{7.040f,15.430f,114.480f}},
+        {{8.670f,16.050f,114.860f},{7.190f,15.320f,114.720f}},
+        {{8.460f,15.940f,114.980f},{7.280f,15.266f,114.820f}},
+        {{8.310f,15.860f,114.980f},{7.280f,15.266f,114.820f}}
+    };
+    constexpr int last=int(sizeof(k)/sizeof(k[0]))-1;
+    u=clampf(u,0.f,1.f);
+    float scaled=last*(.77f*u+.23f*smoothstep01(u));
+    int i=std::min(int(scaled),last-1);
+    float t=scaled-i;
+    const auto &a=k[std::max(0,i-1)], &b=k[i], &c=k[i+1], &d=k[std::min(i+2,last)];
+    return makeView("B-64 relic",catmullRom(a.eye,b.eye,c.eye,d.eye,t),
                     catmullRom(a.aim,b.aim,c.aim,d.aim,t),kLampsOut);
 }
 

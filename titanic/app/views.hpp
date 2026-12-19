@@ -44,6 +44,12 @@ constexpr int kRiftShot = 11;
 constexpr int kRiftSeconds = 36;
 ViewPose riftTourPose(float u);
 
+// Follow the torn side forward to the breach, finishing on the recovery dish.
+constexpr int kRelicShot = 28;
+constexpr int kRelicSeconds = 36;
+ViewPose relicTourPose(float u);
+constexpr bool rovOnly(int shot) { return shot==kStandOffShot || shot==kRelicShot; }
+
 // Five interior inspection shots, sharing their numbers with fixed views.
 // These are cuts between rooms, separate from the continuous recovery route.
 constexpr int kCabinFirst = 21;
@@ -51,7 +57,7 @@ constexpr int kCabinLast = 25;
 constexpr int kCabinSeconds = 6;
 constexpr bool isCabinShot(int shot) { return shot>=kCabinFirst && shot<=kCabinLast; }
 constexpr int nextTourShot(int shot) {
-    if (shot==kFractureShot || shot==kStandOffShot || shot==kPromenadeShot || shot==kRiftShot) return shot;
+    if (shot==kFractureShot || rovOnly(shot) || shot==kPromenadeShot || shot==kRiftShot) return shot;
     return isCabinShot(shot) ? (shot==kCabinLast?kCabinFirst:shot+1) : shot%kSurveyShots+1;
 }
 ViewPose cabinTourPose(int shot, float u);

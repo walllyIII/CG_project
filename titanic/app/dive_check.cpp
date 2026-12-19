@@ -132,8 +132,12 @@ int App::verifyDemo() {
     if(m_surveyShot!=kRiftShot || m_viewIndex!=kRiftShot || m_surveyElapsed!=0.f)return 97;
     tick({GLFW_KEY_END});
     if(m_surveyShot)return 98;
+    tick({GLFW_KEY_PAGE_DOWN});
+    if(m_surveyShot!=kRelicShot || m_viewIndex!=kRelicShot || m_surveyElapsed!=0.f)return 99;
+    tick({GLFW_KEY_PAGE_DOWN});
+    if(m_surveyShot)return 100;
     if(!m_gameplay.complete() || !trail.delivered())return 94;
-    logger::info("[route] SUCCESS demo: F3, E, J, Esc, RMB, both digit rows, retry, F, W, both deliveries, F4 survey, Home promenade and End ascent");
+    logger::info("[route] SUCCESS demo: F3, E, J, Esc, RMB, both digit rows, retry, F, W, both deliveries, F4 survey, Home promenade, End ascent and PgDn relic");
     return 0;
 }
 

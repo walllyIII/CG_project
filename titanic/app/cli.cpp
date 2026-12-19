@@ -12,19 +12,20 @@ void printUsage() {
         "Usage:\n"
         "  titanic.exe                           explore in the diving suit (F2 = controls)\n"
         "  titanic.exe --windowed [--width W --height H]\n"
-        "  titanic.exe --capture <out.png> --view <0-27> --width W --height H  converged still\n"
+        "  titanic.exe --capture <out.png> --view <0-28> --width W --height H  converged still\n"
         "  titanic.exe --record <dir> --seconds 25 --fps 60 --width W --height H   PNG sequence + mp4\n"
         "  titanic.exe --benchmark <out.csv> --frames 600 --warmup 120          wall-clock benchmark\n"
         "Options:\n"
         "  --guided-demo   enable F3 inspection stops in the suit, no inventory changes\n"
         "  --gpu-timings     append GPU pass times (ms) to --benchmark CSV, for profiling only\n"
-        "  --benchmark-path  use the recording path during --benchmark (view 27 selects the 45 m arc)\n"
+        "  --benchmark-path  use the recording path during --benchmark (views 27 and 28 select ROV tours)\n"
         "  --view N     camera preset: 0 near survey, 1 bow approach, 2 stem + anchor,\n"
         "               3 anchor / backscatter, 4 forecastle deck, 5 hull plating,\n"
         "               6 well deck / foremast, 7 boat deck / davits, 8 torn break, 9 DSV ARGONAUT,\n"
         "               10 superstructure, 11 boat deck top, 12 ADS walk, 13 ADS swim, 14 ADS dig,\n"
         "               15-20 bow survey (0), 21-25 rooms (J), 26 B-64 investigation at the break\n"
         "               27 remote ROV survey at 45 m, 24 degree vertical field of view\n"
+        "               28 close gallery to B-64 key, 36 s ROV survey (Page Down)\n"
         "  F4           start or stop the 20 s stand-off survey in ROV mode\n"
         "  --width W / --height H   render size (offscreen modes) or window size (--windowed)\n"
         "  --scale S    interactive render scale, 0.25 .. 1.0 (default: 1.0, or less on displays\n"
@@ -160,8 +161,8 @@ bool parseOptions(int argc, char** argv, Options& out, std::string& error) {
         error = "--view must be 0.." + std::to_string(kViewCount - 1);
         return false;
     }
-    if (out.guidedDemo && out.view==kStandOffShot) {
-        error = "--guided-demo uses the suit and cannot be combined with the 45 m ROV survey";
+    if (out.guidedDemo && rovOnly(out.view)) {
+        error = "--guided-demo uses the suit and cannot be combined with a dedicated ROV tour";
         return false;
     }
     if (!std::isfinite(out.scale) || out.scale < 0.25f || out.scale > 1.0f) {
