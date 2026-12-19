@@ -605,6 +605,24 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
             rough=.98; f0=.006;
             bump*=.42;
         }
+        if(uRoomId==4 && drift) {
+            vec2 uv=vec2(115.30-P.z,P.x-6.42);
+            float rot=fbm3(P*vec3(2.31,3.87,2.75)+1.4,3);
+            float mould=smoothstep(.27,.71,.35*rot+.27*chip+.34*raking+.13*relief);
+            vec2 buried=abs(vec2(dot(uv-vec2(.019,1.683),vec2(.705,.709)),
+                dot(uv-vec2(.019,1.683),vec2(-.709,.705))))-vec2(.40,.231);
+            float wood=exp(-14.*length(max(buried,0.)));
+            float shade=exp(-4.5*length(max(abs(uv-vec2(.84,.69))-vec2(.96,.50),0.)));
+            float path=smoothstep(.29,.81,.38*mould+.33*rot+.34*aged+.16*foot);
+            float loose=fbm3(P*21.,2);
+            float shell=smoothstep(.63,.86,loose+.18*chip);
+            base*=mix(vec3(.91,.86,.75),vec3(.41,.29,.19),path);
+            base*=.64+.73*loose+.21*shell;
+            bump+=.0024*loose+.0013*shell;
+            base*=1.-.39*max(wood,shade);
+            bump+=.012*close*(rot-.42)+.0011*path;
+            f0=.006; rough=.96;
+        }
         if (drift && uRoomId==1) {
             float seat=length((P.xz-vec2(.32,47.94))/vec2(1.67,2.24));
             float embankment=abs(P.x)*.14+abs(P.z-44.)*.032;
@@ -626,6 +644,21 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
                 base=mix(base*vec3(.59,.42,.34),fibre,.36+.33*wear);
                 base*=.61+1.01*aged-.31*decay;
                 base*=.43+.67*chip+.48*runoff;
+                if(uRoomId==4) {
+                    // Fine cut grain under the darker waterline of each panel.
+                    vec2 wood=abs(n.y)>.65 ? P.zx : vec2(P.z+.42*P.x,P.y);
+                    vec2 axis=P.y<15.21 && P.x>6.7 ? wood.yx : wood;
+                    float fibreLine=fbm2(axis*vec2(81.,4.2)+vec2(.67*chip+1.1*aged,.32*raking),3);
+                    float veins=smoothstep(.41,.71,fibreLine+.1*split);
+                    float floorMould=1.-smoothstep(.05,.51,y-baseLine+.12*chip);
+                    float wilt=smoothstep(.31,.81,.46*aged+.37*raking+.31*chip+.43*floorMould);
+                    vec3 oak=mix(vec3(.019,.008,.0038),vec3(.094,.037,.011),veins);
+                    oak*=.54+.59*chip;
+                    base=mix(base,oak,.51);
+                    base=mix(base,vec3(.012,.014,.009),wilt*.56)*(.53+.65*split);
+                    base*=1.-floorMould*.30;
+                    bump+=.0016*veins;
+                }
                 if(uRoomId==5) {
                     float index=uv.x/.177;
                     float line=min(fract(index),1.-fract(index));

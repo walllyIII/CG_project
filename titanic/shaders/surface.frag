@@ -536,6 +536,43 @@ void main() {
             albedo=mix(vec3(.265,.234,.182),vec3(.066,.048,.036),damage);
             rough=mix(.36,.81,damage);
             f0=.046;
+            if(uRoomId==4 && vWear>.90 && P.y>15.11 && P.y<15.70 && P.x<7.72) {
+                vec2 uv=vec2(115.30-P.z,P.x-6.42);
+                float grime=fbm3(P*vec3(3.8,4.7,3.1)+5.2,3);
+                float stain=smoothstep(.44,.70,.59*grime+.29*scuff+.16*pore);
+                if(vWear<.935) {
+                    // Veined stone, with darkening around the dish, foot of
+                    // the basin, watch and columns. All dimensions in metres.
+                    float veins=fbm2(vec2(uv.x*4.+uv.y*2.7,uv.y*1.9)+1.9*grime,3);
+                    float streak=1.-smoothstep(.012,.073,abs(veins+.055*(scuff-.5)-.424));
+                    float lap=smoothstep(.27,.64,.68*grime+.32*scuff);
+                    float bowl=length(uv-vec2(1.35,.745))-.11;
+                    float dish=length(uv-vec2(.48,.855))-.228;
+                    float jug=length(uv-vec2(-.012,.428))-.082;
+                    float col=length(vec2(abs(uv.x-.84)-.526,uv.y-.37))-.072;
+                    float watch=length(uv-vec2(.112,.715))-.082;
+                    float base=min(min(bowl,dish),min(min(col,jug),watch));
+                    float water=exp(-max(0.,base)*12.)*(.39+.61*scuff);
+                    float rim=exp(-max(0.,base)*63.);
+                    albedo=mix(vec3(.163,.134,.095),vec3(.053,.043,.031),.64*lap+.26*streak);
+                    albedo=mix(albedo,vec3(.039,.018,.006),.63*water+.16*stain);
+                    albedo*=1.-.48*rim-.16*streak;
+                    rough=.52+.41*water;
+                    f0=.013+.015*(1.-lap);
+                    height+=.0008*streak+.0011*water;
+                    dust*=.26;
+                } else {
+                    bool blue=vWear<.975;
+                    vec3 glaze=blue?vec3(.009,.021,.045):vec3(.228,.196,.139);
+                    float craze=1.-smoothstep(.0,.038,abs(fbm3(P*51.,2)-.467));
+                    albedo=mix(glaze,vec3(.048,.025,.012),stain*(blue?.49:.68));
+                    albedo*=1.-.22*craze*nearFade;
+                    f0=.018+.017*(1.-stain);
+                    rough=.41+.38*stain;
+                    dust*=.46;
+                    height*=.36;
+                }
+            }
         } else if(kind==KIND_LINEN) {
             float weave=.5+.5*sin(dot(P,vec3(461.,320.,207.)));
             albedo=mix(vec3(.19,.158,.108),vec3(.053,.058,.048),clamp(.48*vWear+.52*damage,0.,1.));
@@ -545,6 +582,30 @@ void main() {
                 float rot=smoothstep(.35,.68,.4*scuff+.65*damp+.15*(pore-.5));
                 albedo=mix(vec3(.069,.055,.038),vec3(.011,.015,.012),rot)*(.81+.25*weave);
                 height=.0014*scuff+.00031*weave*nearFade;
+                if(vWear>.201 && vWear<.26) {
+                    float folds=smoothstep(.15,.9,damp);
+                    float stripe=1.-smoothstep(.008,.032,abs(vUv.y-.77));
+                    float petals=.5+.5*cos(117.*vUv.x+1.3*cos(28.*vUv.y));
+                    float flowers=smoothstep(.53,.86,petals*(.6+.4*cos(34.*vUv.y)));
+                    albedo=mix(vec3(.025,.013,.008),vec3(.099,.034,.016),folds);
+                    albedo*=.94+.21*flowers;
+                    albedo=mix(albedo,vec3(.14,.09,.042),.71*stripe);
+                    albedo*=1.-.57*rot;
+                }
+                if(vWear<.2) {
+                    // Embroidered selvage in cloth coordinates. Dampen
+                    // individual threads when they no longer span a pixel.
+                    float edging=min(vUv.x,1.-vUv.x);
+                    float lines=1.-smoothstep(.003,.015,abs(edging-.103));
+                    float braid=1.-smoothstep(.01,.046,abs(edging-.19-.043*sin(63.*vUv.y)));
+                    float hem=max(lines,braid*.78);
+                    float warp=.5+.5*cos(vUv.x*460.)*sin(vUv.y*800.);
+                    albedo=mix(vec3(.127,.092,.055),vec3(.024,.018,.011),rot);
+                    albedo=mix(albedo,vec3(.036,.011,.004),hem*.85);
+                    albedo*=.87+.26*warp*fadeOut(.001,.004,px);
+                    height=.0015*hem+.0007*scuff;
+                    dust=.1*damage;
+                }
             }
             f0=.019;
             rough=.91;
@@ -556,7 +617,23 @@ void main() {
             float silver=smoothstep(.315,.62,scuff+.21*pore-.33*vWear);
             float flake=smoothstep(.36,.67,fbm3(P*4.51,4)+.17*(pore-.51));
             albedo=mix(vec3(.022,.016,.009),vec3(.060,.078,.077),silver*flake);
-            f0=.014+.02*silver; rough=.89-.17*silver;
+            vec2 oval=vec2(.84+P.z-115.30,P.y-15.915)/vec2(.43,.596);
+            float eroded=smoothstep(.52,1.12,length(oval)+.21*(scuff-.45));
+            float stain=fbm2(vec2(37.*P.z,3.8*P.y)+.35*pore,3);
+            float patina=smoothstep(.48,.88,.44*stain+.32*eroded+.27*scuff+.23*flake);
+            albedo=mix(albedo*vec3(.72,.77,.78),vec3(.039,.021,.009),patina);
+            albedo*=.61+.23*silver;
+            f0=.009+.019*silver*(1.-patina);
+            rough=mix(.50,.90,clamp(.46*eroded+.63*patina,0.,1.));
+            dust=.04*patina;
+            height*=.29;
+        }
+        if(kind==KIND_BRASS && uRoomId==4 && vWear>=.31) {
+            float stain=fbm3(P*vec3(6.,2.,6.)+vWear,2);
+            float patina=smoothstep(.31,.76,.57*stain+.24*scuff+.29*pore);
+            albedo=mix(albedo*vec3(.76,.65,.48),vec3(.018,.041,.032),.70*patina);
+            f0*=.61-.35*patina;
+            rough=clamp(rough+.22*patina,.48,.93);
         }
         if(kind==KIND_BRASS && uRoomId==4 && vWear<.31) {
             albedo=mix(vec3(.48,.276,.061),vec3(.15,.081,.022),.6*damage);
@@ -576,6 +653,12 @@ void main() {
         f0=mix(.113,.021,bloom);
         rough=mix(.46,.86,bloom);
         height=.00065*vnoise3(P*55.)*nearFade;
+        if(uRoomId==4) {
+            float scale=smoothstep(.31,.72,.55*roughCast+.37*vnoise3(P*67.)+.23*bloom);
+            albedo=mix(albedo,vec3(.016,.031,.021),.66*scale);
+            rough=mix(rough,.83,.56*scale);
+            f0*=.83-.45*scale;
+        }
         siltMax=.26;
         suitDamping=.8;
     } else if(kind>=KIND_SUB_HULL && kind<=KIND_SUB_LENS) {

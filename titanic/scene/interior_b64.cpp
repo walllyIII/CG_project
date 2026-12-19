@@ -1,5 +1,6 @@
 #include "scene/interior_b64.hpp"
 #include "scene/case_props.hpp"
+#include "scene/washstand.hpp"
 #include "scene/hull.hpp"
 
 #include <cmath>
@@ -342,8 +343,8 @@ struct Fixtures {
         box({cx+.462f,.518f,.853f},{.504f,.459f,.223f},kTimber,.49f);
         box({cx-.922f,.518f,.853f},{.044f,.459f,.223f},kTimber,.49f);
         for(float y:{.228f,.807f})box({.38f,y,.853f},{.418f,.166f,.223f},kTimber,.49f);
-        box({cx,.998f,.636f},{1.027f,.044f,.498f},kEnamel,.44f);
-        box({cx,.94f,.63f},{.993f,.028f,.476f},kBronze);
+        washstand::slab(m);
+        box({cx,.94f,.63f},{.993f,.028f,.476f},kBronze,.68f);
         for(float side:{-1.f,1.f}) {
             float x=cx+.45f*side;
             for(int i=0;i<3;++i) {
@@ -388,12 +389,8 @@ struct Fixtures {
             if(rng.next()<.5f)drip(p+V(0,-.011f,.028f),rng.range(.067f,.17f));
         }
         // Enamel wash bowl and taps. The key sits on a separate cracked dish.
-        Frame basin;basin.o={1.35f,1.04f,.745f};
-        m.kind=kEnamel;
-        geo::lathe(m,basin,{{.107f,0},{.133f,.034f},{.235f,.151f},{.242f,.164f},{.236f,.18f},
-                   {.216f,.18f},{.207f,.158f},{.114f,.057f},{.037f,.036f}},32,.39f,false);
-        m.kind=kVoid;
-        geo::cylinder(m,basin.o,basin.o+V(0,.04f,0),.035f,.042f,12,.8f);
+        washstand::china(m);
+        washstand::remnants(m);
         for(float s:{-1.f,1.f}) {
             float x=1.35f+.123f*s;
             tube({{x,1.04f,.457f},{x,1.341f,.457f},{x,1.362f,.517f},
@@ -451,7 +448,7 @@ struct Fixtures {
             float x=rng.range(-.095f,1.79f);
             if(std::abs(x-.48f)<.295f)continue;
             m.kind=kDrift;
-            geo::blob(m,{x,1.037f,rng.range(.18f,.54f)},{rng.range(.043f,.137f),rng.range(.011f,.046f),.093f},.33f,rng.nextU32(),4,9,.64f);
+            geo::blob(m,{x,1.037f,rng.range(.18f,.54f)},{rng.range(.043f,.114f),rng.range(.009f,.029f),.085f},.38f,rng.nextU32(),4,8,.52f);
         }
     }
     void trunk(V p,float angle,float scale) {
@@ -517,6 +514,88 @@ struct Fixtures {
                 m.kind=i%4?kRock:kEnamel;
                 geo::blob(m,{x,y,z},{size,size*.45f,size*.62f},.44f,rng.nextU32(),4,7,rng.next());
             }
+        }
+        // Slivers of panelling, escaping horsehair and dark accretions.
+        // Register every root to the *same* patch of sediment as the floor.
+        geo::Rng drift(19642u);
+        for(V seed:{V(-.84f, .42f, 2.86f),V(-2.42f,.48f,2.55f),V(-.64f,.44f,1.31f),
+                    V(.44f,.42f,1.85f),V(1.91f,.69f,1.51f),V(.91f,.53f,1.28f),
+                    V(-.89f,.34f,3.19f),V(2.83f,.77f,2.20f),V(-2.55f,.69f,4.32f),
+                    V(2.07f,.63f,3.86f),V(-1.36f,.71f,3.66f),V(.16f,.34f,2.11f)}) {
+            for(int j=0;j<29;++j) {
+                float x=seed.x+drift.signedUnit()*seed.y;
+                float z=seed.z+drift.signedUnit()*seed.y*.62f+.39f*(x-seed.x);
+                float y=field(x,z);
+                float r=drift.range(.016f,.094f);
+                if(j%4==0) {
+                    float length=r*drift.range(1.26f,3.45f);
+                    V axis=glm::normalize(V(drift.range(.5f,1.f),0,drift.range(-.14f,.81f)));
+                    V side{axis.z,0,-axis.x};
+                    auto at=[&](float t,float w,float h) {
+                        V p=V(x,0,z)+axis*t*length+side*w*r;
+                        p.y=field(p.x,p.z)+r*h;
+                        return p;
+                    };
+                    V a=at(-1.f,.2f,-.15f),b=at(-.85f,-.17f,-.11f);
+                    V c=at(.14f,-.42f,.49f),d=at(.31f,.31f,.56f),e=at(.88f,-.18f,.31f);
+                    m.kind=j%3?kTimber:kAnchor;
+                    auto vtx=[](V p){return geo::vertex(p,{0,1,0},{p.x,p.z},.72f);};
+                    geo::quadFacing(m,vtx(a),vtx(b),vtx(c),vtx(d),{0,1,0});
+                    geo::triFacing(m,vtx(c),vtx(d),vtx(e),{0,1,0});
+                    bar(a,d,.096f*r,kTimber,.74f,4);
+                } else {
+                    m.kind=j%5==0?kAnchor:(j%3?kDrift:kRock);
+                    geo::blob(m,{x,y-.061f*r,z},V(1.1f,.53f,.71f)*r,.57f,drift.nextU32(),3,5,drift.range(.24f,.84f));
+                }
+            }
+        }
+        // Two loose lengths of wire lies across the drawer lip in a shallow arc.
+        for(int k=0;k<2;++k) {
+            std::vector<V> strand;
+            for(int i=0;i<=23;++i) {
+                float x=-.41f+.88f*i/23.f+.08f*k;
+                float z=1.903f+.174f*std::sin(4.78f*x)+.02f*k;
+                strand.push_back({x,field(x,z)+.216f*std::sin(geo::kTwoPi*.5f*i/23.f)-.015f,z});
+            }
+            tube(strand,k?.005f:.012f,kBronze,.81f);
+        }
+    }
+    // Left behind when the canopy came apart. The free ends hook
+    // round two uprights and the upper band sags between the posts.
+    void canopy() {
+        geo::Rng cloth(9812u);
+        auto clothPoint=[](float u,float v) {
+            const float drape=4.f*u*(1.f-u);
+            float fall=.16f+.41f*drape+.059f*std::sin(18.f*u)+.014f*std::cos(111.f*u);
+            float fold=.043f*std::sin(19.f*u+.59f*v)+.022f*std::sin(52.f*u+5.3f*v);
+            float y=2.577f-drape*.11f-fall*v+.034f*std::sin(u*9.f)*v;
+            float x=-2.974f+1.95f*u+v*v*(.091f+.04f*std::sin(13.f*u));
+            return V(x,y,.405f+.20f*drape+fold+.135f*v*v);
+        };
+        auto vt=[&](float u,float v) {
+            V p=clothPoint(u,v);
+            V n=glm::cross(clothPoint(u,v+.003f)-clothPoint(u,v-.003f),
+                           clothPoint(u+.003f,v)-clothPoint(u-.003f,v));
+            return geo::vertex(p,n,{u,v},.238f);
+        };
+        bar({-3.136f,2.58f,.39f},{-.783f,2.58f,.39f},.023f,kBronze,.74f);
+        m.kind=kLinen;
+        for(int i=0;i<51;++i) for(int j=0;j<13;++j) {
+            if((j>4 && (i==19 || i==33)) || (i>20 && i<=24 && j>=8+(i-20)/2) ||
+                    (i%5==1 && j==12) || (i>34 && i<=40 && j>=5+std::abs(i-38)))continue;
+            float u=i/51.f,a=(i+1)/51.f,v=j/13.f,b=(j+1)/13.f;
+            auto p=vt(u,v);
+            geo::quadFacing(m,p,vt(u,b),vt(a,b),vt(a,v),p.normal);
+        }
+        for(int j=0;j<10;++j) {
+            V p=clothPoint((j+.5f)/10.f,0.f);
+            bar(p,{p.x,2.58f,.39f},.009f,kBronze,.74f,5);
+        }
+        for(int j=0;j<56;++j) {
+            float u=cloth.next();
+            if((u>.35f && u<.5f) || (u>.63f && u<.83f)) continue;
+            V p=clothPoint(u,.904f);
+            bar(p,p+V(.022f,-cloth.range(.053f,.13f),.027f),.003f,kLinen,.76f,4);
         }
     }
     void lip() {
@@ -619,6 +698,7 @@ Room build() {
     f.bedLinen();
     f.lostDrawer();
     f.fragments();
+    f.canopy();
     Room room;
     room.name="B-64 stateroom";
     room.roomId=4;

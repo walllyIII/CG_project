@@ -193,6 +193,13 @@ void checkPortal(const Room& r) {
         auto shell=superstructure::build();
         geometry(shell,"decks around B-64");
         checkPromenade(shell,r);
+        require(r.mesh.triangles()<136000,"stateroom detail exceeded budget");
+        // The porcelain and cloth must never cover the recovery dish.
+        for(V eye : {V(8.98f,16.11f,114.919f),V(9.41f,15.87f,114.72f),V(8.52f,15.66f,115.06f)}) {
+            float distance=glm::length(key-eye);
+            require(!hit(r.mesh,-1,eye,(key-eye)/distance,.02f,distance-.013f),"key obscured by dressing table");
+        }
+        std::printf("PASS B-64 key visible from three approaches\n");
         for(float u:{-.68f,0.f,.68f})for(float v:{-.72f,0.f,.72f}) {
             const V origin=breach+V(2.f,v,u);
             require(!hit(shell,-1.f,origin,{-1,0,0},0,2.69f),"steel closes cabin");

@@ -66,7 +66,7 @@ if(BUILD_TESTING)
         engine/log.cpp engine/noise.cpp
         scene/hull.cpp scene/hulltrim.cpp scene/bow_openings.cpp scene/anchors.cpp scene/bow_gear.cpp
         scene/bow_weather.cpp scene/railings.cpp scene/rusticles.cpp scene/wreckbreak.cpp scene/break_plant.cpp scene/plates.cpp scene/slide.cpp
-        scene/collision.cpp scene/case_collision.cpp scene/case_props.cpp scene/interior_b64.cpp
+        scene/collision.cpp scene/case_collision.cpp scene/case_props.cpp scene/interior_b64.cpp scene/washstand.cpp
         scene/ads_gear.cpp scene/argonaut.cpp scene/artifacts.cpp
         scene/superstructure.cpp scene/promenade.cpp scene/rift.cpp scene/oxide.cpp scene/deck_remains.cpp scene/boatdeck.cpp scene/stern.cpp scene/interior_boiler.cpp scene/interior_cargo.cpp
         scene/interior_marconi.cpp scene/interior_stairs.cpp)
