@@ -3,6 +3,8 @@
 uniform sampler2DArray uSurveyColor;   // sRGB albedo (decoded by GL) + roughness
 uniform sampler2DArray uSurveyRelief;  // normal.xy, AO, metal
 uniform int uSurveyReady;
+uniform sampler2D uBedPrint; // steel contacts / dispersed oxides
+uniform vec4 uBedRect;
 
 struct SamplePBR {
     vec3 base;
@@ -133,6 +135,17 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
             base=mix(base,vec3(.097,.051,.024)*(.22+2.16*l),ochre);
             base*=1.-.29*fan-.26*ochre;
             bump+=.014*fan*(flow-.5);
+
+            // A contact print is rasterised once at build time. The coarser
+            // plume breaks up in grain-scale channels instead of round stamps.
+            vec2 uv=(P.xz-uBedRect.xy)/uBedRect.zw;
+            vec2 contact=textureGrad(uBedPrint,uv,dx.xz/uBedRect.zw,dy.xz/uBedRect.zw).rg;
+            float tooth = mix(.5,vnoise2(P.xz*21.3+chip),close);
+            float iron=contact.g*smoothstep(.29,.68,.41*chip+.27*flow+.22*tooth+.26*l+.10*contact.g);
+            vec3 oxide=mix(vec3(.033,.016,.008),vec3(.151,.058,.019),tooth);
+            base=mix(base,oxide*(.33+1.94*l),iron);
+            base*=1.-.49*contact.r-.20*iron;
+            bump+=contact.g*.016*(tooth-.5)-contact.r*.022;
         }
         ao = pow(max(.1,grain.cavity),2.6);
         slope = grain.slope*(rock?1.15:1.27);

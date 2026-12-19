@@ -40,7 +40,12 @@ void main() {
     bool stretched=aKind==13. || aKind==10. || aKind==11.;
     vec3 normal = stretched ? transpose(inverse(mat3(uModel))) * nlocal
                               : mat3(uModel) * nlocal;
-    if (uDeformOn == 1 && aKind > 8.5 && aKind < 9.5) {
+    // talus::loose is added to the material index on loose fragments.
+    // Follow the brushed depth but retain the shard's hard face normal.
+    bool loose = aKind >= 32.;
+    if (uDeformOn == 1 && loose) {
+        world.y -= texture(uDeformTex, (world.xz - uDeformRect.xy) / uDeformRect.zw).r;
+    } else if (uDeformOn == 1 && aKind > 8.5 && aKind < 9.5) {
         vec2 uv = (world.xz - uDeformRect.xy) / uDeformRect.zw;
         float depth = texture(uDeformTex, uv).r;
         vec2 texel = 1.0 / vec2(textureSize(uDeformTex, 0));
@@ -57,6 +62,6 @@ void main() {
     vNormal = normal;
     vUv = aUv;
     vWear = aWear;
-    vKind = aKind;
+    vKind = loose ? aKind - 32. : aKind;
     gl_Position = uViewProj * world;
 }

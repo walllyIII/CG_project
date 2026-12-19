@@ -5,6 +5,7 @@
 #include "scene/deformation.hpp"
 #include "engine/texture.hpp"
 #include "engine/material_noise.hpp"
+#include "scene/talus.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -505,6 +506,10 @@ void Renderer::opaquePass(const Scene& scene, const RenderParams& params, float 
     s.setFloat("uWaterTime", time);
     s.setInt("uSurveyColor", 4);
     s.setInt("uSurveyRelief", 5);
+    glBindSampler(0, 0);
+    glBindTextureUnit(0, scene.sedimentContact());
+    s.setInt("uBedPrint", 0);
+    s.setVec4("uBedRect", glm::vec4(talus::minX, talus::minZ, talus::sizeX, talus::sizeZ));
     s.setInt("uNoisePlane", 6);
     s.setInt("uNoiseVolume", 7);
     glBindSampler(6, 0);

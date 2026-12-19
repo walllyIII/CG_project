@@ -19,6 +19,7 @@
 #include "scene/deformation.hpp"
 #include "scene/hull.hpp"
 #include "scene/slide.hpp"
+#include "scene/talus.hpp"
 #include "scene/railings.hpp"
 #include "scene/rusticles.hpp"
 #include "scene/interior_boiler.hpp"
@@ -456,6 +457,24 @@ void riftChecks() {
     require(onStarboard>3200 && onPort>3200,"missing rust on a gallery");
     geometry(deck,"boat deck fitments");
     geometry(scree,"displaced windows and scree");
+    const auto talusField=talus::build(scree);
+    geometry(talusField.rubble,"loose fragments and sediment fans");
+    require(talusField.rubble.triangles()>9000 && talusField.rubble.triangles()<42000,
+            "settled debris budget");
+    require(talusField.pixels.size()==size_t(talus::width)*talus::height*2,"bed atlas size");
+    int marks[2]={},fringes=0;
+    for(size_t i=0;i<talusField.pixels.size();i+=2) {
+        int x=int((i/2)%talus::width);
+        if(talusField.pixels[i]>80) ++marks[x<talus::width/2];
+        if(talusField.pixels[i+1]>80 && !talusField.pixels[i])++fringes;
+    }
+    require(marks[0]>3500 && marks[1]>3500 && fringes>10000,"bed contacts on both sides");
+    for(const auto& v:talusField.rubble.vertices) {
+        auto p=v.position;
+        float depth=p.y-noise::seabedHeight(p.x,p.z);
+        require(depth>-.7f && depth<.7f,"loose debris floats or is buried");
+        require(v.kind==surface_kind::kSeabed || v.kind>=talus::loose,"unmarked loose fragment");
+    }
     require(deck.triangles()<85000 && scree.triangles()<55000,"exterior detail budget");
     // Projecting hoods must match all six recesses. Keep the skylight
     // clear across the centre and the swept radius of a dive through it.
@@ -539,7 +558,7 @@ void riftChecks() {
         require(d>.0001f && d<.31f && finite(p.position),"abrupt ascent");
         maxTurn=std::max(maxTurn,std::hypot(p.pitchDeg-prev.pitchDeg,std::remainder(p.yawDeg-prev.yawDeg,360.f)));
         require(std::isfinite(maxTurn) && maxTurn<3.f,"abrupt tilt on ascent");
-        for(auto part:{&shell,&scree,&deck,&trim,&crust})
+        for(auto part:{&shell,&scree,&deck,&trim,&crust,&talusField.rubble})
             require(!hit(*part,-1,prev.position,move/d,0,d),"camera crosses new geometry");
         require(!insideSolid(p.position,.7f) && slide::contact(p.position).inside<-.7f &&
                 deck_remains::contact(p.position).inside<-.7f,"ascent crosses a collision proxy");

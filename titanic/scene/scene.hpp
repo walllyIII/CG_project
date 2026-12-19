@@ -36,12 +36,13 @@ public:
     void build();
     void destroy();
     int triangleCount() const;
+    GLuint sedimentContact() const { return m_sedimentContact; }
     // Scan textures are world-anchored. Moving suits, fish and artifacts keep
     // their own materials. Chunked terrain and static debris share the deck maps.
     bool weatherable(size_t index) const {
         if (index >= m_dynamicStart) return false;
         const Mesh* mesh = m_opaque[index].mesh;
-        return mesh==&m_crust || mesh==&m_wreck || mesh==&m_fractureFine || mesh==&m_rusticles || mesh==&m_debris ||
+        return mesh==&m_talus || mesh==&m_crust || mesh==&m_wreck || mesh==&m_fractureFine || mesh==&m_rusticles || mesh==&m_debris ||
                index>=m_baseItems.size();
     }
     const std::vector<DrawItem>& opaqueItems() const { return m_opaque; }
@@ -87,7 +88,8 @@ private:
     void buildBaseItems();
     void refreshDrawItems();
 
-    Mesh m_crust, m_wreck, m_rusticles, m_debris, m_fractureFine;
+    GLuint m_sedimentContact = 0;
+    Mesh m_talus, m_crust, m_wreck, m_rusticles, m_debris, m_fractureFine;
     int m_fractureFineItem = -1;
     Mesh m_caseProps[manifest::parts];
     size_t m_caseFirst=0;

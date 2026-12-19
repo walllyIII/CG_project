@@ -1,6 +1,8 @@
 #include "scene/scene.hpp"
 #include "scene/hull.hpp"
 #include "scene/slide.hpp"
+#include "scene/talus.hpp"
+#include "engine/texture.hpp"
 #include "scene/railings.hpp"
 #include "scene/anchors.hpp"
 #include "scene/fittings.hpp"
@@ -52,7 +54,15 @@ void Scene::build() {
     m_fractureFine.upload(fine.vertices,fine.indices,GL_TRIANGLES,2.f);
     logger::info("fracture close detail: %zu tris",fine.triangles());
     wreck.append(plates::build());
-    wreck.append(slide::build());
+    {
+        const auto displaced = slide::build();
+        wreck.append(displaced);
+        const auto drift = talus::build(displaced);
+        m_talus.upload(drift.rubble.vertices, drift.rubble.indices, GL_TRIANGLES, 3.f);
+        m_sedimentContact = tex::create2D(talus::width, talus::height, GL_RG8, GL_RG,
+                                          GL_UNSIGNED_BYTE, drift.pixels.data(), true, false);
+        logger::info("settled debris: %zu tris", drift.rubble.triangles());
+    }
     wreck.append(hulltrim::build(&crust));
     m_crust.upload(crust.vertices,crust.indices,GL_TRIANGLES,1.8f);
     logger::info("gallery oxide: %zu tris",crust.triangles());
@@ -78,19 +88,27 @@ void Scene::build() {
     m_roomMeshes.clear();
     m_rooms.clear();
     collision::clearCarvedRooms();
-    for (Room room : {interior_cargo::build(), interior_stairs::build(), interior_boiler::build(),
-                     interior_b64::build(), interior_marconi::build()}) {
-        if (room.mesh.triangles() == 0) continue;
+    // Keep only metadata and the GPU mesh after upload. Building rooms
+    // in sequence also avoids an initializer_list of full geometry copies.
+    auto uploadRoom = [&](Room room) {
+        const auto count = room.mesh.triangles();
+        if (count == 0) return;
         auto mesh = std::make_unique<Mesh>();
         mesh->upload(room.mesh.vertices, room.mesh.indices,GL_TRIANGLES,2.5f);
-        if (!mesh->valid()) continue;
+        if (!mesh->valid()) return;
         m_roomMeshes.push_back(std::move(mesh));
-        m_rooms.push_back(room);
+        room.mesh = {};
+        m_rooms.emplace_back(std::move(room));
         collision::addCarvedRoom(m_rooms.back().boundsMin, m_rooms.back().boundsMax,
                                  m_rooms.back().portal);
         logger::info("room '%s' (%d): %zu tris (carved for collision)", m_rooms.back().name,
-                     m_rooms.back().roomId, room.mesh.triangles());
-    }
+                     m_rooms.back().roomId, count);
+    };
+    uploadRoom(interior_cargo::build());
+    uploadRoom(interior_stairs::build());
+    uploadRoom(interior_boiler::build());
+    uploadRoom(interior_b64::build());
+    uploadRoom(interior_marconi::build());
 
     for(int j=0;j<manifest::parts;++j) {
         const auto part=manifest::Part(j);
@@ -151,6 +169,9 @@ void Scene::buildBaseItems() {
     };
     add(&m_wreck, material_id::kCorrosion, true);
     add(&m_crust, material_id::kCorrosion, true);
+    // The loose carpet rides the deforming bed. Like the terrain itself
+    // it receives lamp shadows and participates in screen-space occlusion.
+    add(&m_talus, material_id::kCorrosion, false);
     m_fractureFineItem=int(m_baseItems.size());
     m_baseItems.push_back({nullptr,glm::mat4(1.f),material_id::kCorrosion,true});
     add(&m_rusticles, material_id::kCorrosion, true);
@@ -191,6 +212,9 @@ void Scene::destroy() {
     m_pickupMeshes.clear();
     m_pickupInfo.clear();
     m_crust.destroy();
+    m_talus.destroy();
+    if (m_sedimentContact) glDeleteTextures(1, &m_sedimentContact);
+    m_sedimentContact = 0;
     m_wreck.destroy();
     for(auto& part:m_caseProps)part.destroy();
     m_fractureFine.destroy();

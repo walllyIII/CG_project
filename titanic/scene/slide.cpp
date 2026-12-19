@@ -170,6 +170,40 @@ void manifold(MeshData* mesh,Group* contacts,float x,float z,float angle,float s
         p(.45f,0,.61f),p(.81f,.09f,.92f),p(1.29f,.38f,1.25f),p(1.45f,.86f,1.43f)};
     // Use a fixed pitch for the open bell even if the ground falls away.
     path.push_back(path.back()+scale*(.82f*side+.17f*dir+.24f*up));
+    // The torn return is still caught in its crushed angle-iron saddle.
+    // Share the load-bearing legs with collision instead of filling this gap.
+    const bool exposed=x>22.f;
+    auto leg=[&](float sign) {
+        vec3 top=path[6]+r*(.69f*sign*dir-.46f*up+.13f*side);
+        vec3 heel=p(1.41f+sign*(.59f+.12f*std::cos(z)),1.29f+.19f*sign,-.26f);
+        float buckle=std::sin(z*.33f)*.12f;
+        heel+=scale*((.26f+buckle)*dir-.17f*side);
+        vec3 knee=glm::mix(top,heel,sign>0.f?.66f:.48f)-r*(.34f*side-.18f*sign*dir);
+        if(sign>0)knee+=scale*(.22f*dir+.03f*side);
+        else knee+=scale*(.16f*dir+.27f*side);
+        // An outward-folded foot, half buried and longer on the loaded side.
+        auto toe=heel+scale*(sign*.39f*dir+.27f*up+.42f*side);
+        auto ankle=glm::mix(knee,heel,.63f);
+        if(!contacts) {
+            mesh->kind=kAnchor;
+            bar(*mesh,ankle,toe,.18f*scale,.068f*scale,.49f,side);
+        }
+        auto angleIron=[&](vec3 a,vec3 b) {
+            if(contacts) { contacts->add(a,b,side,.148f*scale,.17f*scale); return; }
+            mesh->kind=kAnchor;
+            bar(*mesh,a,b,.17f*scale,.044f*scale,.68f,side);
+            vec3 rib=scale*(sign*.065f*dir+.045f*side);
+            bar(*mesh,a+rib,b+rib,.044f*scale,.148f*scale,.47f,side);
+        };
+        angleIron(top,knee);
+        angleIron(knee,heel);
+        if(!contacts) {
+            mesh->kind=kShackle;
+            geo::cylinder(*mesh,knee-.11f*scale*side,knee+.12f*scale*side,.054f*scale,.046f*scale,6,.76f);
+        }
+    };
+    leg(1.f);
+    leg(-1.f);
     if(contacts) {
         for(size_t i=1;i<path.size();++i)
             contacts->add(path[i-1],path[i],side,r*2.f,r*2.f,.08f);
@@ -177,9 +211,9 @@ void manifold(MeshData* mesh,Group* contacts,float x,float z,float angle,float s
     }
     auto& m=*mesh;
     m.kind=kSteel;
-    geo::tube(m,path,r,15,.62f,false);
+    geo::tube(m,path,r,exposed?28:17,.62f,false);
     m.kind=kShackle;
-    geo::tube(m,path,r*.82f,15,.45f,false);
+    geo::tube(m,path,r*.82f,exposed?28:17,.45f,false);
     m.kind=kVoid;
     geo::cylinder(m,path[5],path[5]+.035f*side,r*.82f,r*.82f,14,.02f);
     for(int i:{2,7}) {
@@ -188,13 +222,57 @@ void manifold(MeshData* mesh,Group* contacts,float x,float z,float angle,float s
         std::vector<glm::vec2> profile={{.82f*r,-.12f},{r,-.17f},{1.48f*r,-.12f},
                                        {1.48f*r,0.f},{.84f*r,.01f},{.82f*r,-.12f}};
         m.kind=kAnchor;
-        geo::lathe(m,f,profile,18,.64f,false);
+        geo::lathe(m,f,profile,exposed?32:20,.64f,false);
         for(int j=0;j<10;++j) {
             float a=geo::kTwoPi*j/10;
             vec3 b=f.o+1.22f*r*(std::cos(a)*f.x+std::sin(a)*f.z);
             m.kind=kShackle;
             geo::cylinder(m,b-.14f*normal,b+.052f*normal,.047f,.046f,6,.73f);
         }
+    }
+    auto bell=geo::frameFromY(path.back(),path.back()-path[6],up);
+    m.kind=kShackle;
+    geo::lathe(m,bell,{{.81f*r,0.f},{1.054f*r,.007f},{1.052f*r,.033f},
+                      {.964f*r,.051f},{.82f*r,.045f},{.81f*r,0.f}},exposed?36:22,.45f,false);
+    geo::Rng grit(uint32_t(z*117.f));
+    for(int j=0;j<10;++j) {
+        float a=geo::kTwoPi*j/10;
+        vec3 radial=std::cos(a)*bell.x+std::sin(a)*bell.z;
+        vec3 b=bell.o+1.22f*r*radial;
+        m.kind=kSteel;
+        if(j%4!=int(z)%4) {
+            const float length=grit.range(.044f,.079f)*scale;
+            geo::cylinder(m,b,b+length*bell.y,.079f*scale,.068f*scale,6,grit.range(.38f,.91f));
+            if(exposed)geo::cylinder(m,b+length*bell.y,b+(length+.044f)*bell.y,.041f,.038f,9,.63f);
+        }
+        if(glm::dot(radial,up)<-.16f && (exposed || j%2))
+            whiskers(m,grit,b+.143f*r*radial,scale*grit.range(.091f,.33f),exposed?4:2,.037f);
+    }
+    if(exposed) {
+        // Two crushed stays still clamp a section of the original lagging.
+        auto sleeve=geo::frameFromY(path[6],path.back()-path[5],up);
+        for(float h:{-.157f,.011f}) {
+            m.kind=kAnchor;
+            geo::lathe(m,sleeve,{{.91f*r,h},{1.054f*r,h},{1.065f*r,h+.066f},
+                        {.922f*r,h+.077f}},22,.61f,false);
+        }
+        // A torn gasket and a kinked service line leading away into silt.
+        std::vector<vec3> gasket;
+        for(int j=0;j<29;++j) {
+            float a=.146f+j*.163f;
+            float pull=geo::smooth01(18.f,28.f,float(j));
+            vec3 radial=std::cos(a)*bell.x+std::sin(a)*bell.z;
+            vec3 q=bell.o+radial*(r*1.097f)+bell.y*(.024f+.02f*std::sin(a*4));
+            gasket.push_back(q+pull*(.109f*bell.y-.217f*up+.072f*dir));
+        }
+        m.kind=kScale;
+        geo::tube(m,gasket,.013f,6,.54f);
+        m.kind=kShackle;
+        vec3 lug=path[6]+r*(-.63f*dir-.51f*up);
+        geo::tube(m,{lug,lug+scale*(.23f*side-.13f*dir-.13f*up),
+                    p(.84f,1.59f,.59f),p(.67f,1.74f,.38f),p(.42f,1.92f,.16f),p(.28f,2.07f,.087f),
+                    p(.07f,2.22f,.044f),p(-.06f,2.41f,.042f),
+                    p(-.81f,2.78f,.033f),p(-1.26f,2.67f,.042f),p(-1.93f,2.31f,-.14f)},.036f,9,.72f);
     }
     m.kind=kRail;
     geo::tube(m,{path[0],p(-2.94f,.59f,.19f),p(-1.3f,.51f,.39f),
