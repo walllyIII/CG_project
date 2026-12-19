@@ -1,5 +1,5 @@
 #include "scene/bridge.hpp"
-#include "scene/well_layout.hpp"
+#include "scene/bridge_layout.hpp"
 #include "scene/oxide.hpp"
 #include "scene/wreck_detail.hpp"
 #include <algorithm>
@@ -11,60 +11,10 @@ namespace {
 using namespace hull::shape;
 using namespace wreck_detail;
 const vec3 up(0,1,0), bow(0,0,-1);
-constexpr float front=kZ0+kSuperstructureS0;
-constexpr float depth=2.85f;
-
-// The B and A deck fronts have lost alternate window piers. Their
-// cantilevers fail by different amounts, easing to zero where they join
-// the existing side walls. A separate crease runs through the mast seat.
-float dent(float x,float center,float span) {
-    return 1.f-smoothstep(0.f,span,std::abs(x-center));
-}
-
-vec3 edge(float x,int tier,float half) {
-    const float hit=dent(x,well::mastX(well::kSeatS),1.6f);
-    const float span=smoothstep(0.f,2.4f,half-std::abs(x));
-    const float seam=.035f*std::sin(4.19f*x)+.062f*std::cos(1.6f*x);
-    float y,z;
-    if(tier==0) {
-        y=kCDeckY+span*(.077f+seam-.21f*dent(x,5.1f,4.8f));
-        z=front-span*(.43f+.41f*dent(x,4.35f,3.9f)-seam);
-        y=glm::mix(y,well::kSeatY,hit);
-        z=glm::mix(z,well::kSeatS+kZ0,hit);
-    } else if(tier==1) {
-        const float fold=dent(x,-2.68f,5.9f)+.35f*dent(x,6.9f,2.5f);
-        y=kBDeckY-span*(1.15f*fold+.086f+seam);
-        z=front-span*(.38f+.88f*fold+.54f*dent(x,3.67f,3.8f)+seam);
-    } else {
-        const float tear=dent(x,-3.81f,4.86f)+.74f*dent(x,4.8f,3.4f);
-        y=kPromenadeDeckY-span*(.42f+1.46f*tear-seam);
-        z=front-span*(1.05f+.42f*tear+.42f*dent(x,1.2f,4.9f)+seam*1.78f);
-    }
-    return {x,y,z};
-}
-
-vec3 rear(float x,int tier) {
-    return {x,tier==0?kCDeckY:(tier==1?kBDeckY:kPromenadeDeckY),front+depth};
-}
-
-// Downturned fascia at the top. It returns to the fixed edge of the
-// cambered boat deck so light cannot enter from above the wheelhouse.
-vec3 crown(float x,float half) {
-    float f=x/half;
-    return {x,kBoatDeckY+kDeckCamber*(1.f-f*f),front};
-}
-
 void cantilever(MeshData& m,float half,int tier,const std::vector<float>& xs) {
     geo::Rng rng(5844u+tier);
     auto lip=[&](float x){return edge(x,tier,half);};
-    auto fold=[&](float x) {
-        vec3 a=lip(x);
-        vec3 b=rear(x,tier);
-        // A hinge slightly aft of the projecting flange.
-        vec3 knee=glm::mix(a,b,.42f);
-        knee.y=glm::mix(a.y,b.y,.73f);
-        return knee;
-    };
+    auto fold=[&](float x){return crease(lip(x),tier);};
     auto sole=[&](vec3 p){return p-up*(.21f+.045f*std::cos(p.x*2.f+tier));};
     for(size_t i=1;i<xs.size();++i) {
         const float l=xs[i-1],r=xs[i];
@@ -85,8 +35,8 @@ void cantilever(MeshData& m,float half,int tier,const std::vector<float>& xs) {
             skin(m,e,f,rear(r,tier+1),rear(l,tier+1),bow,.18f+wear*.39f);
         } else {
             const vec3 ca=crown(l,half),cb=crown(r,half);
-            vec3 bentA=glm::mix(a,ca,.38f)+bow*.23f;
-            vec3 bentB=glm::mix(b,cb,.38f)+bow*.23f;
+            vec3 bentA=brow(a,half);
+            vec3 bentB=brow(b,half);
             m.kind=surface_kind::kPromenade;
             skin(m,a,b,bentB,bentA,bow,wear);
             skin(m,bentA,bentB,cb,ca,bow,wear);
@@ -319,7 +269,7 @@ void faceFittings(MeshData& m) {
         vec3 root=edge(x,2,half);
         vec3 sky=crown(x,half);
         if(!level)return root;
-        return level==1?glm::mix(root,sky,.38f)+bow*.23f:sky;
+        return level==1?brow(root,half):sky;
     };
     for(int j=0;j<26;++j) {
         auto lo=row(j,0),hi=row(j+1,0),fold=row(j,1),next=row(j+1,1);
@@ -384,7 +334,8 @@ void faceFittings(MeshData& m) {
     m.kind=save;
 }
 
-void forward(MeshData& m,float cHalf,float bHalf,float aHalf) {
+void forward(MeshData& m) {
+    const float cHalf=widthAtFront(0), bHalf=widthAtFront(1), aHalf=widthAtFront(2);
     const float save=m.kind;
     lowerWorks(m,cHalf);
     const float halves[]={cHalf,bHalf,aHalf};

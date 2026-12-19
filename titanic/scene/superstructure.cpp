@@ -579,7 +579,7 @@ void buildFrontBulkhead(MeshData& m) {
         portholeRow(m, w, -halfC, halfC, centers, yc);
     }
     // Ruined B and A decks project above the intact lower porthole row.
-    bridge::forward(m,halfC,bHalf(kS0),aHalf(kS0));
+    bridge::forward(m);
     for(float x:{-7.7f,-3.3f,3.3f,7.7f}) {
         boxEdges(m,{x-.10f,yBulk+.05f,kFrontZ},{.20f,0,0},
                  {0,kCDeckY-yBulk-.07f,0},{0,0,-.14f},wearAt(x,12.f));

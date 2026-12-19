@@ -123,6 +123,20 @@ void apertures(const MeshData& m) {
 void checkPromenade(const MeshData& shell, const Room& room) {
     require(nextTourShot(kPromenadeShot)==kPromenadeShot,"promenade must loop separately");
     require(shell.triangles()<140000,"side detail exceeded the superstructure budget");
+    for(int tier=0;tier<3;++tier) {
+        const float h=bridge::widthAtFront(tier);
+        for(float x:{-3.5f,-.5f,4.5f}) {
+            const auto lip=bridge::edge(x*h/13,tier,h);
+            glm::vec3 normal;
+            const auto probe=lip+vec3(0,-.095f,-2.f);
+            const float at=well::ray(probe,{0,0,1},3.f,normal);
+            require(at>1.74f && at<2.09f,"ROV range missed a cantilever");
+            require(hit(shell,surface_kind::kPromenade,probe,{0,0,1},1.87f,2.13f),
+                    "missing drawn fascia under bridge range probe");
+            if(tier==2) require(collision::insideHull(bridge::brow(lip,h)),
+                                "ROV can cross the folded wheelhouse brow");
+        }
+    }
     int bent[2]={}, linings[2]={};
     for(const auto& v:shell.vertices) {
         const auto p=v.position;

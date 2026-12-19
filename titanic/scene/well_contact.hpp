@@ -1,5 +1,5 @@
 #pragma once
-#include "scene/well_layout.hpp"
+#include "scene/bridge_layout.hpp"
 #include "scene/wreck_contact.hpp"
 #include <iterator>
 
@@ -9,11 +9,11 @@
 namespace well {
 inline wreck_contact::Hit contact(vec3 p) {
     wreck_contact::Hit hit;
-    if(p.z<29.f || p.z>59.f || p.y<6.1f || p.y>21.f || std::abs(p.x)>13.f)return hit;
+    if(p.z<29.f || p.z>59.f || p.y<6.1f || p.y>22.6f || std::abs(p.x)>13.f)return hit;
     using Group=wreck_contact::Group;
     static const auto bodies=[] {
         const vec3 up(0,1,0),side(1,0,0);
-        std::array<Group,10> g;
+        std::array<Group,16> g;
         int i=0;
         for(auto h:cargo) {
             auto& rim=g[i++];
@@ -57,6 +57,26 @@ inline wreck_contact::Hit contact(vec3 p) {
         g[7].add(point(42.18f,-4.19f,.53f),point(42.18f,-2.39f,.53f),up,1.07f,1.39f);
         g[8].add(point(53.70f,3.86f,.56f),point(55.45f,3.86f,.56f),up,1.16f,1.62f);
         g[8].add(point(56.04f,1.29f,-.81f),point(55.95f,2.62f,.69f),{0,0,1},1.25f,.145f);
+        // The main hull starts at the nominal bulkhead. Trace the three
+        // lips and the bent brow forward of it too. Split port/starboard
+        // so short probes into the hold reject those groups immediately.
+        constexpr int bays=26;
+        for(int tier=0;tier<3;++tier) {
+            const float h=bridge::widthAtFront(tier);
+            const float step=h*2.f/bays;
+            for(int j=0;j<bays;++j) {
+                auto& lip=g[10+2*tier+(j>=bays/2)];
+                const float x=(j+.5f)*step-h;
+                const auto p=bridge::edge(x,tier,h);
+                const auto drop=.105f*up;
+                lip.add(p-drop,bridge::crease(p,tier)-drop,side,step+.08f,.285f);
+                if(tier==2) {
+                    const auto knee=bridge::brow(p,h);
+                    lip.add(p,knee,side,step+.08f,.195f);
+                    lip.add(knee,bridge::crown(x,h),side,step+.08f,.176f);
+                }
+            }
+        }
         return g;
     }();
     for(auto& group:bodies)group.sample(p,hit);
@@ -68,7 +88,7 @@ inline wreck_contact::Hit contact(vec3 p) {
 // starting outside the well cannot jump past the narrow spars.
 inline float ray(vec3 origin,vec3 dir,float limit,vec3& normal) {
     float beginT=.001f,endT=limit;
-    const vec3 low(-12.f,6.4f,30.f),high(12.f,20.5f,58.f);
+    const vec3 low(-12.f,6.4f,30.f),high(12.f,22.f,58.f);
     for(int k=0;k<3;++k) {
         if(std::abs(dir[k])<1.e-6f) {
             if(origin[k]<low[k] || origin[k]>high[k])return 0.f;
