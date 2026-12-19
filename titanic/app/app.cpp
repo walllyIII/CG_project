@@ -1,4 +1,5 @@
 #include "app/app.hpp"
+#include "app/frame_pacer.hpp"
 #include "app/guidance.hpp"
 #include "app/recorder.hpp"
 #include "engine/input.hpp"
@@ -1288,6 +1289,18 @@ void App::drawUi(float dt) {
 
 void App::runInteractive() {
     Input& input = Input::instance();
+    // Hold the entry pose while the driver specializes its first draws.
+    // Do this once before starting the tour clock, never on user input or
+    // when looping. Don't advance the mission, update inputs or swap buffers.
+    if (m_freecam && m_surveyShot == kRelicShot) {
+        const double begin = m_window->time();
+        for (int i = 0; i < 4; ++i)
+            renderFrame(m_time, 1.0f / 60.0f, i == 0, false, false);
+        m_cameraCut = false;
+        glFinish();
+        logger::info("Relic: settled opening pose in %.1f ms before movement",
+                     1000.0 * (m_window->time() - begin));
+    }
     double last = m_window->time();
     double fpsTimer = last;
     int frameCounter = 0;
@@ -1299,6 +1312,12 @@ void App::runInteractive() {
     float smokeFrames=0;
     int framesDone=0;
     if(hidden) envNumber("TITANIC_SMOKE_FRAMES",smokeFrames);
+    FramePacer pacer(m_options.limitFps);
+    if (m_options.limitFps) logger::info("interactive frame limit: %d FPS", m_options.limitFps);
+    bool trackIntervals = false;
+    std::vector<double> intervals; // recorded only for opt-in hidden smoke tests
+    if (smokeFrames > 0 && envFlag("TITANIC_SMOKE_TIMING", trackIntervals) && trackIntervals)
+        intervals.reserve(static_cast<size_t>(std::min(100000.f, smokeFrames)));
     setCaptured(!m_panelVisible && !hidden);
 
     // Dev: TITANIC_INPUTLOG=1 prints once a second what the input layer received and
@@ -1310,11 +1329,13 @@ void App::runInteractive() {
     int loggedKeys = 0;
 
     while (!m_window->shouldClose()) {
+        if (m_options.limitFps) pacer.wait(m_window->time());
         // Clear the edge-triggered flags BEFORE polling: the callbacks fill them and
         // handleHotkeys() consumes them this same frame.
         input.newFrame();
         m_window->pollEvents();
         const double now = m_window->time();
+        if (trackIntervals && framesDone > 0) intervals.push_back((now - last) * 1000.0);
         const float dt = (float)std::min(std::max(now - last, 1.0e-4), 0.1);
         last = now;
 
@@ -1428,6 +1449,10 @@ void App::runInteractive() {
         }
         m_window->swapBuffers();
         if(smokeFrames>0 && ++framesDone>=smokeFrames) {
+            if (trackIntervals) {
+                for (size_t i = 0; i < intervals.size(); ++i)
+                    logger::info("smoke-interval: %zu,%.5f", i + 1, intervals[i]);
+            }
             bool screenshot=false;
             if(envFlag("TITANIC_SMOKE_SCREENSHOT",screenshot) && screenshot) saveScreenshot();
             checkGLError("smoke",framesDone,"interactive");

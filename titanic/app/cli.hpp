@@ -18,6 +18,7 @@ struct Options {
     bool videoOnly = false;   // optional direct MP4 output for --record
     bool guidedDemo = false;    // enable F3 inspection stops, without completing tasks
     int vsync = 1;
+    int limitFps = 0;   // interactive frame pacing only, separate from recording FPS
     bool windowed = false;    // interactive: start in a window instead of borderless fullscreen
     float scale = 1.0f;       // interactive: render resolution = window pixels * scale
     bool scaleGiven = false;  // false: pick the scale so the render is at most 1440 lines tall

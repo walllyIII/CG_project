@@ -15,6 +15,10 @@ function Invoke-TitanicCheck([string]$Name, [string[]]$Options, [string]$Expecte
     Write-Host "PASS $Name"
 }
 
+Invoke-TitanicCheck "limit-low" @("--limit-fps", "19") "must be 0 or 20..240" 2
+Invoke-TitanicCheck "limit-high" @("--limit-fps", "241") "must be 0 or 20..240" 2
+Invoke-TitanicCheck "limit-offline" @("--limit-fps", "60", "--benchmark", "unused") "only applies to interactive" 2
+Invoke-TitanicCheck "limit-video" @("--record", "unused", "--limit-fps", "60") "only applies to interactive" 2
 Invoke-TitanicCheck "path-mode" @("--benchmark-path") "requires --benchmark" 2
 Invoke-TitanicCheck "scale" @("--scale", "nan") "argument error" 2
 Invoke-TitanicCheck "survey-mode" @("--guided-demo", "--view", "27") "cannot be combined" 2

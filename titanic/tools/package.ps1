@@ -109,7 +109,7 @@ Write-WrecklightLauncher '07_StandOff.cmd' '--windowed --width 1600 --height 900
 Write-WrecklightLauncher '08_Promenade.cmd' '--windowed --width 1600 --height 900 --view 10' 10
 Write-WrecklightLauncher '09_Rift.cmd' '--windowed --width 1600 --height 900 --view 11' 11
 Write-WrecklightLauncher '10_Relic.cmd' '--windowed --width 1920 --height 1080 --view 28' 28
-Write-WrecklightLauncher '11_Relic_Balanced.cmd' '--windowed --width 1600 --height 900 --view 28 --balanced' 28
+Write-WrecklightLauncher '11_Relic_Balanced.cmd' '--windowed --width 1600 --height 900 --view 28 --balanced --limit-fps 60' 28
 
 $readme = @"
 WRECKLIGHT - TITANIC WRECK EXPLORATION
@@ -128,8 +128,9 @@ WRECKLIGHT - TITANIC WRECK EXPLORATION
      09_Rift.cmd 从埋进泥里的断窗上浮，查看右舷缺口和坍塌的艇甲板。End 开关，P 暂停，WASD 接管。
      09 follows the fallen windows up to the torn gallery and the boat deck. Press End to toggle.
      10_Relic.cmd 从断裂的走廊靠近舱门，进入 B-64，最后停在钥匙旁。Page Down 开关，P 暂停，WASD 接管。
-     11_Relic_Balanced.cmd 同一条 36 秒路线，1600×900 窗口，适当减少阴影、雾和环境遮蔽的采样。
-     10 follows the gallery to the key in 36 s. Toggle with Page Down. 11 uses the balanced sampling preset.
+     11_Relic_Balanced.cmd 同一条 36 秒路线，1600×900 窗口，减少阴影、雾和环境遮蔽的采样，上限 60 FPS。
+     10 和 11 先在原地预热，再开始巡航。可用桌面空间较小时，两者会同比缩小以适应桌面。
+     10 follows the gallery to the key in 36 s. Toggle with Page Down. 11 uses balanced sampling and caps the interactive loop at 60 FPS.
      07 follows a 20 s ROV arc, 45 m from the stem head. Press F4 in ROV mode to toggle.
      05 starts the full B-64 dive. For a short live demo use 06 and press F3 between stops.
   3. 双击 START.bat              - 全屏，最高画质
@@ -181,7 +182,7 @@ WRECKLIGHT - TITANIC WRECK EXPLORATION
 
 命令行 / COMMAND LINE
   titanic.exe --windowed --width 1600 --height 900 --scale 0.7 --vsync 1
-  titanic.exe --windowed --width 1920 --height 1080 --view 28 --balanced
+  titanic.exe --windowed --width 1920 --height 1080 --view 28 --balanced --limit-fps 60
   titanic.exe --help
 
 出问题了 / IF IT FAILS

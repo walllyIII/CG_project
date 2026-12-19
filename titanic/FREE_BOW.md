@@ -18,7 +18,7 @@
 | 08_Promenade.cmd | 右舷窗列至 B-64 客舱 | Home 开关，P 暂停，WASD 接管。仅限 ROV |
 | 09_Rift.cmd | 断窗、右舷缺口和艇甲板 | End 开关，P 暂停，WASD 接管。仅限 ROV |
 | 10_Relic.cmd | 右舷到钥匙，1920×1080 | Page Down 开关，P 暂停，WASD 接管。仅限 ROV |
-| 11_Relic_Balanced.cmd | 同一条镜头，1600×900 均衡画质 | 操作同 10 |
+| 11_Relic_Balanced.cmd | 同一条镜头，1600×900 均衡画质，60 FPS 上限 | 操作同 10 |
 
 ### 第一次下潜
 
@@ -65,7 +65,7 @@ manifest、salvage、safe、both 和 joint 分别检查断口支线、原主线�
 
 ## 从右舷到钥匙的连续巡航
 
-选 `10_Relic.cmd` 看 36 秒的完整镜头，或选 `11_Relic_Balanced.cmd` 在 1600×900 窗口里观看。**Page Down** 在 ROV 模式启动或终止这条路线，**P** 暂停，**WASD** 接管，**O** 切换界面，**F12** 截图。要拾取钥匙、开箱和交付，请用 05 或 06。ROV 用于观察，潜水服负责交互。
+选 `10_Relic.cmd` 看 36 秒的完整镜头，或选 `11_Relic_Balanced.cmd` 以 1600×900 目标尺寸、60 FPS 上限观看。桌面工作区较小时，窗口会等比例缩小。开始移动前，程序在起点预渲染 4 帧，避免把着色器首次使用的时间算进镜头运动。**Page Down** 在 ROV 模式启动或终止这条路线，**P** 暂停，**WASD** 接管，**O** 切换界面，**F12** 截图。要拾取钥匙、开箱和交付，请用 05 或 06。ROV 用于观察，潜水服负责交互。
 
 | 大致时间 | 观察位置 | 可验证的变化 |
 | --- | --- | --- |
@@ -84,6 +84,7 @@ manifest、salvage、safe、both 和 joint 分别检查断口支线、原主线�
 - 海床从实际钢构件位置生成接触纹理，叠加泥沙暗痕和锈色。局部碎片和沉积物随冲沙变形。网格按距离变换精度，后台生成数据，绘制线程上传。快速换位时先保留覆盖，再补齐细节。
 - ROV 的 HUD 读中心深度，灯臂取 3×3 深度中值。0.45–1.86 米平滑过渡，回收快于展开。**F1** 取消 Auto dimmer 可以关掉自动收臂和调光。**B** 切换手动灯位，**N** 切换悬浮颗粒。
 - 渲染器按光束范围剔除投影物，预先计算可见区间，深度预处理和着色共享结果。六盏灯中四盏使用 2048² 深度图，深度数组从六层降到四层。这一项节省 32 MiB，新增网格和纹理另有开销。
+- 11 号入口启用 60 FPS 上限。可用 --limit-fps N 单独设置交互帧率上限（20 至 240，0 为关闭）。该选项在处理输入之前使用 Windows 可等待计时器，不会修改系统电源或计时器设置。垂直同步照常生效。帧率上限无法保证最低帧率。录制请用 --fps，基准测试无需限帧。
 - `--balanced` 只调整软阴影、环境遮蔽、体积雾的采样数。若要单独比较画质档，保持宽高和渲染比例一致。11 号入口还同时降低了窗口分辨率，不能用它直接估算采样优化的收益。
 - 启动阶段可以设置 `TITANIC_LOAD_THREADS=0` 检查串行加载，海床可设置 `TITANIC_STREAM_THREADS=0` 关闭后台生成。排查投影范围可用 `TITANIC_BEAM_CULL=0`。默认配置适合正常游玩。
 
@@ -91,6 +92,7 @@ manifest、salvage、safe、both 和 joint 分别检查断口支线、原主线�
 
 ```powershell
 .\build\titanic.exe --windowed --view 28 --width 1920 --height 1080
+.\build\titanic.exe --windowed --view 28 --width 1600 --height 900 --balanced --limit-fps 60
 .\build\titanic.exe --record build\relic-video --video-only --view 28 --seconds 36 --fps 30 --width 1920 --height 1080
 .\build\titanic.exe --benchmark build\full.csv --view 28 --benchmark-path --warmup 120 --frames 2160 --width 1920 --height 1080
 .\build\titanic.exe --benchmark build\balanced.csv --view 28 --benchmark-path --warmup 120 --frames 2160 --width 1920 --height 1080 --balanced

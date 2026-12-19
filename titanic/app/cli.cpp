@@ -32,6 +32,7 @@ void printUsage() {
         "  --width W / --height H   render size (offscreen modes) or window size (--windowed)\n"
         "  --scale S    interactive render scale, 0.25 .. 1.0 (default: 1.0, or less on displays\n"
         "               taller than 1440 lines so the render stays at 1440p)\n"
+        "  --limit-fps N  interactive cap, 20..240 or 0 to disable (default 0)\n"
         "  --vsync 0|1  vertical sync (interactive default 1)\n"
         "  Home / End   enter B-64 / rise from the fallen gallery to the deck (ROV)\n"
         "  Y            loop the 24 s bow survey in free flight (F8), WASD or Y to exit\n"
@@ -132,6 +133,8 @@ bool parseOptions(int argc, char** argv, Options& out, std::string& error) {
             if (!intOption(out.frames)) return false;
         } else if (arg == "--warmup") {
             if (!intOption(out.warmup)) return false;
+        } else if (arg == "--limit-fps") {
+            if (!intOption(out.limitFps)) return false;
         } else if (arg == "--vsync") {
             if (!intOption(out.vsync)) return false;
         } else {
@@ -193,6 +196,14 @@ bool parseOptions(int argc, char** argv, Options& out, std::string& error) {
     }
     if (out.warmup < 0) {
         error = "--warmup must be >= 0";
+        return false;
+    }
+    if (out.limitFps != 0 && (out.limitFps < 20 || out.limitFps > 240)) {
+        error = "--limit-fps must be 0 or 20..240";
+        return false;
+    }
+    if (out.limitFps && out.mode != Options::Mode::Interactive) {
+        error = "--limit-fps only applies to interactive windows";
         return false;
     }
     if (out.vsync != 0 && out.vsync != 1) {
