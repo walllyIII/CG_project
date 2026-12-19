@@ -666,6 +666,16 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
                 base=mix(base*vec3(.59,.42,.34),fibre,.36+.33*wear);
                 base*=.61+1.01*aged-.31*decay;
                 base*=.43+.67*chip+.48*runoff;
+                if(uRoomId==2) {
+                    float channel=fbm2(uv*vec2(53.,3.1)+vec2(1.37*aged,2.4*runoff),3);
+                    float openPore=smoothstep(.33,.78,.47*channel+.32*chip+.36*runoff+.18*relief);
+                    float peeled=smoothstep(.412,.75,.62*aged+.31*runoff+.16*chip);
+                    vec3 top=mix(vec3(.033,.019,.008),vec3(.115,.052,.018),channel);
+                    base=mix(base*vec3(.54,.42,.29),top,.36);
+                    base=mix(base,vec3(.009,.015,.011),.67*peeled);
+                    base*=1.-.57*openPore;
+                    bump+=.0028*openPore*close;
+                }
                 if(uRoomId==4) {
                     // Fine cut grain under the darker waterline of each panel.
                     vec2 wood=abs(n.y)>.65 ? P.zx : vec2(P.z+.42*P.x,P.y);

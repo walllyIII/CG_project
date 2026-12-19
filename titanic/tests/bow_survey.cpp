@@ -232,6 +232,19 @@ void checkPortal(const Room& r) {
         last=now;
     }
     std::printf("PASS interior tour %d: %.2f m, 90 unobstructed camera segments\n",shot,arc);
+    if(r.roomId==2) {
+        require(r.mesh.triangles()>60000 && r.mesh.triangles()<108000,"landing detail budget");
+        const auto bell=interior_stairs::keyItemPosition();
+        for(auto p:{vec3(.34f,17.61f,86.51f),vec3(1.12f,18.36f,88.01f)}) {
+            auto d=bell-p;
+            require(!hit(r.mesh,-1,p,glm::normalize(d),.04f,glm::length(d)-.17f),
+                    "stairwell access to bell");
+        }
+        auto dial=vec3(.68f,20.255f,79.467f), eye=vec3(-.41f,20.72f,82.25f);
+        require(hit(r.mesh,surface_kind::kEnamel,eye,glm::normalize(dial-eye),.04f,3.3f),
+                "missing landing dial");
+        std::printf("PASS dial and bell clear of landing ironwork\n");
+    }
     if(r.roomId==5) {
         require(r.mesh.triangles()>20000 && r.mesh.triangles()<62000,"radio room detail budget");
         const auto coil=interior_marconi::keyItemPosition();

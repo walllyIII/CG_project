@@ -1,5 +1,6 @@
 #include "scene/interior_stairs.hpp"
 #include "scene/geo.hpp"
+#include "scene/landing.hpp"
 #include "scene/hull.hpp"
 #include "engine/log.hpp"
 
@@ -87,7 +88,13 @@ void boxAB(MeshData& m, const glm::vec3& lo, const glm::vec3& hi, float wear) {
 // Box from one corner and three edge vectors (any orientation).
 void boxEdges(MeshData& m, const glm::vec3& o, const glm::vec3& ex, const glm::vec3& ey,
               const glm::vec3& ez, float wear) {
-    const glm::vec3 nx = glm::normalize(ex), ny = glm::normalize(ey), nz = glm::normalize(ez);
+    // The torn plates use oblique axes. A face normal is perpendicular
+    // to its two edges, even if the third edge is skewed.
+    auto normal=[](glm::vec3 a,glm::vec3 b,glm::vec3 outward) {
+        glm::vec3 n=glm::normalize(glm::cross(a,b));
+        return glm::dot(n,outward)<0.f ? -n : n;
+    };
+    const glm::vec3 nx=normal(ey,ez,ex),ny=normal(ez,ex,ey),nz=normal(ex,ey,ez);
     auto v = [&](int i, int j, int k, const glm::vec3& n) {
         return geo::vertex(o + ex * (float)i + ey * (float)j + ez * (float)k, n,
                            glm::vec2((float)i + (float)k, (float)j), wear);
@@ -547,6 +554,9 @@ void stairFlight(MeshData& m, float yTop, float yBot, float xTop, float xBot, fl
     const float run = (xBot - xTop) / (float)steps;
     const float rise = (yTop - yBot) / (float)steps;
     m.kind = surface_kind::kTimber;
+    if(yTop>kBl) {
+        boxAB(m,V(-4.35f,yTop-.186f,z0-.09f),V(xTop+.13f,yTop,z1+.13f),.56f);
+    }
     for (int i = 0; i < intact; ++i) {
         const float xa = xTop + run * (float)i;
         const float xb = xa + run;
@@ -594,6 +604,7 @@ void stairFlight(MeshData& m, float yTop, float yBot, float xTop, float xBot, fl
     }
     // detached fragment of the flight hanging from the broken end
     if (hangFragment) {
+        m.kind = surface_kind::kTimber;
         const float xEnd = xTop + run * (float)intact;
         const float yEnd = yTop - rise * (float)intact;
         const float dir = run > 0.0f ? 1.0f : -1.0f;
@@ -604,7 +615,17 @@ void stairFlight(MeshData& m, float yTop, float yBot, float xTop, float xBot, fl
             boxEdges(m, o, V(dir * 0.46f, -tilt, 0.0f), V(0.0f, 0.07f, 0.0f), V(0.0f, 0.0f, 1.6f), 0.55f);
         }
     }
-    (void)seed;
+    if (yTop>kBl+.1f)
+        landing::rails(m, V(xTop,yTop,z0+.1f),run,rise,intact,seed);
+    else if(hangFragment) {
+        float d=run>0.f?1.f:-1.f;
+        m.kind=surface_kind::kShackle;
+        for(float z:{z0+.29f,z1-.29f}) {
+            const auto p=V(xTop+run*intact,yTop-rise*intact,z);
+            geo::tube(m,{p,p+V(.33f*d,-.32f,0),p+V(1.1f*d,-1.19f,0),
+                         p+V(1.78f*d,-1.93f,.03f)},.042f,5,.58f);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -734,9 +755,7 @@ void chandelier(MeshData& m) {
             auto v=large.point(V(.76f*std::cos(a),.79f*std::sin(a),0))-up*(h*std::sin(3.141593f*u));
             curve.push_back(v);
             if(j==4 && i%3!=1) {
-                m.kind=surface_kind::kSteel;
-                geo::lathe(m,geo::frameFromY(v-.105f*up,up,V(1,0,0)),
-                           {{.003f,0},{.025f,.058f},{.018f,.079f},{.007f,.104f}},7,.65f);
+                landing::pendant(m,v,.027f+.149f*geo::hash1(i*1.22f));
             }
         }
         m.kind=surface_kind::kShackle;
@@ -748,6 +767,7 @@ void chandelier(MeshData& m) {
         auto a=large.point(V(.76f*std::cos(t),.79f*std::sin(t),0));
         auto b=small.point(V(.441f*std::cos(t),.486f*std::sin(t),0));
         auto out=glm::normalize(a-centre);
+        m.kind=surface_kind::kBronze;
         if(i%3==0) {
             geo::tube(m,{hub,hub+out*.25f-up*.23f,a},.018f,6,.64f);
             geo::tube(m,{centre,a,b,lower},.018f,6,.53f);
@@ -801,15 +821,15 @@ void debris(MeshData& m) {
         const glm::vec3 o = V(p.x - 0.5f * p.sx * std::cos(p.yaw), p.y, p.z - 0.5f * p.sx * std::sin(p.yaw));
         const glm::vec3 ex(std::cos(p.yaw) * p.sx, 0.0f, std::sin(p.yaw) * p.sx);
         const glm::vec3 ez = V(-std::sin(p.yaw) * p.sz, 0.0f, std::cos(p.yaw) * p.sz);
-        boxEdges(m, o, ex, V(0.0f, p.tilt * p.sz, 0.0f), ez, 0.45f);
+        boxEdges(m, o, ex, V(0.0f,.047f,0.0f), ez+V(0,p.tilt*p.sz,0),.45f);
     }
     m.kind = surface_kind::kSteel;
     // fallen beams and bent stringers through the well
     const glm::vec3 beams[][2] = {
-        {V(-3.2f, 13.3f, 80.5f), V(3.0f, 12.4f, 87.0f)},
-        {V(2.8f, 16.4f, 79.8f), V(-2.6f, 15.2f, 84.0f)},
-        {V(-5.9f, 15.4f, 90.0f), V(-1.0f, 14.2f, 92.5f)},
-        {V(4.5f, 11.3f, 78.5f), V(-1.8f, 11.2f, 82.5f)},
+        {V(-3.86f, 13.93f, 80.5f), V(3.1f, 11.06f, 87.0f)},
+        {V(2.8f, 16.93f, 79.42f), V(-3.88f, 14.03f, 84.8f)},
+        {V(-6.98f, 15.4f, 90.0f), V(-1.0f, 14.04f, 92.16f)},
+        {V(4.5f, 11.08f, 78.5f), V(-1.8f, 11.08f, 82.5f)},
     };
     for (const auto& b : beams) {
         std::vector<glm::vec3> path = {b[0], glm::mix(b[0], b[1], 0.5f) + V(0.0f, -0.18f, 0.0f), b[1]};
@@ -826,27 +846,25 @@ void debris(MeshData& m) {
         std::vector<glm::vec3> path;
         for (int k = 0; k <= 4; ++k) {
             const float t = (float)k / 4.0f;
-            path.push_back(V(x + 0.20f * std::sin(t * 4.0f + (float)i), kA - 0.24f - len * t, z + 0.15f * t));
+            path.push_back(V(x + 0.20f * std::sin(t * 4.0f + (float)i), kA - 0.18f - len * t, z + 0.15f * t));
         }
         geo::tube(m, path, 0.022f, 3, 0.5f);
     }
     // dark wrecked wood / panelling leaning against the walls
-    m.kind = surface_kind::kVoid;
-    boxEdges(m, V(-6.9f, 11.3f, 76.0f), V(0.0f, 3.6f, 0.0f), V(0.0f, 0.0f, 1.5f), V(0.55f, 0.0f, 0.0f), 0.1f);
-    boxEdges(m, V(6.9f, 14.2f, 84.0f), V(0.0f, -2.8f, 0.0f), V(-0.55f, 0.0f, 0.0f), V(0.0f, 0.0f, 3.2f), 0.1f);
-    boxEdges(m, V(-2.0f, 14.3f, 92.0f), V(3.4f, 0.0f, 0.0f), V(0.0f, 0.0f, 1.1f), V(0.0f, 0.42f, 0.0f), 0.1f);
-    m.kind = surface_kind::kSteel;
+    m.kind = surface_kind::kTimber;
+    boxEdges(m, V(-6.9f, 10.976f, 76.0f), V(0.0f, 3.6f, 0.0f), V(0.0f, 0.0f, 1.5f), V(0.55f, 0.0f, 0.0f), 0.1f);
+    boxEdges(m, V(6.9f, 14.07f, 84.0f), V(0.0f, -3.13f, 0.0f), V(-0.55f, 0.0f, 0.0f), V(0.0f, 0.0f, 3.2f), 0.1f);
+    boxEdges(m, V(-2.0f, 13.97f, 92.0f), V(3.4f, 0.0f, 0.0f), V(0.0f, 0.0f, 1.1f), V(0.0f, 0.42f, 0.0f), 0.1f);
+    m.kind = surface_kind::kEnamel;
     // scattered glass shards on the floors and stair
     for (int i = 0; i < 46; ++i) {
-        const int level = (int)rng.range(0.0f, 3.0f);
-        const float y = level == 0 ? kDl + 0.03f : (level == 1 ? kCl + 0.03f : (level == 2 ? kBl + 0.03f : kA - 0.20f));
+        const int level = int(rng.range(0.f, 3.f));
         const float x = rng.range(-6.4f, 6.4f);
         const float z = rng.range(kZFore + 0.6f, kZAft - 0.6f);
-        if (y < kBl && std::abs(x) < kWellX - 0.2f && z > kWellZ0 && z < kWellZ1) continue;
-        if (y > kBl && y < kA && std::abs(x) < kBreachX && z > kBreachZ0 && z < kBreachZ1) continue;
-        m.kind = (i % 3 == 0) ? surface_kind::kVoid : surface_kind::kSteel;
-        glassShard(m, V(x, y, z), rng.range(0.08f, 0.30f), rng.range(0.0f, 6.28f), rng.range(-0.5f, 0.5f),
-                   0.2f + 0.4f * rng.next());
+        if(level>0 && std::abs(x)<kWellX+.15f && z>kWellZ0-.15f && z<kWellZ1+.15f)continue;
+        const float y=(level==0?kDl:(level==1?kCl:kBl))+sagY(x,z)+.007f;
+        const float size=rng.range(.064f,.221f), angle=rng.range(0.f,6.28f);
+        glassShard(m,V(x,y,z),size,angle,rng.range(-.15f,.15f),.93f);
     }
     m.kind = surface_kind::kSediment;
     // silt drifts: flattened lumps in the corners and against the walls
@@ -889,7 +907,7 @@ Room build() {
     room.roomId = 2;
     MeshData& m = room.mesh;
     m.vertices.reserve(90000);
-    m.indices.reserve(140000);
+    m.indices.reserve(280000);
     m.kind = surface_kind::kSteel;
 
     // ---- deck slabs -------------------------------------------------------
@@ -1007,6 +1025,7 @@ Room build() {
     // ---- skylight drum, dome and glass ----------------------------------
     skylightDrum(m);
     skylightTrim(m);
+    landing::fascia(m,V(.68f,20.255f,kBreachZ0+.267f));
     dome(m);
 
     // ---- the bell, the chandelier, the debris ---------------------------

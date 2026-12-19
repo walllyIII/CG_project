@@ -537,6 +537,27 @@ void main() {
             albedo=mix(vec3(.265,.234,.182),vec3(.066,.048,.036),damage);
             rough=mix(.36,.81,damage);
             f0=.046;
+            if(uRoomId==2) {
+                // The remaining prisms are cloudy and the old dial has
+                // picked up water stains under its missing crystal.
+                float warp=fbm3(vec3(P.xy*6.4,P.z*15.),3);
+                float salt=smoothstep(.35,.75,.35*warp+.37*scuff+.24*pore+.12*damage);
+                if(vWear>.86) {
+                    albedo=mix(vec3(.066,.095,.088),vec3(.023,.039,.034),salt);
+                    rough=.28+.41*salt;
+                    f0=.074;
+                } else {
+                    float line=length(P.xy-vec2(.68,20.255));
+                    float rim=smoothstep(.25,.496,line+.12*(pore-.52));
+                    albedo=mix(vec3(.166,.132,.081),vec3(.032,.017,.007),.61*salt+.35*rim);
+                    float drip=fbm2(vec2(P.x*24.,P.y*2.65)+warp*.54,3);
+                    albedo*=1.-.47*smoothstep(.52,.81,.62*drip+.27*salt+.22*rim);
+                    rough=.58+.25*salt;
+                    f0=.023;
+                }
+                dust*=.3;
+                height*=.31;
+            }
             if(uRoomId==5 && vWear<.21) {
                 // The tape message is skewed in world space. Local metric
                 // coordinates keep bloom from the metal clips at the margins.

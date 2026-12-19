@@ -69,7 +69,7 @@ if(BUILD_TESTING)
         scene/collision.cpp scene/case_collision.cpp scene/case_props.cpp scene/interior_b64.cpp scene/washstand.cpp
         scene/ads_gear.cpp scene/argonaut.cpp scene/artifacts.cpp
         scene/superstructure.cpp scene/promenade.cpp scene/rift.cpp scene/oxide.cpp scene/deck_remains.cpp scene/boatdeck.cpp scene/stern.cpp scene/interior_boiler.cpp scene/interior_cargo.cpp
-        scene/interior_marconi.cpp scene/wireless.cpp scene/interior_stairs.cpp)
+        scene/interior_marconi.cpp scene/wireless.cpp scene/interior_stairs.cpp scene/landing.cpp)
     target_include_directories(bow_survey PRIVATE ${TITANIC_DIR}
         ${TITANIC_DIR}/third_party/glad/include ${TITANIC_DIR}/third_party/glm)
     target_compile_features(bow_survey PRIVATE cxx_std_17)

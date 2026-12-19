@@ -132,7 +132,7 @@ ViewPose fixedView(int index) {
         case 21:
             return makeView("cargo hold", {1.450f,0.840f,43.150f}, {0.300f,-0.850f,48.300f}, kLampsOut);
         case 22:
-            return makeView("staircase", {-2.850f,16.300f,85.500f}, {0.680f,17.600f,82.720f}, kLampsOut);
+            return makeView("staircase", {2.72f,19.52f,83.74f}, {-.26f,19.34f,80.16f}, kLampsOut);
         case 23:
             return makeView("boiler catwalk", {-0.530f,14.230f,97.770f}, {0.220f,12.540f,105.100f}, kLampsOut);
         case 25:
@@ -367,12 +367,12 @@ ViewPose cabinTourPose(int shot, float u) {
             {{1.530f,0.790f,43.650f},{0.300f,-0.780f,48.300f}},
             {{2.100f,0.270f,44.920f},{0.250f,-0.770f,48.110f}}
         },
-        { // Rise beneath the broken steps, toward the chandelier.
-            {{-3.110f,15.030f,86.100f},{-0.400f,17.460f,82.430f}},
-            {{-2.970f,15.780f,85.730f},{0.260f,17.520f,82.750f}},
-            {{-2.850f,16.300f,85.500f},{0.680f,17.600f,82.720f}},
-            {{-2.680f,16.570f,85.170f},{0.780f,17.620f,83.490f}},
-            {{-2.330f,16.730f,84.950f},{0.680f,17.480f,84.140f}}
+        { // Drift down the starboard side of the well and approach the damaged dial.
+            {{2.68f,20.96f,85.10f},{-.21f,19.29f,80.06f}},
+            {{2.85f,20.11f,84.52f},{-.33f,19.28f,80.19f}},
+            {{2.72f,19.52f,83.74f},{-.26f,19.34f,80.16f}},
+            {{2.26f,19.81f,82.67f},{ .32f,19.87f,79.72f}},
+            {{1.60f,20.23f,81.47f},{ .64f,20.18f,79.42f}}
         },
         { // Inspect the furnace doors from the aft firing bay.
             {{-0.240f,9.910f,121.500f},{2.950f,8.750f,119.080f}},
