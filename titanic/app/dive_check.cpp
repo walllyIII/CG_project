@@ -1,5 +1,6 @@
 #include "app/app.hpp"
 #include "app/guidance.hpp"
+#include "app/recorder.hpp"
 #include "engine/input.hpp"
 #include <initializer_list>
 #include "engine/log.hpp"
@@ -263,14 +264,22 @@ int App::verifyDive(const std::string& route) {
         m_options.view!=(fromBreak?26:1) || m_gameplay.total()!=4) return 3;
     const auto flag=[](const char* name){ const char* v=std::getenv(name);return v && *v=='1'; };
     const bool stills=flag("WL_DIVE_PREVIEW");
-    const bool movie=flag("WL_DIVE_FILM");
+    const bool video=flag("WL_DIVE_VIDEO");
+    const bool movie=flag("WL_DIVE_FILM") || video;
+    if (video && (flag("WL_DIVE_FILM") || guide || salvage)) {
+        logger::error("[route] video needs one of manifest, safe, joint or both, without WL_DIVE_FILM");
+        return 5;
+    }
     if (stills && movie) {
-        logger::error("[route] choose WL_DIVE_PREVIEW or WL_DIVE_FILM, not both");
+        logger::error("[route] choose preview frames or a movie");
         return 5;
     }
     if ((stills || movie) && !paths::ensureDir(m_options.outputPath)) return 5;
     const float dt=1.f/float(hz);
     int frame=0, output=0, dropped=0, lastFrame=-999;
+    VideoRecorder recorder;
+    std::vector<uint8_t> pixels;
+    if(video && !recorder.open(m_options.outputPath,m_renderer.width(),m_renderer.height(),30))return 5;
     float distance=0, maxStep=0, mainGap=-1.f, pendantGap=-1.f;
     float targetYaw=m_ads.state().yaw, targetPitch=m_ads.state().pitch;
     auto& trail=m_gameplay.trail();
@@ -280,7 +289,10 @@ int App::verifyDive(const std::string& route) {
         if(cut && movie)logger::info("[route] new shot at frame %d, sim %.2f s",output-1,frame*dt);
         lastFrame=frame;
         for (int i=0;i<(cut?10:1);++i) renderFrame(frame*dt,1.f/30.f,cut && !i,false,true);
-        if (!saveDiveFrame(file)) ++dropped;
+        if(video) {
+            m_renderer.captureRGBA8(pixels);
+            if(!recorder.append(pixels))++dropped;
+        } else if (!saveDiveFrame(file)) ++dropped;
     };
     auto mark=[&](const char* name) {
         V p=cam();
@@ -617,6 +629,7 @@ int App::verifyDive(const std::string& route) {
                    mainGap>0.f && mainGap<6.f && m_gameplay.collected()==4 && m_gameplay.complete()) &&
                   (salvage?!trail.recovered():pendantGap>0.f && pendantGap<6.f && trail.delivered()) &&
                   !m_ads.state().missionFailed && maxStep<=3.15f*dt && !dropped;
+    if(ok && video && !recorder.finish())return 5;
     logger::info("[route] %s %s %dHz %.2f m in %.2f s, max step %.4f m, 4-item basket=%d/4 hook %.3f m, pendant=%d hook %.3f m, frames=%d",
                  ok?"SUCCESS":"FAIL",route.c_str(),hz,distance,frame*dt,maxStep,m_gameplay.collected(),mainGap,
                  int(trail.delivered()),pendantGap,output);

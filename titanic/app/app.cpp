@@ -1,5 +1,6 @@
 #include "app/app.hpp"
 #include "app/guidance.hpp"
+#include "app/recorder.hpp"
 #include "engine/input.hpp"
 #include "engine/log.hpp"
 #include "engine/paths.hpp"
@@ -1573,6 +1574,9 @@ int App::runRecord() {
         logger::error("cannot create record directory: %s", m_options.outputPath.c_str());
         return 1;
     }
+    VideoRecorder video;
+    if(m_options.videoOnly && !video.open(m_options.outputPath,m_renderer.width(),m_renderer.height(),m_options.fps))
+        return 1;
     const int totalFrames = m_options.seconds * m_options.fps;
     const float dt = 1.0f / (float)m_options.fps;
     std::vector<uint8_t> pixels;
@@ -1590,16 +1594,21 @@ int App::runRecord() {
         updateArgus(dt, false);
         renderFrame((float)i * dt, dt, false, false, true);
         m_renderer.captureRGBA8(pixels);
-        char name[32];
-        std::snprintf(name, sizeof(name), "frame_%05d.png", i);
-        const auto file=paths::join(m_options.outputPath,name);
-        if (!writePngFile(file, m_renderer.width(), m_renderer.height(), pixels)) {
-            logger::error("record failed at frame %d (%s)", i, file.c_str());
-            return 1;
+        if(m_options.videoOnly) {
+            if(!video.append(pixels))return 1;
+        } else {
+            char name[32];
+            std::snprintf(name, sizeof(name), "frame_%05d.png", i);
+            const auto file=paths::join(m_options.outputPath,name);
+            if (!writePngFile(file, m_renderer.width(), m_renderer.height(), pixels)) {
+                logger::error("record failed at frame %d (%s)", i, file.c_str());
+                return 1;
+            }
         }
         if (i % 60 == 0) logger::info("record: %d / %d", i, totalFrames);
     }
 
+    if(m_options.videoOnly)return video.finish()?0:1;
     const std::string mp4 = paths::join(m_options.outputPath, "titanic_teaser.mp4");
     // Use the output folder as the child's working directory. The FFmpeg
     // sequence parser never sees '%' in a folder name. The explicit frame

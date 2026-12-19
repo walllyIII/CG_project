@@ -17,6 +17,7 @@ void printUsage() {
         "  titanic.exe --benchmark <out.csv> --frames 600 --warmup 120          wall-clock benchmark\n"
         "Options:\n"
         "  --guided-demo   enable F3 inspection stops in the suit, no inventory changes\n"
+        "  --video-only     pipe --record frames to FFmpeg without PNGs (even dimensions)\n"
         "  --gpu-timings     append GPU pass times (ms) to --benchmark CSV, for profiling only\n"
         "  --benchmark-path  use the recording path during --benchmark (views 27 and 28 select ROV tours)\n"
         "  --view N     camera preset: 0 near survey, 1 bow approach, 2 stem + anchor,\n"
@@ -100,6 +101,8 @@ bool parseOptions(int argc, char** argv, Options& out, std::string& error) {
             ++modeCount;
         } else if (arg == "--guided-demo") {
             out.guidedDemo = true;
+        } else if (arg == "--video-only") {
+            out.videoOnly = true;
         } else if (arg == "--gpu-timings") {
             out.gpuTimings = true;
         } else if (arg == "--benchmark-path") {
@@ -135,6 +138,10 @@ bool parseOptions(int argc, char** argv, Options& out, std::string& error) {
     }
     if (modeCount > 1) {
         error = "--capture / --record / --benchmark are mutually exclusive";
+        return false;
+    }
+    if (out.videoOnly && (out.mode != Options::Mode::Record || (out.width&1) || (out.height&1))) {
+        error = "--video-only requires --record and even dimensions";
         return false;
     }
     if (out.gpuTimings && out.mode != Options::Mode::Benchmark) {

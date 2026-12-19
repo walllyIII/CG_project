@@ -14,6 +14,7 @@ struct Options {
     int warmup = 120;
     bool benchmarkPath = false;
     bool gpuTimings = false;
+    bool videoOnly = false;   // optional direct MP4 output for --record
     bool guidedDemo = false;    // enable F3 inspection stops, without completing tasks
     int vsync = 1;
     bool windowed = false;    // interactive: start in a window instead of borderless fullscreen
