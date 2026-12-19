@@ -1,4 +1,6 @@
 #include "scene/seabed_chunks.hpp"
+#include "scene/startup.hpp"
+#include <atomic>
 #include "scene/deformation.hpp"
 #include "scene/geo.hpp"
 #include "engine/log.hpp"
@@ -243,6 +245,30 @@ int workerCount() {
         if(arg[0]>='0' && arg[0]<='2' && !arg[1]) n=arg[0]-'0';
     return n;
 }
+// The initial 7x7 set must be complete before the first frame. Visit
+// near tiles first, write to disjoint slots, then publish in draw order.
+void primeGrid(const std::vector<Desired>& targets) {
+    std::vector<Mesh::Staged> meshes(targets.size());
+    std::atomic<size_t> next{0};
+    auto buildNext=[&] {
+        for (;;) {
+            const size_t i=next.fetch_add(1,std::memory_order_relaxed);
+            if(i>=targets.size())return;
+            const auto& d=targets[i];
+            meshes[i]=stage(bake(d.chunk->cx,d.chunk->cz,d.lod));
+        }
+    };
+    std::vector<std::future<void>> jobsAtStart;
+    for(unsigned i=0;i<startup::workers();++i)
+        jobsAtStart.push_back(startup::prepare(i,buildNext));
+    buildNext();
+    for(auto& done:jobsAtStart)done.get();
+    for(size_t i=0;i<targets.size();++i) {
+        const auto& d=targets[i];
+        publish(*d.chunk,d.lod,std::move(meshes[i]));
+        meshes[i]={};
+    }
+}
 void receive(const std::vector<Desired>& targets,Clock::time_point deadline) {
     for(auto& job:jobs) {
         if(!job.result.valid() ||
@@ -369,6 +395,8 @@ void update(const glm::vec3& focus) {
     }
     std::sort(desired.begin(), desired.end(),
               [](const Desired& a, const Desired& b) { return a.order < b.order; });
+
+    if(g_initialBuild && workers>0 && startup::workers()>0)primeGrid(desired);
 
     // On a large camera cut, seed newly exposed *near* tiles with a
     // coarse mesh. Normal movement only adds distant cells in ring 3.

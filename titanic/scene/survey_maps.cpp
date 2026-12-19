@@ -1,6 +1,7 @@
 // The four CC0 sets are decoded once. Two texture arrays keep the surface
 // pass within the 16 sampler minimum. Alpha is linear even in an sRGB texture.
 #include "scene/materials.hpp"
+#include "scene/startup.hpp"
 #include "engine/log.hpp"
 #include "engine/paths.hpp"
 #include "engine/texture.hpp"
@@ -53,9 +54,13 @@ void MaterialLibrary::loadSurveyMaps() {
     std::vector<unsigned char> color(kSize*kSize*4), detail(kSize*kSize*4);
     for (int i=0;i<kDepth;++i) {
         const std::string base=paths::join(root,kSet[i]);
-        auto diffuse=readMap(base+"_Diffuse.jpg");
-        auto normal=readMap(base+"_nor_gl.jpg");
+        // Keep a single set resident on the CPU at a time. stb_image in
+        // this translation unit provides per-thread JPEG failure state.
+        auto diffuseJob=startup::prepare(4,[base]{return readMap(base+"_Diffuse.jpg");});
+        auto normalJob=startup::prepare(5,[base]{return readMap(base+"_nor_gl.jpg");});
         auto arm=readMap(base+"_arm.jpg");
+        auto diffuse=diffuseJob.get();
+        auto normal=normalJob.get();
         if (!diffuse || !normal || !arm) {
             tex::destroy(m_surface); tex::destroy(m_relief);
             logger::warn("survey: using the procedural fallback");

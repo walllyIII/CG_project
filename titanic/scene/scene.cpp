@@ -1,4 +1,5 @@
 #include "scene/scene.hpp"
+#include "scene/startup.hpp"
 #include "scene/hull.hpp"
 #include "scene/slide.hpp"
 #include "scene/talus.hpp"
@@ -31,6 +32,25 @@
 #include "engine/log.hpp"
 
 void Scene::build() {
+    // Mesh builders own their output and RNGs. Preserve the exact old
+    // append and upload order irrespective of worker completion order.
+    logger::info("startup: %u extra loading slots",startup::workers());
+    auto driftJob=startup::prepare(0,[]{
+        auto displaced=slide::build();
+        auto bed=talus::build(displaced);
+        return std::make_pair(std::move(displaced),std::move(bed));
+    });
+    auto superJob=startup::prepare(1,[]{
+        MeshData crust;
+        auto body=superstructure::build(&crust);
+        return std::make_pair(std::move(body),std::move(crust));
+    });
+    auto breakJob=startup::prepare(2,[]{
+        MeshData fine;
+        auto body=wreckbreak::build(&fine);
+        return std::make_pair(std::move(body),std::move(fine));
+    });
+    auto deckJob=startup::prepare(3,[]{return boatdeck::build();});
     m_materials.build();
 
     // Steelwork (hull + everything bolted to it) is merged into one mesh: one draw
@@ -44,28 +64,37 @@ void Scene::build() {
     wreck.append(deckgear::build());
     const size_t deckgearTriangles = wreck.triangles() - hullTriangles - fittingsTriangles;
     MeshData crust;
-    wreck.append(superstructure::build(&crust));
-    wreck.append(boatdeck::build());
+    {
+        auto body=superJob.get();
+        wreck.append(body.first);
+        crust=std::move(body.second);
+    }
+    wreck.append(deckJob.get());
     wreck.append(forecastle::build());
     const size_t superstructureTriangles =
         wreck.triangles() - hullTriangles - fittingsTriangles - deckgearTriangles;
-    MeshData fine;
-    wreck.append(wreckbreak::build(&fine));
-    m_fractureFine.upload(fine.vertices,fine.indices,GL_TRIANGLES,2.f);
-    logger::info("fracture close detail: %zu tris",fine.triangles());
+    {
+        auto fracture=breakJob.get();
+        wreck.append(fracture.first);
+        const auto& fine=fracture.second;
+        m_fractureFine.upload(fine.vertices,fine.indices,GL_TRIANGLES,2.f);
+        logger::info("fracture close detail: %zu tris",fine.triangles());
+    }
     wreck.append(plates::build());
     {
-        const auto displaced = slide::build();
-        wreck.append(displaced);
-        const auto drift = talus::build(displaced);
+        const auto driftSet=driftJob.get();
+        wreck.append(driftSet.first);
+        const auto& drift=driftSet.second;
         m_talus.upload(drift.rubble.vertices, drift.rubble.indices, GL_TRIANGLES, 3.f);
         m_sedimentContact = tex::create2D(talus::width, talus::height, GL_RG8, GL_RG,
                                           GL_UNSIGNED_BYTE, drift.pixels.data(), true, false);
         logger::info("settled debris: %zu tris", drift.rubble.triangles());
     }
+    auto cabinJob=startup::prepare(0,[]{return interior_b64::build();});
     wreck.append(hulltrim::build(&crust));
     m_crust.upload(crust.vertices,crust.indices,GL_TRIANGLES,1.8f);
     logger::info("gallery oxide: %zu tris",crust.triangles());
+    crust={};
     wreck.append(debris_field::build());
     wreck.append(stern::build());
     const MeshData rusticleData = rusticles::build();
@@ -76,6 +105,8 @@ void Scene::build() {
     // Keep a close lamp from submitting the decks above and below the
     // camera in one batch, especially at the torn promenade and the hatches.
     m_wreck.upload(wreck.vertices, wreck.indices,GL_TRIANGLES,4.f);
+    const size_t allSteel=wreck.triangles();
+    wreck={};
     m_rusticles.upload(rusticleData.vertices, rusticleData.indices,GL_TRIANGLES,5.f);
     m_debris.upload(debrisData.vertices, debrisData.indices,GL_TRIANGLES,10.f);
     m_argus.upload(argusData.vertices, argusData.indices);
@@ -107,7 +138,7 @@ void Scene::build() {
     uploadRoom(interior_cargo::build());
     uploadRoom(interior_stairs::build());
     uploadRoom(interior_boiler::build());
-    uploadRoom(interior_b64::build());
+    uploadRoom(cabinJob.get());
     uploadRoom(interior_marconi::build());
 
     for(int j=0;j<manifest::parts;++j) {
@@ -153,8 +184,8 @@ void Scene::build() {
 
     logger::info("base scene: %d triangles (%zu draw items, %zu rooms)", triangleCount(), m_opaque.size(), m_rooms.size());
     logger::info("  wreck     : %zu tris (shell + decks %zu, fittings %zu, deck gear %zu, superstructure %zu, other steelwork %zu)",
-                 wreck.triangles(), hullTriangles, fittingsTriangles, deckgearTriangles, superstructureTriangles,
-                 wreck.triangles() - hullTriangles - fittingsTriangles - deckgearTriangles - superstructureTriangles);
+                 allSteel, hullTriangles, fittingsTriangles, deckgearTriangles, superstructureTriangles,
+                 allSteel - hullTriangles - fittingsTriangles - deckgearTriangles - superstructureTriangles);
     logger::info("  argus     : %zu tris", argusData.triangles());
     logger::info("  gear      : %zu tris", gearData.triangles());
     logger::info("  rusticles : %zu tris", rusticleData.triangles());
