@@ -585,7 +585,7 @@ void stairFlight(MeshData& m, float yTop, float yBot, float xTop, float xBot, fl
         geo::tube(m, path, radius, 5, 0.55f, false, true);
     }
     // handrail remnant on the open side of the intact part
-    if (intact >= 4) {
+    if (intact >= 4 && yTop<=kBl+.1f) {
         const float z = z0 < kZCentre ? z0 + 0.10f : z1 - 0.10f;
         std::vector<glm::vec3> rail;
         for (int i = 0; i <= std::min(intact, 12); i += 2) {

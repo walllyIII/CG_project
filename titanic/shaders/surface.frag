@@ -768,6 +768,14 @@ void main() {
             f0*=.61-.33*tarnish;
             rough=mix(rough,.84,.24+.53*tarnish);
         }
+        if(uRoomId==2 && vWear>.66 && P.z>80.7) {
+            // The worn iron railing has traces of plated ornament.
+            // Keep brighter brass on the dial, protected by its fascia.
+            float patina=smoothstep(.22,.74,.54*roughCast+.21*bloom+.28*vnoise3(P*63.));
+            albedo=mix(albedo*.42,vec3(.011,.027,.018),.82*patina);
+            f0*=.37-.18*patina;
+            rough=mix(rough,.86,.72);
+        }
         if(uRoomId==4) {
             float scale=smoothstep(.31,.72,.55*roughCast+.37*vnoise3(P*67.)+.23*bloom);
             albedo=mix(albedo,vec3(.016,.031,.021),.66*scale);

@@ -1,4 +1,5 @@
 #include "scene/landing.hpp"
+#include "scene/oxide.hpp"
 #include "scene/geo.hpp"
 #include <cmath>
 #include <cstring>
@@ -216,6 +217,125 @@ void fascia(MeshData& m,vec3 o) {
     }
 }
 
+namespace {
+// Turned newel with a square plinth, rebated side panels and the brass
+// ferrule left by the lost finial. The tilt follows the top of this run.
+void newel(MeshData& m,vec3 foot,vec3 head,bool split) {
+    const auto axis=geo::frameFromY(foot,head-foot,across);
+    const float h=glm::length(head-foot);
+    const float width=split?.093f:.109f;
+    auto block=[&](float y,float height,float w,float kind) {
+        m.kind=kind;
+        geo::box(m,axis,{0,y,0},{w,.5f*height,w},.72f);
+    };
+    block(.063f,.154f,width*1.12f,kTimber);
+    block(.154f,.055f,width*1.21f,kShackle);
+    block(.24f,.141f,width*.98f,kTimber);
+    m.kind=kTimber;
+    geo::lathe(m,axis,{{width,.291f},{width,.326f},{width*.65f,.36f},
+           {width*.81f,.411f},{width*.83f,.477f},{width*.62f,.573f},
+           {width*.54f,h-.275f},{width*.77f,h-.191f},{width*.81f,h-.163f}},10,.68f);
+    block(h-.127f,.119f,width*.84f,kTimber);
+    block(h-.085f,.046f,width,kShackle);
+    block(h,.145f,width*1.02f,kTimber);
+    block(h+.091f,.052f,width*1.2f,kTimber);
+    for(float y:{.339f,h-.18f,h+.075f}) {
+        m.kind=kBronze;
+        geo::cylinder(m,axis.point({0,y,0}),axis.point({0,y+.031f,0}),.093f,.091f,10,.77f);
+    }
+    for(int j=0;j<8;++j) {
+        float a=geo::kTwoPi*.125f*j;
+        const vec3 r(std::cos(a),0,std::sin(a));
+        if(split && j>2)continue;
+        stroke(m,{axis.point(.078f*r+.415f*up),axis.point(.058f*r+.59f*up),
+                  axis.point(.057f*r+(h-.27f)*up)},.009f,kTimber,.78f,4);
+    }
+    m.kind=split?kShackle:kBronze;
+    geo::lathe(m,axis,{{.089f,h+.107f},{.094f,h+.129f},{.061f,h+.153f},{.052f,h+.169f}},10,.58f);
+    if(!split) {
+        m.kind=kTimber;
+        geo::lathe(m,axis,{{.047f,h+.14f},{.081f,h+.198f},{.088f,h+.247f},
+                         {.069f,h+.286f},{.035f,h+.311f},{.012f,h+.317f}},12,.75f);
+    } else {
+        m.kind=kShackle;
+        geo::cylinder(m,axis.point({0,h+.169f,0}),axis.point({.041f,h+.242f,.025f}),.014f,.011f,6,.73f);
+    }
+}
+
+// Shallow wrought strips set into a sloping two-tread panel. Interpolate
+// the four mounting points so the panel follows the buckled handrail.
+void tracery(MeshData& m,vec3 a,vec3 b,vec3 c,vec3 d,int damage) {
+    auto point=[&](float u,float v,float lift=0.f) {
+        const float loss=damage==2?.18f:(damage==1?-.083f:.012f);
+        auto p=glm::mix(glm::mix(a,b,u),glm::mix(c,d,u),v);
+        float bow=std::sin(3.14159f*u);
+        return p+front*(lift+loss*bow*std::sin(3.14159f*v));
+    };
+    auto band=[&](const std::vector<vec3>& path,float w,float kind) {
+        m.kind=kind;
+        std::vector<vec2> half(path.size(),{w,.011f});
+        geo::loft(m,path,half,front,6,.69f,true,true,3.1f);
+    };
+    for(float y:{.08f,.93f}) {
+        if(damage==2 && y>.5f)continue;
+        band({point(0,y),point(.32f,y),point(.7f,y),point(1,y)},.016f,kShackle);
+    }
+    geo::Rng rng(2481u+541u*damage);
+    oxide::margin(&m,rng,point(0,.08f),point(.5f,.08f),front,.045f,.211f);
+    if(damage!=2)
+        oxide::margin(&m,rng,point(.52f,.93f),point(.96f,.93f),front,.059f,.239f);
+    const float u0=damage==2?.37f:.5f;
+    auto center=point(u0,.516f);
+    for(float sign:{-1.f,1.f}) {
+        float u=sign>0?1.f:0.f;
+        for(float dir:{-1.f,1.f}) {
+            if(damage==2 && (dir>0 || sign>0))continue;
+            if(damage==1 && (dir<0 && sign<0))continue;
+            // Opposing S curls, fastened to the perimeter rails.
+            std::vector<vec3> curl{point(u,.505f+dir*.097f),
+                                  point(.5f+sign*.371f,.51f+dir*.051f)};
+            for(int k=0;k<=17;++k) {
+                float t=k/17.f;
+                float angle=-1.66f-6.68f*t;
+                float radius=.219f*(1.f-t*.84f);
+                float x=.5f+sign*(.272f+radius*std::cos(angle));
+                float y=.508f+dir*(.266f+radius*.87f*std::sin(angle));
+                curl.push_back(point(x,y,.015f*std::sin(angle)));
+            }
+            band(curl,.017f,kShackle);
+            m.kind=kBronze;
+            geo::cylinder(m,curl.back()-front*.016f,curl.back()+front*.028f,.024f,.019f,7,.79f);
+        }
+        auto q=point(u,.5f);
+        if(damage==2 && sign>0) {
+            band({q,q+vec3(-.054f,-.119f,.136f),q+vec3(-.17f,-.34f,.252f)},.014f,kShackle);
+            continue;
+        }
+        band({q,point(.5f+.31f*sign,.5f),center},.017f,kShackle);
+        if(damage!=2)
+            band({point(.5f,.51f+sign*.428f),point(.5f+sign*.06f,.51f+sign*.33f),
+                   point(.5f,.51f+sign*.223f),center},.013f,kRail);
+    }
+    // A weathered eight-petal rosette and pierced central boss. Missing
+    // leaves expose the iron ring and its fasteners on a damaged panel.
+    for(int k=0;k<8;++k) {
+        if((damage==2 && k!=4 && k!=5) || (damage==1 && k>4))continue;
+        const float theta=k*.78539816f;
+        auto leaf=[&](float u,float v,float off) {
+            float x=u*std::cos(theta)+v*std::sin(theta);
+            float y=v*std::cos(theta)-u*std::sin(theta);
+            return point(u0+x,.516f+y+(.18f*x),off);
+        };
+        band({leaf(0,.024f,.021f),leaf(-.033f,.086f,.026f),leaf(-.042f,.132f,.033f),
+              leaf(0,.181f,.04f),leaf(.042f,.132f,.031f),leaf(.033f,.086f,.016f),
+              leaf(0,.024f,.021f)},.009f,kBronze);
+    }
+    m.kind=kBronze;
+    geo::lathe(m,geo::frameFromY(center,front,across),{{.039f,-.026f},{.041f,.024f},
+                  {.064f,.033f},{.057f,.049f},{.035f,.05f},{.014f,.074f}},10,.78f);
+}
+} // namespace
+
 void rails(MeshData& m,vec3 p,float run,float rise,int steps,unsigned seed) {
     geo::Rng rng(seed);
     const float railOffset=1.8f;
@@ -231,26 +351,21 @@ void rails(MeshData& m,vec3 p,float run,float rise,int steps,unsigned seed) {
         if(j==n)end+=vec3(.114f,-.271f,.144f);
         if(j==3 || j==6)end+=vec3(-.044f,-.105f,.147f);
         top.push_back(end);
-        const bool snapped=j==3 || j==n-2;
-        vec3 fin=snapped?glm::mix(bolt,end,rng.range(.18f,.65f)):end;
-        stroke(m,{bolt,glm::mix(bolt,fin,.53f)+front*rng.range(-.043f,.016f),fin},
-               j==0?.056f:.023f,kShackle,.66f);
-        const auto base=geo::frameFromY(bolt,up,across);
-        m.kind=j%3?kBronze:kShackle;
-        geo::lathe(m,base,{{.069f,-.019f},{.063f,.046f},{.048f,.071f},{.045f,.136f},
-                   {.058f,.167f},{.035f,.202f}},8,.6f);
-        if(j>0 && !snapped && j!=n) {
-            for(float sign:{-1.f,1.f}) {
-                std::vector<vec3> scroll{bolt+.204f*up};
-                for(int k=0;k<17;++k) {
-                    float a=k*.419f;
-                    float w=1.f-.037f*k;
-                    float dx=sign*(.115f+.111f*w*std::sin(a-1.21f));
-                    float bend=j==4?.031f*k:.013f*std::sin(a);
-                    scroll.push_back(bolt+vec3(dx,.58f-.336f*w*std::cos(a),bend*.31f));
-                }
-                stroke(m,scroll,.014f,j==2 || sign<0?kShackle:kBronze,.63f,5);
-                stroke(m,{bolt+.174f*up,scroll[1],scroll[2]},.012f,kShackle,.56f,4);
+        if(j==0 || j==n-1) {
+            newel(m,bolt,end,j!=0);
+        } else {
+            const bool snapped=(j%2)!=0 && j!=n;
+            vec3 fin=snapped?glm::mix(bolt,end,rng.range(.08f,.24f)):end;
+            if(snapped)fin+=vec3(-.037f,.014f,.044f);
+            stroke(m,{bolt,glm::mix(bolt,fin,.53f)+front*rng.range(-.012f,.009f),fin},
+                   snapped?.016f:.024f,kShackle,.66f);
+            const auto base=geo::frameFromY(bolt,up,across);
+            m.kind=j%3?kBronze:kShackle;
+            geo::lathe(m,base,{{.069f,-.019f},{.063f,.046f},{.048f,.071f},
+                       {.046f,.115f},{.039f,.132f}},8,.74f);
+            if(!snapped) {
+                m.kind=kBronze;
+                geo::cylinder(m,end-.124f*up,end-.043f*up,.043f,.047f,7,.69f);
             }
         }
         // Brass lip, exposed tacks, an occasional splinter and iron drips.
@@ -269,7 +384,40 @@ void rails(MeshData& m,vec3 p,float run,float rise,int steps,unsigned seed) {
                                                    length*rng.range(.31f,1.29f),rng);
         }
     }
-    stroke(m,top,.055f,kTimber,.68f,8);
+    // Preserve only a stub on the wall side, well clear of the dial.
+    const auto farA=step(0,.19f);
+    const auto farB=step(4,.18f);
+    const auto endA=farA+up*1.06f, endB=farB+up*.873f+front*.116f;
+    newel(m,farA,endA,true);
+    stroke(m,{endA,at(2.4f,.903f),endB,endB+vec3(.18f,-.21f,.19f)},.052f,kTimber,.58f,8);
+    stroke(m,{farB,endB},.039f,kShackle,.66f);
+    for(int j=0;j+2<=n;j+=2) {
+        auto a=step(j,.23f)+railOffset*front;
+        auto b=step(j+2,.23f)+railOffset*front;
+        tracery(m,a+up*.16f,b+up*.16f,top[j]-up*.034f,top[j+2]-up*.034f,
+                j==0?1:(j==2?0:(j==4?1:2)));
+        if(j>0) {
+            // Along the actual lower member. Include the bend so the
+            // root of each short drip is visibly attached.
+            const auto o=glm::mix(a+up*.16f,b+up*.16f,.32f);
+            const auto q=glm::mix(o,glm::mix(top[j],top[j+2],.32f)-up*.034f,.08f);
+            const float loss=j==6?.18f:(j==2?.012f:-.083f);
+            const auto root=q+front*loss*std::sin(.32f*3.14159f)*std::sin(.08f*3.14159f);
+            for(int k=-1;k<=1;++k)
+                shroud(m,root+vec3(.021f*k,-.008f*k,0),rng.range(.061f,.154f),rng);
+        }
+    }
+    // Keep a sliver of the veneer turned back under the loose handrail.
+    stroke(m,top,.058f,kTimber,.68f,9);
+    for(int j:{0,2,3,5,6,8})
+        oxide::margin(&m,rng,top[j]-up*.037f,top[j+1]-up*.037f,front,.061f,.149f);
+    std::vector<vec3> underside;
+    for(size_t k=0;k<top.size();++k) {
+        vec3 anchor=top[k]+front*.028f-up*.049f;
+        if(k==6)anchor+=vec3(-.064f,-.21f,.078f);
+        underside.push_back(anchor);
+    }
+    stroke(m,underside,.019f,kShackle,.82f,5);
     auto a=top.back();
     stroke(m,{a,a+vec3(run*.51f,-.18f,.09f),a+vec3(run*.78f,-.463f,.15f)},.032f,kShackle);
     // Steel straps tie the hanging fragment to both stringers.
