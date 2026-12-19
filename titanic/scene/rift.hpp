@@ -13,10 +13,10 @@ constexpr Opening port{-1.f,96.7f,103.3f};
 inline Opening opening(float side) { return side>0.f ? starboard : port; }
 float edgeInset(float side,float station);
 float edgeWidth(float side,float station);
-void cutEdge(MeshData& mesh,const std::vector<float>& rows,float side);
+void cutEdge(MeshData& mesh,const std::vector<float>& rows,float side,MeshData* crust);
 float sag(float x,float z);
 float height(float originalY,float x,float z);
 void settle(MeshData& mesh);
-void appendPortTrim(MeshData& mesh);
-void gallery(MeshData& mesh,Opening gap);
+void appendPortTrim(MeshData& mesh,MeshData* crust);
+void gallery(MeshData& mesh,Opening gap,MeshData* crust);
 } // namespace rift

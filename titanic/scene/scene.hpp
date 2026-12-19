@@ -41,7 +41,7 @@ public:
     bool weatherable(size_t index) const {
         if (index >= m_dynamicStart) return false;
         const Mesh* mesh = m_opaque[index].mesh;
-        return mesh==&m_wreck || mesh==&m_fractureFine || mesh==&m_rusticles || mesh==&m_debris ||
+        return mesh==&m_crust || mesh==&m_wreck || mesh==&m_fractureFine || mesh==&m_rusticles || mesh==&m_debris ||
                index>=m_baseItems.size();
     }
     const std::vector<DrawItem>& opaqueItems() const { return m_opaque; }
@@ -87,7 +87,7 @@ private:
     void buildBaseItems();
     void refreshDrawItems();
 
-    Mesh m_wreck, m_rusticles, m_debris, m_fractureFine;
+    Mesh m_crust, m_wreck, m_rusticles, m_debris, m_fractureFine;
     int m_fractureFineItem = -1;
     Mesh m_caseProps[manifest::parts];
     size_t m_caseFirst=0;

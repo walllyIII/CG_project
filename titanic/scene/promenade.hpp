@@ -12,5 +12,6 @@ struct Bay {
 };
 float recession(const Bay& bay);
 void frame(MeshData& mesh, const Bay& bay, float depth);
+glm::vec3 bend(glm::vec3 p, float side);
 void damage(MeshData& mesh, std::size_t first, float side);
 }

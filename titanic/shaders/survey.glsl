@@ -332,11 +332,13 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
             float flakes2=dot(scale2.base,vec3(.34,.53,.13));
             float tooth=clamp(1.41*(.97-scale2.cavity)+length(scale2.slope),0.,1.);
             vec2 face=vec2(P.z+.35*P.x,P.y+.12*P.x);
-            vec2 uv=mix(face,P.xz,smoothstep(.44,.82,abs(n.y)));
-            vec2 macro=mat2(.955,.297,-.297,.955)*uv+vec2(.28*chip,.27*coarse);
-            float zone2=fbm2(macro*vec2(.17,.27)+15.7,3);
-            float pockets=fbm2(macro*vec2(2.36,1.82)-.47*chip,3);
-            float fine=fbm2(uv*vec2(20.2,13.6)+vec2(pockets,zone2),2);
+            // A change of normal on a bent plate must not translate the
+            // sampling point by the ship's entire distance from the origin.
+            // Sample a continuous volume across the wall and its folded lip.
+            vec3 local=rot*(P-vec3(0.,12.,96.));
+            float zone2=fbm3(local*vec3(.19,.27,.17)+vec3(.28*chip,.27*coarse,15.7),3);
+            float pockets=fbm3(local*vec3(2.36,1.82,2.04)-.47*chip,3);
+            float fine=fbm3(local*vec3(20.2,13.6,18.3)+vec3(pockets,zone2,.37),2);
             float ooze=fbm2(face*vec2(17.6,.81)+vec2(.7*chip+.47*pockets,.6*zone2),3);
             float stain=smoothstep(.35,.74,.31*zone2+.25*pockets+.27*ooze+.25*tooth+.18*runoff);
             float lichen=smoothstep(.34,.73,.55*pockets+.26*tooth+.16*chipMask+.21*fine);
@@ -375,6 +377,29 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
             base*=mix(1.,dapple,.47*fineFade+.19);
             slope+=transpose(rot)*scale2.slope*(.73+1.73*close);
             bump+=.006*fineFade*(fine-.54+.54*tooth+.31*ooze);
+            if(iron || shell) {
+                // Break out the edge of a lifted scale from its dark bed.
+                // The same boundary drives height, mineral colour and AO.
+                float field=.23*zone2+.28*pockets+.20*ooze+.17*fine+.18*chipMask+
+                            .28*(flakes2-.079)+.053*(wear-.4);
+                float feather=.032+.27*clamp(width,0.,.4);
+                float lift=smoothstep(.557-feather,.557+feather,field);
+                float edge=1.-smoothstep(.008,.050+feather,abs(field-.565));
+                float seam=1.-smoothstep(.001,.041+feather,abs(field-.514));
+                float ironAge=smoothstep(.29,.76,.34*zone2+.29*pockets+.24*tooth+.21*ooze);
+                float grade=(1.-aperture)*(flank?.79:.69)*(.42+.58*close);
+                vec3 reds=mix(vec3(.045,.014,.004),vec3(.165,.046,.012),ironAge);
+                vec3 cap=reds*(.41+4.37*flakes2+.28*chipMask+.32*fine);
+                vec3 under=vec3(.016,.012,.010)*(.52+7.81*pore+.38*pockets);
+                vec3 peeled=mix(under,cap,lift);
+                peeled*=1.-.53*seam;
+                peeled+=vec3(.035,.010,.003)*edge*(.27+ironAge);
+                base=mix(base,peeled,grade*(.26+.38*edge));
+                ao*=1.-grade*.32*seam;
+                bump+=grade*fineFade*(.008*lift-.004*seam+.004*edge+.0017*chipMask);
+                f0=mix(f0,.009+.007*(1.-lift),grade);
+                slope+=grade*(flakes.slope*.82+oxidation.slope*1.23);
+            }
             rough=clamp(rough+.045*tooth,.62,.985);
         }
         // A tube sheet has a dark mill-scale core and a much rougher

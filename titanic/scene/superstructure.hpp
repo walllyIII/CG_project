@@ -19,5 +19,5 @@
 //     opening, bent beams)
 // Everything is baked in world space via hull::shape, every face points outward.
 namespace superstructure {
-MeshData build();
+MeshData build(MeshData* crust=nullptr);
 }

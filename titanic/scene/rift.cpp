@@ -1,4 +1,6 @@
 #include "scene/rift.hpp"
+#include "scene/oxide.hpp"
+#include "scene/promenade.hpp"
 #include "scene/wreck_detail.hpp"
 #include "scene/hull.hpp"
 #include <algorithm>
@@ -88,7 +90,7 @@ float edgeWidth(float side,float s) {
     return boatDeckHalf(s)-edgeInset(side,s);
 }
 
-void cutEdge(MeshData& m,const std::vector<float>& rows,float side) {
+void cutEdge(MeshData& m,const std::vector<float>& rows,float side,MeshData* crust) {
     auto g=opening(side);
     const vec3 up(0,1,0),out(side,0,0);
     auto at=[&](float s,float down,float inset=0.f) {
@@ -97,7 +99,7 @@ void cutEdge(MeshData& m,const std::vector<float>& rows,float side) {
         return vec3(side*x,21.f+.22f*(1.f-u*u)-down,s+kZ0);
     };
     float saved=m.kind;
-    geo::Rng rng(side>0?94861u:12472u);
+    geo::Rng rng(side>0?94861u:12472u), crustRng(side>0?3758u:3982u);
     for(size_t i=0;i+1<rows.size();++i) {
         float a=rows[i],b=rows[i+1],s=.5f*(a+b);
         if(s<g.first || s>g.last) continue;
@@ -109,6 +111,7 @@ void cutEdge(MeshData& m,const std::vector<float>& rows,float side) {
         m.kind=kPromenade;
         skin(m,at(a,0),at(b,0),at(b,.22f,-.08f),at(a,.22f,-.08f),normal,.74f);
         bar(m,at(a,.23f),at(b,.23f),.085f,.14f,.43f,up);
+        if(i%3!=0)oxide::margin(crust,crustRng,at(a,1.32f),at(b,1.32f),out,.097f,1.04f);
         if(i%2) {
             bar(m,at(a,.91f,.01f),at(a,.12f,-.09f),.085f,.11f,.57f);
             whiskers(m,rng,at(a,.22f,-.09f),.58f,4);
@@ -135,7 +138,11 @@ void cutEdge(MeshData& m,const std::vector<float>& rows,float side) {
             skin(m,a0,b0,b1,a1,up,.77f);
             skin(m,a0-up*.048f,b0-up*.048f,b1-up*.048f,a1-up*.048f,-up,.51f);
             skin(m,a1,b1,b1-up*.048f,a1-up*.048f,out,.68f);
-            if(i%4==1)whiskers(m,rng,a1,.97f,6);
+            oxide::margin(crust,crustRng,a1,b1,out,.111f,1.44f,true);
+            if(i%7==1) {
+                oxide::seam(crust,crustRng,a0,a1,up,.062f);
+                oxide::seam(crust,crustRng,a0-.048f*up,a1-.048f*up,-up,.056f);
+            }
             if(i%6==0)bar(m,a0-.08f*up,a1-.08f*up,.104f,.14f,.69f);
         }
     }
@@ -145,7 +152,7 @@ void cutEdge(MeshData& m,const std::vector<float>& rows,float side) {
 // A truncated A-deck corridor, closed inboard and at both ends. The
 // black backing is several metres behind the ruptured frames. This is
 // a crushed structural bay, distinct from the accessible B-64 portal.
-void gallery(MeshData& m,Opening gap) {
+void gallery(MeshData& m,Opening gap,MeshData* crust) {
     const float side=gap.side,lo=gap.first,hi=gap.last;
     const int bays=side>0.f?5:3;
     auto at=[&](float s,float y,float depth=0.f) {
@@ -153,7 +160,8 @@ void gallery(MeshData& m,Opening gap) {
     };
     const vec3 out(side,0,0),up(0,1,0),aft(0,0,1);
     float saved=m.kind;
-    geo::Rng rng(side>0.f?65841u:9675u);
+    geo::Rng rng(side>0.f?65841u:9675u), crustRng(side>0.f?4821u:5592u);
+    auto bent=[&](vec3 p) {return promenade::bend(p,side);};
     constexpr float floor=16.985f,top=19.83f,back=3.24f;
     for(int i=0;i<bays*5;++i) {
         float a=lo+(hi-lo)*i/(5*bays), b=lo+(hi-lo)*(i+1)/(5*bays);
@@ -171,7 +179,10 @@ void gallery(MeshData& m,Opening gap) {
                          at(a,floor+edge,-.03f),out,.58f);
         const float torn=.19f+.09f*std::sin(std::sqrt(std::abs(a-lo))*3.f)+rng.range(.03f,.13f);
         skin(m,at(a,top),at(b,top),at(b,top-torn*.7f,-.18f),at(a,top-torn,-.08f),out,.74f);
-        if(i%3!=0)whiskers(m,rng,at(.5f*(a+b),top-.04f,-.12f),rng.range(.37f,1.21f),5);
+        const vec3 l=bent(at(a,top-torn,-.08f)), r=bent(at(b,top-torn*.7f,-.18f));
+        oxide::margin(crust,crustRng,l,r,out,.13f,1.66f,true);
+        if(i%4!=2) oxide::margin(crust,crustRng,bent(at(a,floor)),bent(at(b,floor)),out,.088f,.78f);
+        if(i%3==0) oxide::seam(crust,crustRng,bent(at(a,floor,.16f)),bent(at(a,floor,1.7f)),up,.072f);
     }
     for(float s:{lo,hi}) {
         m.kind=kSteel;
@@ -210,7 +221,10 @@ void gallery(MeshData& m,Opening gap) {
             bar(m,foot,glm::mix(foot,kink,.38f),.17f,.14f,.75f);
             bar(m,head,glm::mix(head,kink,.38f),.13f,.18f,.73f);
         }
-        whiskers(m,rng,at(s,top-.22f,-.29f),.8f,5);
+        oxide::margin(crust,crustRng,bent(at(s,top-.26f,-.38f)),bent(at(s,top-.26f,.22f)),out,.114f,1.03f);
+        oxide::seam(crust,crustRng,bent(head+out*.068f),bent(glm::mix(head,j==0 || j==bays?foot:kink,.35f)+out*.068f),out,.087f);
+        oxide::seam(crust,crustRng,bent(foot+out*.065f),bent(glm::mix(foot,j==0 || j==bays?head:kink,.35f)+out*.065f),out,.083f);
+        oxide::seam(crust,crustRng,bent(elbow+up*.096f),bent(tip+up*.096f),up,.098f);
     }
     // Split and twisted pipes cross the sill, with a fallen section
     // of walkway still wedged inside one bay. Behind it, ribs recede
@@ -267,9 +281,9 @@ void gallery(MeshData& m,Opening gap) {
 // Relieved scuttle surrounds on the surviving C-deck belt. The openings
 // and barrels belong to the wall. Trim is a separate batch so its lower
 // edge can be followed by the same displacement as the plate.
-void appendPortTrim(MeshData& mesh) {
+void appendPortTrim(MeshData& mesh,MeshData* crust) {
     MeshData trim;
-    geo::Rng rng(94283u);
+    geo::Rng rng(94283u), crustRng(93813u);
     vec3 up{0,1,0};
     for(float side:{-1.f,1.f})for(int row=0;row<2;++row) {
         float y=row?13.1f:11.9f;
@@ -283,6 +297,7 @@ void appendPortTrim(MeshData& mesh) {
             f.y=up;
             f.z={side,0,0};
             bool lost=(i+row*3)%7==0;
+            oxide::scuttle(crust,crustRng,f,lost);
             trim.kind=kAnchor;
             if(!lost) {
                 geo::ring(trim,f,.252f,.252f,.049f,14,5,.84f);
@@ -306,7 +321,8 @@ void appendPortTrim(MeshData& mesh) {
                     if(rng.next()<.45f)continue;
                     float scale=rng.range(.19f,.86f);
                     auto root=glm::mix(path[j],path[j?8:1],rng.next()*.83f);
-                    whiskers(trim,rng,root,scale,scale>.65f?4:2,.053f);
+                    const vec3 to=glm::mix(root,path[j?8:1],.58f);
+                    oxide::margin(crust,crustRng,root,to,f.z,.074f,scale*1.39f);
                 }
             }
             if((i+row*2)%5==2 && !lost) {

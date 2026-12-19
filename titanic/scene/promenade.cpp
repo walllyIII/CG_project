@@ -188,6 +188,22 @@ void frame(MeshData& m, const Bay& b, float depth) {
 
 // All attached geometry, including the sheared glass rails, moves in
 // one continuous field. Hold both the upper coaming and the hull fixed.
+vec3 bend(vec3 p, float side) {
+    const float s=p.z-kZ0;
+    const float amount=dent(s,side);
+    if(amount<=0.f) return p;
+    float top=smoothstep(14.0f,18.3f,p.y)*(1.f-smoothstep(19.7f,21.f,p.y));
+    if(side>0.f)top*=smoothstep(5.f,7.2f,std::abs(p.z-manifest::centerZ));
+    // A broad sag punctuated by local plate folds. The displacement
+    // stays inside the existing collision shell plus the diver radius.
+    const float fold=std::sin((s-63.7f)*1.46f+.51f*p.y);
+    const float weight=amount*top;
+    p.y-=weight*(.95f+.11f*fold);
+    p.x-=weight*side*(.23f+.09f*std::sin(s*.93f+.66f*p.y));
+    p.z+=weight*(.055f*(p.y-17.f)-.034f*fold);
+    return p;
+}
+
 void damage(MeshData& m, std::size_t first, float side) {
     const float previous=m.kind;
     const auto point=[&](float s,float y,float offset) {
@@ -222,21 +238,6 @@ void damage(MeshData& m, std::size_t first, float side) {
         cluster(m,rng,point(s,top-.133f,.101f),vec3(0,0,1),rng.range(.35f,1.29f)*scale,5);
     }
     m.kind=previous;
-    const auto bend=[&](vec3 p) {
-        const float s=p.z-kZ0;
-        const float amount=dent(s,side);
-        if(amount<=0.f) return p;
-        float top=smoothstep(14.0f,18.3f,p.y)*(1.f-smoothstep(19.7f,21.f,p.y));
-        if(side>0.f)top*=smoothstep(5.f,7.2f,std::abs(p.z-manifest::centerZ));
-        // A broad sag punctuated by local plate folds. The displacement
-        // stays inside the existing collision shell plus the diver radius.
-        const float fold=std::sin((s-63.7f)*1.46f+.51f*p.y);
-        const float weight=amount*top;
-        p.y-=weight*(.95f+.11f*fold);
-        p.x-=weight*side*(.23f+.09f*std::sin(s*.93f+.66f*p.y));
-        p.z+=weight*(.055f*(p.y-17.f)-.034f*fold);
-        return p;
-    };
     for(std::size_t i=first;i<m.vertices.size();++i) {
         auto& v=m.vertices[i];
         if(v.kind==surface_kind::kSteel) v.kind=surface_kind::kPromenade;
@@ -245,10 +246,10 @@ void damage(MeshData& m, std::size_t first, float side) {
         // Transport normals with the inverse transpose of the local
         // deformation gradient, including the recess walls and cables.
         const float e=.012f;
-        const auto diff=[&](vec3 axis){return (bend(p+axis*e)-bend(p-axis*e))/(2.f*e);};
+        const auto diff=[&](vec3 axis){return (bend(p+axis*e,side)-bend(p-axis*e,side))/(2.f*e);};
         glm::mat3 jac(diff({1,0,0}),diff({0,1,0}),diff({0,0,1}));
         v.normal=glm::normalize(glm::transpose(glm::inverse(jac))*v.normal);
-        v.position=bend(p);
+        v.position=bend(p,side);
     }
 }
 } // namespace promenade

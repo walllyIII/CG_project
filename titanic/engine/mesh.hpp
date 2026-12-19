@@ -33,6 +33,7 @@ constexpr float kSubFrame = 25.0f;  // marine hardware and pressure hoses
 constexpr float kSubTrim = 26.0f;   // yellow warning paint
 constexpr float kSubLens = 27.0f;   // navigation markers
 constexpr float kPromenade = 28.0f; // liner side plating, steel with broken paint and run-off
+constexpr float kScale = 29.0f;     // eroded iron, uv.y runs from the root to the outer lobe
 constexpr float kFurnace = 18.0f;   // distorted iron, UV in metres on the exposed boiler face
 constexpr float kBronze = 17.0f;    // non-ferrous castings, instrument rims and coils
 constexpr float kRail = 16.0f;      // narrow, fragile tubing

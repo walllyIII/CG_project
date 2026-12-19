@@ -369,7 +369,7 @@ void shellFasteners(MeshData& m, const std::vector<glm::vec2>& ports) {
 
 }  // namespace
 
-MeshData build() {
+MeshData build(MeshData* crust) {
     MeshData m;
     m.kind = surface_kind::kSteel;
     m.vertices.reserve(40000);
@@ -412,7 +412,7 @@ MeshData build() {
                  "%zu portholes/side (%zu rims total), %zu tris",
                  kSeamCount, ledgeRuns, ledgeSegments, (float)ledgeSegments,
                  ports.size(), ports.size() * 2, m.triangles());
-    rift::appendPortTrim(m);
+    rift::appendPortTrim(m,crust);
     return m;
 }
 

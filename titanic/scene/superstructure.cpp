@@ -433,7 +433,7 @@ void ledge(MeshData& m, float side, float (*xin)(float), float (*xout)(float), f
 // ===========================================================================
 // side walls: C / B / A tiers, ledges and the boat-deck coaming
 // ===========================================================================
-void buildSideWalls(MeshData& m) {
+void buildSideWalls(MeshData& m,MeshData* crust) {
     std::vector<float> aCenters, bCenters, pRow1, pRow2;
     for (float c = kS0 + 1.6f; c <= kS1 - 1.5f; c += kAPitch) aCenters.push_back(c);
     for (float c = kS0 + 1.5f; c <= kS1 - 1.5f; c += kBPitch) bCenters.push_back(c);
@@ -490,7 +490,7 @@ void buildSideWalls(MeshData& m) {
             };
             span(kS0,gap.first);
             span(gap.last,kS1);
-            rift::gallery(m,gap);
+            rift::gallery(m,gap,crust);
             // slim pilasters on every pier of the promenade band
             for (size_t i = 0; i + 1 < aCenters.size(); ++i) {
                 const float s = 0.5f * (aCenters[i] + aCenters[i + 1]);
@@ -769,7 +769,7 @@ void domeDeckTears(MeshData& m) {
     }
 }
 
-void buildBoatDeck(MeshData& m) {
+void buildBoatDeck(MeshData& m,MeshData* crust) {
     // station rows: regular pitch plus the exact funnel-hole / skylight boundaries
     std::vector<float> cuts;
     for (int i = 0; i < 3; ++i) {
@@ -802,7 +802,7 @@ void buildBoatDeck(MeshData& m) {
     // outboard strips: follow the boat-deck edge exactly
     for (int si = 0; si < 2; ++si) {
         const float side = si == 0 ? 1.0f : -1.0f;
-        rift::cutEdge(m,rows,side);
+        rift::cutEdge(m,rows,side,crust);
         constexpr int divisions=8;
         for (size_t j = 0; j + 1 < rows.size(); ++j) {
             const float s0 = rows[j], s1 = rows[j + 1];
@@ -943,17 +943,17 @@ void buildLadders(MeshData& m) {
 }  // namespace
 
 // ===========================================================================
-MeshData build() {
+MeshData build(MeshData* crust) {
     MeshData m;
     m.vertices.reserve(240000);
     m.indices.reserve(360000);
     m.kind = surface_kind::kSteel;
 
-    buildSideWalls(m);
+    buildSideWalls(m,crust);
     buildShoulderLedges(m);
     buildFrontBulkhead(m);
     m.kind = surface_kind::kDeck;
-    buildBoatDeck(m);
+    buildBoatDeck(m,crust);
     m.kind = surface_kind::kSteel;
     buildDeckhouse(m);
     buildLadders(m);

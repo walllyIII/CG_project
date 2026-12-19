@@ -434,7 +434,19 @@ void trailChecks() {
 }
 
 void riftChecks() {
-    const auto deck=boatdeck::build(), shell=superstructure::build(), scree=slide::build(), trim=hulltrim::build();
+    MeshData oxides;
+    const auto deck=boatdeck::build(), shell=superstructure::build(&oxides), scree=slide::build(), trim=hulltrim::build(&oxides);
+    const auto& crust=oxides;
+    geometry(crust,"gallery oxides");
+    require(crust.triangles()>16000 && crust.triangles()<115000,"gallery corrosion budget");
+    size_t onPort=0,onStarboard=0;
+    for(const auto& v:crust.vertices) {
+        require(std::abs(v.position.x)>8.f && v.position.y>8.f &&
+                std::abs(v.position.z-manifest::centerZ)>3.8f,"oxide crosses navigable volume");
+        if(v.position.x>0.f) ++onStarboard;
+        else ++onPort;
+    }
+    require(onStarboard>3200 && onPort>3200,"missing rust on a gallery");
     geometry(deck,"boat deck fitments");
     geometry(scree,"displaced windows and scree");
     require(deck.triangles()<85000 && scree.triangles()<55000,"exterior detail budget");
@@ -520,7 +532,7 @@ void riftChecks() {
         require(d>.0001f && d<.31f && finite(p.position),"abrupt ascent");
         maxTurn=std::max(maxTurn,std::hypot(p.pitchDeg-prev.pitchDeg,std::remainder(p.yawDeg-prev.yawDeg,360.f)));
         require(std::isfinite(maxTurn) && maxTurn<3.f,"abrupt tilt on ascent");
-        for(auto part:{&shell,&scree,&deck,&trim})
+        for(auto part:{&shell,&scree,&deck,&trim,&crust})
             require(!hit(*part,-1,prev.position,move/d,0,d),"camera crosses new geometry");
         require(!insideSolid(p.position,.7f) && slide::contact(p.position).inside<-.7f &&
                 deck_remains::contact(p.position).inside<-.7f,"ascent crosses a collision proxy");

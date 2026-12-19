@@ -41,7 +41,8 @@ void Scene::build() {
     const size_t fittingsTriangles = wreck.triangles() - hullTriangles;
     wreck.append(deckgear::build());
     const size_t deckgearTriangles = wreck.triangles() - hullTriangles - fittingsTriangles;
-    wreck.append(superstructure::build());
+    MeshData crust;
+    wreck.append(superstructure::build(&crust));
     wreck.append(boatdeck::build());
     wreck.append(forecastle::build());
     const size_t superstructureTriangles =
@@ -52,7 +53,9 @@ void Scene::build() {
     logger::info("fracture close detail: %zu tris",fine.triangles());
     wreck.append(plates::build());
     wreck.append(slide::build());
-    wreck.append(hulltrim::build());
+    wreck.append(hulltrim::build(&crust));
+    m_crust.upload(crust.vertices,crust.indices,GL_TRIANGLES,1.8f);
+    logger::info("gallery oxide: %zu tris",crust.triangles());
     wreck.append(debris_field::build());
     wreck.append(stern::build());
     const MeshData rusticleData = rusticles::build();
@@ -147,6 +150,7 @@ void Scene::buildBaseItems() {
         if (mesh && mesh->valid()) m_baseItems.push_back(DrawItem{mesh, glm::mat4(1.0f), material, castShadow});
     };
     add(&m_wreck, material_id::kCorrosion, true);
+    add(&m_crust, material_id::kCorrosion, true);
     m_fractureFineItem=int(m_baseItems.size());
     m_baseItems.push_back({nullptr,glm::mat4(1.f),material_id::kCorrosion,true});
     add(&m_rusticles, material_id::kCorrosion, true);
@@ -186,6 +190,7 @@ void Scene::destroy() {
     m_rooms.clear();
     m_pickupMeshes.clear();
     m_pickupInfo.clear();
+    m_crust.destroy();
     m_wreck.destroy();
     for(auto& part:m_caseProps)part.destroy();
     m_fractureFine.destroy();

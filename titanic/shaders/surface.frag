@@ -82,6 +82,7 @@ uniform float uLaserExtinction;
 #define KIND_SUB_TRIM 26
 #define KIND_SUB_LENS 27
 #define KIND_PROMENADE 28
+#define KIND_SCALE 29
 
 // Must match scene/hull.hpp (hull::shape).
 const float kHullZ0 = -6.0;
@@ -449,6 +450,29 @@ void main() {
                  0.004 * grainS * nearS + (0.030 * mound - 0.050 * hole) * burrowFade + 0.015 * pebble;
         rough = 0.97;
         f0 = 0.004;
+    } else if (kind == KIND_SCALE) {
+        // A dark porous core, fresh iron oxide on the lobes, and irregular
+        // transverse growth rings. vUv.y is the distance from the root.
+        float drip=clamp(vUv.y,0.,1.);
+        float band=fbm3(P*vec3(7.8,21.,7.8),3);
+        float cells=vnoise3(P*vec3(44.,17.,44.)+.63*band);
+        float pores=vnoise3(P*123.+.63*band);
+        float activity=smoothstep(.32,.82,.46*band+.41*vWear+.28*drip+.20*cells-.19);
+        float pits=smoothstep(.58,.86,.6*pores+.4*cells);
+        vec3 core=mix(vec3(.004,.003,.002),vec3(.028,.011,.006),band);
+        vec3 hydrated=mix(vec3(.077,.018,.005),vec3(.233,.061,.012),cells);
+        albedo=mix(core,hydrated,activity)*(.41+.77*band+.28*pores)*detailTint;
+        albedo*=mix(.45,.97,smoothstep(.12,.87,drip))*(1.-.73*pits*nearFade);
+        if(uSurveyReady!=0) {
+            SamplePBR grit=readSurvey(P,Ng,0.,2.23,dpdx,dpdy);
+            float tooth=dot(grit.base,vec3(.36,.47,.17));
+            albedo*=clamp(.27+6.32*tooth,.12,1.9)*clamp(grit.cavity*grit.cavity,.2,1.);
+            N=normalize(N+grit.slope*(2.7+2.1*nearFade));
+        }
+        height=(.006*band+.004*cells-.0025*pits)*fadeOut(3.,14.,viewDist);
+        rough=.91+.06*pits;
+        f0=.008;
+        siltMax=0.;
     } else if (kind == KIND_RUSTICLE) {
         // ---------------- rusticles: icicles of iron oxide ----------------
         float along = vUv.y;                    // 0 at the root, 1 at the tip
