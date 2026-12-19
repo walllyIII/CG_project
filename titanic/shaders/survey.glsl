@@ -556,6 +556,25 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
                 // Coal blackens the lower boiler face and its access doors.
                 float soot=smoothstep(.12,.76,aged-.2*chip+.13*runoff+.27*foot);
                 base*=mix(vec3(1.32,1.36,1.29),vec3(.37,.42,.44),soot);
+                if (kind==KIND_FURNACE) {
+                    // Local metres on a tube sheet. Deposits collect around
+                    // individual furnace seats and trickle down to the ash pits.
+                    vec2 d=vUv-vec2(1.25*clamp(round(vUv.x/1.25),-1.,1.),.30);
+                    float lip=abs(length(d*vec2(1.05,.96))-.578);
+                    float fall=exp(-max(0.,-d.y-.4)*1.5)*(1.-smoothstep(-.58,-.22,d.y));
+                    float drip=fbm2(vec2(14.*d.x+.21*chip+coarse,2.5*P.y)+P.zz,3);
+                    float rivulet=fall*smoothstep(.30,.67,drip+.14*runoff);
+                    float ring=exp(-lip*8.);
+                    float bloom=smoothstep(.33,.75,.28*chip+.24*aged+.23*raking+
+                              .11*relief+.23*ring+.15*runoff+.29*rivulet);
+                    vec3 oxide=mix(vec3(.031,.012,.004),vec3(.179,.054,.013),drip);
+                    vec3 old=mix(vec3(.006,.009,.011),vec3(.043,.046,.049),raking);
+                    base=mix(base,mix(old,oxide,bloom)*(.35+.61*chip+.52*relief),.74);
+                    base*=1.-.49*exp(-lip*28.);
+                    bump+=close*(.004*rivulet+.009*ring-.004*soot);
+                    f0=.016+.018*ring;
+                    rough=.68+.27*clamp(bloom+.29*soot,0.,1.);
+                }
                 if(kind==KIND_SHACKLE) {
                     float scale=smoothstep(.53,.77,.45*runoff+.54*aged+.21*relief);
                     base=mix(base,vec3(.068,.055,.037),.48*scale);

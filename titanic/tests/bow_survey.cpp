@@ -265,6 +265,23 @@ void checkPortal(const Room& r) {
                 "missing landing dial");
         std::printf("PASS dial and bell clear of landing ironwork\n");
     }
+    if (r.roomId==3) {
+        int holes=0;
+        for (float z:{103.05f,111.05f,119.05f}) for (float x:{-2.52f,2.52f}) {
+            int open=0;
+            for (int i=-1;i<=1;++i) {
+                vec3 o(x+1.25f*i,9.1f,z+.38f),dir(0,0,-1);
+                if (hit(r.mesh,surface_kind::kFurnace,o,dir,.25f,.42f)) continue;
+                ++open;
+                require(!hit(r.mesh,-1,o,dir,.02f,1.72f),"blocked firing throat");
+                require(hit(r.mesh,surface_kind::kVoid,o,dir,1.79f,1.91f),"missing flue cap");
+            }
+            require(open==1,"need one real opening in each tube sheet");
+            holes+=open;
+        }
+        require(r.mesh.triangles()<145000,"boiler detail budget");
+        std::printf("PASS %d deep interior flues, 12 closed ports\n",holes);
+    }
     if(r.roomId==5) {
         require(r.mesh.triangles()>20000 && r.mesh.triangles()<62000,"radio room detail budget");
         const auto coil=interior_marconi::keyItemPosition();
