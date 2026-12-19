@@ -10,6 +10,7 @@ struct Bay {
     float height, station;
     bool upper;
 };
+void corrosion(MeshData* batch, const Bay& bay);
 float recession(const Bay& bay);
 void frame(MeshData& mesh, const Bay& bay, float depth);
 glm::vec3 bend(glm::vec3 p, float side);

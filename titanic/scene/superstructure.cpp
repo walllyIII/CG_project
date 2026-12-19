@@ -22,7 +22,7 @@
 // Every tier is a little narrower than the one below (hull::shape::superHalf /
 // aDeckHalf / boatDeckHalf), so each deck line catches a rim of light, and every wall
 // is a real plate with real holes in it: window recesses are cut through the plate and
-// backed with near-black steel (surface_kind::kVoid), not painted on.
+// backed by recessed lining or a dark void, with separate frames and sills.
 //
 // Layout notes (station s = world z - kZ0; the forward bulkhead is s = 61, z = +55):
 //   forward bulkhead   s = 61, well-deck floor -> boat deck, stepped with the tiers
@@ -227,7 +227,7 @@ void boxEdges(MeshData& m, const glm::vec3& o, const glm::vec3& ex, const glm::v
 // A recessed opening cut through a wall plate: jambs, sill, soffit and a near-black
 // backing plate; optionally a steel frame standing proud of the wall and mullions.
 void opening(MeshData& m, const Wall& w, float tA, float tB, float yA, float yB, float depth, bool frame,
-             bool mullions, float barW, float proud) {
+             bool mullions, float barW, float proud, MeshData* crust=nullptr) {
     const float tm = 0.5f * (tA + tB);
     const glm::vec3 n = w.outward(tm);
     const glm::vec3 tg = w.tangent(tm);
@@ -258,7 +258,8 @@ void opening(MeshData& m, const Wall& w, float tA, float tB, float yA, float yB,
                     geo::vertex(p11, -up, glm::vec2(1.0f, 0.0f), wear),
                     geo::vertex(q11, -up, glm::vec2(1.0f, 1.0f), wear),
                     geo::vertex(q01, -up, glm::vec2(0.0f, 1.0f), wear), -up);
-    m.kind = surface_kind::kVoid;
+    const bool lining=sideWindow && depth>.2f;
+    m.kind = lining ? surface_kind::kLining : surface_kind::kVoid;
     geo::quadFacing(m, geo::vertex(q00, n, glm::vec2(0.0f, 0.0f), 0.0f),
                     geo::vertex(q10, n, glm::vec2(1.0f, 0.0f), 0.0f),
                     geo::vertex(q11, n, glm::vec2(1.0f, 1.0f), 0.0f),
@@ -268,6 +269,7 @@ void opening(MeshData& m, const Wall& w, float tA, float tB, float yA, float yB,
     if (!frame) return;
     if (sideWindow) {
         promenade::frame(m,bay,depth);
+        promenade::corrosion(crust,bay);
         return;
     }
     const glm::vec3 ez = n * proud;
@@ -364,7 +366,7 @@ void portholeTier(MeshData& m, const Wall& w, float t0, float t1, const Height& 
 // and a recess + frame for every opening.
 void windowTier(MeshData& m, const Wall& w, float t0, float t1, const Height& bot, const Height& top,
                 const std::vector<float>& centers, float halfW, const Height& winBot, const Height& winTop,
-                float depth, bool mullions) {
+                float depth, bool mullions, MeshData* crust=nullptr) {
     std::vector<float> cuts;
     for (float c : centers) {
         cuts.push_back(c - halfW);
@@ -384,7 +386,7 @@ void windowTier(MeshData& m, const Wall& w, float t0, float t1, const Height& bo
     }
     if (prev < t1 - 0.03f) band(m, w, columnsBetween(prev, t1, {}, kStep), winBot, winTop);
     for (float c : centers) {
-        opening(m, w, c - halfW, c + halfW, winBot.at(c), winTop.at(c), depth, true, mullions, 0.07f, 0.03f);
+        opening(m, w, c - halfW, c + halfW, winBot.at(c), winTop.at(c), depth, true, mullions, 0.07f, 0.03f, crust);
     }
 }
 
@@ -462,7 +464,7 @@ void buildSideWalls(MeshData& m,MeshData* crust) {
                 for(float c:bCenters)
                     if(c-kBW>lo && c+kBW<hi) windows.push_back(c);
                 windowTier(m,w,lo,hi,Height{nullptr,kCDeckY},Height{nullptr,kBDeckY},
-                           windows,kBW,Height{nullptr,kBY0},Height{nullptr,kBY1},.18f,false);
+                           windows,kBW,Height{nullptr,kBY0},Height{nullptr,kBY1},.18f,false,crust);
             };
             if (side>0) {
                 tier(kS0,split-manifest::cutHalf);
@@ -486,7 +488,7 @@ void buildSideWalls(MeshData& m,MeshData* crust) {
                 for(float c:aCenters)
                     if(c-kAW>lo && c+kAW<hi) centres.push_back(c);
                 windowTier(m,w,lo,hi,Height{nullptr,kBDeckY},Height{nullptr,kATopY},centres,kAW,
-                           Height{nullptr,kAY0},Height{nullptr,kAY1},.25f,true);
+                           Height{nullptr,kAY0},Height{nullptr,kAY1},.25f,true,crust);
             };
             span(kS0,gap.first);
             span(gap.last,kS1);

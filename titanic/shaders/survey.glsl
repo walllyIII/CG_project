@@ -234,7 +234,7 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
                 // A uniform 2 m repeat reads as painted wallpaper along
                 // the broadside. Break it up in metres along the length,
                 // with weeping seams and bands sheltered by the sills.
-                vec2 wall=P.zy+vec2(P.x<0.?13.15:0.,0.);
+                vec2 wall=abs(n.z)>abs(n.x) ? P.xy+vec2(31.,0.) : P.zy+vec2(P.x<0.?13.15:0.,0.);
                 wall+=vec2(.058*chip+.13*coarse,.17*chip);
                 float leak=fbm2(vec2(wall.x*5.32+.33*chip+.45*coarse,wall.y*.42+.45*chip),3);
                 float scrape=fbm2(wall*vec2(.29,.52)+vec2(.42*chip,.6*coarse),3);
@@ -411,6 +411,22 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
                 ao*=1.-grade*.32*seam;
                 bump+=grade*fineFade*(.008*lift-.004*seam+.004*edge+.0017*chipMask);
                 f0=mix(f0,.009+.007*(1.-lift),grade);
+                if(promenade) {
+                    // Irregular islands of old paint survive between fasteners.
+                    // Reuse the filtered scale sample so colour, the raised
+                    // edge and its contact shadow break up together at distance.
+                    float rind=.31*zone2+.21*pockets+.18*chipMask+.14*tooth+
+                               .11*coarse+.21*flakes2+.13*fine-.1*ooze;
+                    float erode=smoothstep(.467-feather,.579+feather,rind);
+                    float rim=1.-smoothstep(.003,.033+feather,abs(rind-.514));
+                    float depth=smoothstep(.18,.81,.61*pockets+.17*chip+.24*zone2);
+                    vec3 coal=vec3(.012,.011,.010)*(.54+3.1*flakes2+.45*fine);
+                    vec3 mineral=vec3( .128,.091,.062)*(.35+3.8*pore+.39*chipMask);
+                    vec3 oxideBed=mix(coal,mix(oxide2*.76,mineral,depth),erode);
+                    base=mix(base,oxideBed,.84*grade);
+                    base*=1.-.35*rim*grade;
+                    bump+=grade*(.004*erode-.005*rim);
+                }
                 slope+=grade*(flakes.slope*.82+oxidation.slope*1.23);
             }
             rough=clamp(rough+.045*tooth,.62,.985);

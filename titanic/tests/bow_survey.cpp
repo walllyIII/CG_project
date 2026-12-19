@@ -120,7 +120,7 @@ void apertures(const MeshData& m) {
 void checkPromenade(const MeshData& shell, const Room& room) {
     require(nextTourShot(kPromenadeShot)==kPromenadeShot,"promenade must loop separately");
     require(shell.triangles()<140000,"side detail exceeded the superstructure budget");
-    int bent[2]={};
+    int bent[2]={}, linings[2]={};
     for(const auto& v:shell.vertices) {
         const auto p=v.position;
         // Behind the two B-deck windows that border the breach the
@@ -129,10 +129,16 @@ void checkPromenade(const MeshData& shell, const Room& room) {
            std::abs(p.z-manifest::centerZ)<manifest::halfLength-.08f &&
            p.x>manifest::innerX)
             require(p.x>=manifest::shellX-.20f,"window geometry protrudes into B-64");
+        if(v.kind==surface_kind::kLining && p.z>63.f) {
+            ++linings[p.x>0?0:1];
+            require(p.y>17.f || p.x<0.f || std::abs(p.z-manifest::centerZ)>manifest::halfLength-.08f,
+                    "recess was cut into the accessible stateroom");
+        }
         if(v.kind!=surface_kind::kPromenade)continue;
         if(p.y>17.5f && p.y<19.4f && std::abs(p.x)<aDeckHalf(p.z-kZ0)-.14f)
             ++bent[p.x>0?0:1];
     }
+    require(linings[0]>300 && linings[1]>300,"sealed recesses missing from a flank");
     require(bent[0]>300 && bent[1]>300,"missing recessed structure on one flank");
     auto prev=promenadeTourPose(0.f);
     float arc=0.f;

@@ -84,6 +84,7 @@ uniform float uLaserExtinction;
 #define KIND_PROMENADE 28
 #define KIND_SCALE 29
 #define KIND_KEY_METAL 30
+#define KIND_LINING 31
 
 // Must match scene/hull.hpp (hull::shape).
 const float kHullZ0 = -6.0;
@@ -810,6 +811,24 @@ void main() {
         siltMax = 0.0;
         siltBias = -1.0;
         emission = vec3(26.0, 24.6, 22.5);
+    } else if (kind == KIND_LINING) {
+        // The backing is rough and nearly unpainted. Retain a few
+        // pale flakes on the bent sheets closer to the opening.
+        float age=vnoise3(P*vec3(3.8,1.6,4.6))*.63+vnoise3(P*13.)*.37;
+        float peel=smoothstep(.33,.75,age+.15*vWear);
+        vec3 dark=mix(vec3(.011,.009,.006),vec3(.041,.019,.009),peel);
+        albedo=dark*detailTint;
+        if(uSurveyReady!=0) {
+            SamplePBR rust=readSurvey(P,Ng,0.,1.28,dpdx,dpdy);
+            float pit=clamp(.21+4.12*rust.base.r,.27,1.31);
+            albedo=mix(dark,dark*(.22+rust.base*5.7),.73)*pit*rust.cavity;
+            N=normalize(N+rust.slope*1.71);
+        }
+        albedo*=.24+.51*vWear;
+        f0=.002+.005*vWear;
+        rough=.96-.11*peel;
+        height=.002*peel;
+        siltMax=0.;
     } else if (kind == KIND_VOID) {
         // ---------------- openings into the unlit interior ----------------
         albedo = vec3(0.003);
@@ -963,6 +982,13 @@ void main() {
         interiorAmbient*=waterTransmittance(viewDist);
     } else if (kind==KIND_STEEL || kind==KIND_DECK || kind==KIND_SUIT_AMBER) {
         interiorAmbient=vec3(.012,.022,.024)*uInteriorFill;
+    }
+    // A short return from the bright facing wall into a recess. Fade
+    // towards the jambs. With the lamps off this contributes no light.
+    if(kind==KIND_LINING) {
+        vec2 edge=min(vUv,1.-vUv);
+        float sky=smoothstep(0.,.23,min(edge.x,edge.y));
+        interiorAmbient=fillSum*(.006+.020*sky)*mix(.55,1.,vWear);
     }
     vec3 ambient=probeAmbient(P,Ng);
     if(uRoomId>0) {
