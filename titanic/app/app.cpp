@@ -1658,6 +1658,14 @@ int App::runBenchmark() {
 
     std::vector<double> samples;
     samples.reserve((size_t)m_options.frames);
+    std::vector<PassTimers::Sample> gpu;
+    if (m_options.gpuTimings) {
+        if (!m_renderer.passTimers().begin()) {
+            logger::error("GPU timestamp queries are not available");
+            return 1;
+        }
+        gpu.reserve((size_t)m_options.frames);
+    }
     const double tStart = wallSeconds();
     for (int i = 0; i < m_options.frames; ++i) {
         const double t0 = wallSeconds();
@@ -1668,8 +1676,10 @@ int App::runBenchmark() {
         renderFrame(10.0f + dt * (float)(m_options.warmup + i), dt, i == 0 && !m_options.warmup, false, false);
         glFinish();
         samples.push_back((wallSeconds() - t0) * 1000.0);
+        if (m_options.gpuTimings) gpu.push_back(m_renderer.passTimers().read());
     }
     const double total = wallSeconds() - tStart;
+    m_renderer.passTimers().end();
     const double averageFps = m_options.frames / total;
 
     std::vector<double> sorted = samples;
@@ -1693,8 +1703,14 @@ int App::runBenchmark() {
     csv << "# resolution=" << m_renderer.width() << "x" << m_renderer.height() << " frames=" << m_options.frames
         << " warmup=" << m_options.warmup << " view=" << (m_options.benchmarkPath ? "path" : std::to_string(m_options.view)) << "\n";
     csv << "# scene=" << m_scene.triangleCount() << " triangles\n";
-    csv << "frame,ms\n";
-    for (int i = 0; i < (int)samples.size(); ++i) csv << i << "," << samples[(size_t)i] << "\n";
+    csv << "frame,ms";
+    if (!gpu.empty()) csv << PassTimers::columns;
+    csv << "\n";
+    for (size_t i = 0; i < samples.size(); ++i) {
+        csv << i << "," << samples[i];
+        if (!gpu.empty()) for (double ms : gpu[i]) csv << ',' << ms;
+        csv << '\n';
+    }
     csv << "# mean_ms=" << avgMs << "\n";
     csv << "# p50_ms=" << p50 << "\n";
     csv << "# p95_ms=" << p95 << "\n";

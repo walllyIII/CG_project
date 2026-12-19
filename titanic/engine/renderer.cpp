@@ -4,6 +4,7 @@
 #include "engine/probes.hpp"
 #include "scene/deformation.hpp"
 #include "engine/texture.hpp"
+#include "engine/material_noise.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -118,6 +119,7 @@ bool Renderer::init(int width, int height) {
     m_whiteTexture = tex::create2D(1, 1, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, grey, false, true);
     m_flatNormalTexture = tex::create2D(1, 1, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, flatNormal, false, true);
 
+    material_noise::init(m_noisePlane, m_noiseVolume);
     glCreateBuffers(1, &m_rangePbo);
     glNamedBufferData(m_rangePbo, sizeof(float), nullptr, GL_STREAM_READ);
 
@@ -221,6 +223,7 @@ void Renderer::destroyTargets() {
 }
 
 void Renderer::shutdown() {
+    m_timers.end();
     particles::shutdown();
     decals::shutdown();
     m_ssr.shutdown();
@@ -236,6 +239,8 @@ void Renderer::shutdown() {
     if (m_shadowRawSampler) { glDeleteSamplers(1, &m_shadowRawSampler); m_shadowRawSampler = 0; }
     resetCenterRange();
     if (m_rangePbo) { glDeleteBuffers(1, &m_rangePbo); m_rangePbo = 0; }
+    tex::destroy(m_noisePlane);
+    tex::destroy(m_noiseVolume);
     tex::destroy(m_whiteTexture);
     tex::destroy(m_flatNormalTexture);
     m_shadowShader.destroy();
@@ -470,6 +475,12 @@ void Renderer::opaquePass(const Scene& scene, const RenderParams& params, float 
     s.setFloat("uWaterTime", time);
     s.setInt("uSurveyColor", 4);
     s.setInt("uSurveyRelief", 5);
+    s.setInt("uNoisePlane", 6);
+    s.setInt("uNoiseVolume", 7);
+    glBindSampler(6, 0);
+    glBindSampler(7, 0);
+    glBindTextureUnit(6, m_noisePlane);
+    glBindTextureUnit(7, m_noiseVolume);
     glBindSampler(4, 0);
     glBindSampler(5, 0);
     glBindTextureUnit(4, scene.materials().surveyColor());
@@ -559,6 +570,7 @@ void Renderer::opaquePass(const Scene& scene, const RenderParams& params, float 
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
         s.use();
     }
+    m_timers.mark(PassTimers::Depth);
     int boundMaterial = -1;
     for (size_t itemIndex = 0; itemIndex < items.size(); ++itemIndex) {
         const DrawItem& item = items[itemIndex];
@@ -706,11 +718,14 @@ void Renderer::render(const FrameInput& frame, const Scene& scene, const RenderP
     av.dt = frame.dt;
     av.frameIndex = m_frameIndex;
 
+    m_timers.mark(PassTimers::Start);
     // 1. shadow maps
     if (params.shadowsOn) shadowPass(scene);
 
+    m_timers.mark(PassTimers::Shadows);
     // 2. opaque surfaces
     opaquePass(scene, params, frame.time);
+    m_timers.mark(PassTimers::Surfaces);
     updateCenterRange(frame.interactive);
 
     // 2a. deferred decals: rust run-off, silt piles, drag grooves, footprints. They
@@ -723,6 +738,7 @@ void Renderer::render(const FrameInput& frame, const Scene& scene, const RenderP
         decals::draw(m_sceneDepth, m_viewProj, m_decalFbo.fbo);
     }
 
+    m_timers.mark(PassTimers::Decals);
     // 2b. ambient occlusion (GTAO on the depth buffer, applied before the fog composite
     // so the occlusion is part of the lit image).
     GLuint sceneForAtmosphere = m_sceneColor;
@@ -733,6 +749,7 @@ void Renderer::render(const FrameInput& frame, const Scene& scene, const RenderP
         sceneForAtmosphere = m_gtao.outputTexture();
     }
 
+    m_timers.mark(PassTimers::Occlusion);
     // 2c. screen-space reflections on wet metal/glass (roughness-masked, miss = probe GI).
     if (params.ssrOn && params.ssrStrength > 0.0f && m_ssr.ready()) {
         m_ssr.render(sceneForAtmosphere, m_sceneDepth, m_gbuffer, m_invViewProj, m_viewProj,
@@ -741,12 +758,14 @@ void Renderer::render(const FrameInput& frame, const Scene& scene, const RenderP
         sceneForAtmosphere = m_ssr.outputTexture();
     }
 
+    m_timers.mark(PassTimers::Reflections);
     // 3-4. water column
     const bool fog = params.fogOn && m_atmosphere.ready();
     if (fog) m_atmosphere.renderFog(av, m_lightEnv, m_water.scatter, m_sceneDepth);
     m_atmosphere.composite(av, sceneForAtmosphere, m_sceneDepth, m_compositeFbo.fbo, m_width, m_height,
                            whiteBalance, fog);
 
+    m_timers.mark(PassTimers::Water);
     // 5. temporal filter
     int mode = 0;
     if (params.taaOn && m_historyValid) mode = frame.still ? 2 : 1;
@@ -754,6 +773,7 @@ void Renderer::render(const FrameInput& frame, const Scene& scene, const RenderP
     m_historyValid = true;
     if (frame.still) ++m_stillSamples;
 
+    m_timers.mark(PassTimers::History);
     // 6. unified GPU particles (silt clouds, dust, bubbles): after the resolve, before snow
     particles::View pv;
     pv.viewProj = m_viewProjNoJitter;
@@ -775,6 +795,7 @@ void Renderer::render(const FrameInput& frame, const Scene& scene, const RenderP
         m_atmosphere.renderSnow(av, m_lightEnv, m_outFbo.fbo, m_width, m_height, whiteBalance, params.snowAmount);
     }
 
+    m_timers.mark(PassTimers::Particles);
     // 7. camera
     PostChain::FrameInfo info;
     info.dt = frame.dt;
@@ -786,6 +807,7 @@ void Renderer::render(const FrameInput& frame, const Scene& scene, const RenderP
     info.farZ = m_camera.farZ;
     m_post.render(m_outColor, m_sceneDepth, m_width, m_height, params, info, m_finalFbo.fbo);
 
+    m_timers.mark(PassTimers::Camera);
     m_prevViewProjNoJitter = m_viewProjNoJitter;
     ++m_frameIndex;
 }

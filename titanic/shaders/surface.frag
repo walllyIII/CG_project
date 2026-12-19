@@ -13,6 +13,7 @@
 //   8 emissive (lamp lenses)   9 chunked seabed (sediment + deformation)
 // =============================================================================
 #include "common.glsl"
+#define MATERIAL_LATTICE
 #include "noise.glsl"
 #include "probe_gi.glsl"
 

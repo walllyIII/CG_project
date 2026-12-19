@@ -1,5 +1,6 @@
 #pragma once
 #include "engine/render_types.hpp"
+#include "engine/pass_timers.hpp"
 #include "engine/decals.hpp"
 #include "engine/gtao.hpp"
 #include "engine/light_env.hpp"
@@ -50,6 +51,7 @@ public:
     // Exposure multiplier in use (GPU readback: debug panel / logs only).
     float currentExposure() const { return m_post.currentExposure(m_params); }
 
+    PassTimers& passTimers() { return m_timers; }
     int width() const { return m_width; }
     int height() const { return m_height; }
     float aspect() const { return m_height > 0 ? (float)m_width / (float)m_height : 1.0f; }
@@ -68,6 +70,7 @@ private:
     void updateCenterRange(bool interactive);
     void resetCenterRange();
 
+    PassTimers m_timers;
     int m_width = 0, m_height = 0;
 
     GLuint m_sceneColor = 0, m_sceneDepth = 0;
@@ -105,6 +108,7 @@ private:
     Shader m_surfaceShader;
     Shader m_temporalShader;
     GLuint m_whiteTexture = 0;
+    GLuint m_noisePlane = 0, m_noiseVolume = 0;
     GLuint m_flatNormalTexture = 0;
 
     FullscreenTriangle m_fullscreen;
