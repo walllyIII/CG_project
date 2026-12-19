@@ -164,6 +164,64 @@ void cable(MeshData& m,vec3 a,vec3 b,float dip,float size) {
     m.kind=surface_kind::kShackle;
     geo::tube(m,path,size,5,.46f,false);
 }
+// Trace the exposed ends of two transverse passageways. Each surviving
+// knee bears under a floor crease. The torn bulkhead beside it stands
+// clear of the back plate, so its silhouette moves against the next rib.
+void passage(MeshData& m,int tier,float h,float next) {
+    geo::Rng rng(30318u+331u*tier);
+    const auto left=vec3(1,0,0);
+    auto frame=[&](float x,bool above,float depth) {
+        const int level=tier+(above?1:0);
+        const auto lip=edge(x,level,above?next:h);
+        return glm::mix(crease(lip,level),rear(x,level),depth)-(above?.215f:0.f)*up;
+    };
+    for(int i=-5;i<=5;++i) {
+        if(i==(tier?-3:2))continue;
+        const float x=(i+.13f)*std::min(h,next)/5.6f;
+        const float a=x+rng.range(-.14f,.11f);
+        const float b=x+rng.range(-.18f,.14f);
+        vec3 foot=frame(a,false,.938f),top=frame(b,true,.945f);
+        const vec3 crown=frame(b,true,.017f);
+        const auto brace=glm::mix(top,foot,rng.range(.18f,.41f));
+        m.kind=surface_kind::kShackle;
+        bar(m,foot,top,.238f,.094f,.6f);
+        bar(m,top,crown,.097f,.16f,.51f,left);
+        if((i+tier)%3!=0) {
+            auto heel=frame(b,true,.56f);
+            bar(m,brace,heel,.068f,.102f,.48f,left);
+            m.kind=surface_kind::kRail;
+            bar(m,foot+bow*.118f,top+bow*.118f,.034f,.17f,.73f);
+        }
+        if((tier==1 && (i==1||i==-2||i==4)) || (tier==0 && (i==-3||i==0||i==3))) {
+            // Remnants of a thin partition. Each fresh edge turns a
+            // different way at the fold. Keep a dark opening behind it.
+            auto fix=frame(a,false,.36f),end=frame(b,true,.38f);
+            auto bend=glm::mix(fix,end,rng.range(.21f,.64f))+left*rng.range(-.4f,.18f)+bow*.36f;
+            auto drop=glm::mix(top,foot,.36f);
+            const vec3 peel=glm::mix(crown,end,.37f)+bow*.16f+left*.37f-up*.21f;
+            m.kind=surface_kind::kLining;
+            skin(m,foot,fix,bend,drop,left,.68f);
+            skin(m,drop,bend,end,top,left,.43f);
+            m.kind=surface_kind::kSteel;
+            skin(m,end,bend,glm::mix(bend,peel,.64f)+left*.16f,peel,bow,.61f);
+            bar(m,bend,fix,.063f,.083f,.72f,left);
+            m.kind=surface_kind::kRail;
+            bar(m,fix,foot,.068f,.076f,.55f,left);
+        }
+    }
+    for(float sign:{-1.f,1.f}) {
+        const float x=sign*(tier?1.38f:2.7f);
+        const auto knee=frame(x,true,.083f)-up*.064f;
+        const auto q=frame(x+sign*2.f,true,.078f)-up*.068f;
+        const auto end=knee+left*sign*.78f-up*(tier?.7f:1.02f)+bow*.64f;
+        m.kind=surface_kind::kRail;
+        geo::tube(m,{q,knee,glm::mix(knee,end,.7f)-left*sign*.31f,end},.059f,7,.79f);
+        m.kind=surface_kind::kShackle;
+        for(auto p:{knee,q})bar(m,p-up*.07f,p+up*.14f,.15f,.062f,.56f);
+        cable(m,knee,q,tier?.67f:.32f,.026f);
+    }
+}
+
 // Weather-tight access hoods, drain pipes and the remaining eyebrows
 // over the deadlights. Their silhouette is visible in raking ROV light.
 void lowerWorks(MeshData& m, float cHalf) {
@@ -350,7 +408,10 @@ void forward(MeshData& m) {
             std::sort(xs.begin(),xs.end());
         }
         cantilever(m,h,tier,xs);
-        if(tier<2)webbing(m,tier,h,halves[tier+1]);
+        if(tier<2) {
+            webbing(m,tier,h,halves[tier+1]);
+            passage(m,tier,h,halves[tier+1]);
+        }
     }
     cable(m,edge(-8.7f,2,aHalf),edge(-3.1f,2,aHalf),1.12f,.026f);
     cable(m,edge(-3.1f,2,aHalf),edge(2.8f,1,bHalf),1.38f,.033f);
