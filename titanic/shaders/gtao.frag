@@ -26,8 +26,13 @@ uniform float uIntensity;        // occlusion gain
 uniform float uMaxScreenRadius;  // clamp, pixels
 uniform int uFrameIndex;
 
+#ifdef WL_BALANCED
+#define AO_DIRECTIONS 6
+#define AO_STEPS 5
+#else
 #define AO_DIRECTIONS 8
 #define AO_STEPS 6
+#endif
 
 float ign(vec2 p) {
     return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));

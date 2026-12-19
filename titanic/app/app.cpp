@@ -6,6 +6,7 @@
 #include "engine/paths.hpp"
 #include "engine/noise.hpp"
 #include "engine/timer.hpp"
+#include "engine/shader.hpp"
 #include "scene/collision.hpp"
 #include "scene/case_collision.hpp"
 #include "scene/break_plant.hpp"
@@ -117,6 +118,8 @@ bool App::init() {
         return false;
     }
     Input::instance().attach(m_window->handle());
+    Shader::setBalanced(m_options.balanced);
+    logger::info("sampling profile: %s", m_options.balanced ? "balanced" : "full");
 
     m_renderScale = m_options.scale;
     int renderWidth = m_options.width;
@@ -1715,6 +1718,8 @@ int App::runBenchmark() {
     csv << "# resolution=" << m_renderer.width() << "x" << m_renderer.height() << " frames=" << m_options.frames
         << " warmup=" << m_options.warmup << " view=" << (m_options.benchmarkPath ? "path" : std::to_string(m_options.view)) << "\n";
     csv << "# scene=" << m_scene.triangleCount() << " triangles\n";
+    csv << "# sampling=" << (m_options.balanced ? "balanced" : "full")
+        << " preset=" << m_options.view << " tour=" << m_pathShot << "\n";
     csv << "frame,ms";
     if (!gpu.empty()) csv << PassTimers::columns;
     csv << "\n";

@@ -14,6 +14,7 @@ struct Options {
     int warmup = 120;
     bool benchmarkPath = false;
     bool gpuTimings = false;
+    bool balanced = false;   // fewer samples only, keep the same render size and maps
     bool videoOnly = false;   // optional direct MP4 output for --record
     bool guidedDemo = false;    // enable F3 inspection stops, without completing tasks
     int vsync = 1;

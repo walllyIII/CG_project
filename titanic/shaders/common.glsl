@@ -95,8 +95,13 @@ float shadowSimple(int i, vec3 P) {
 // Percentage-closer soft shadows: blocker search -> penumbra estimate -> PCF.
 // The comparison depth follows the receiver plane, so wide kernels do not
 // self-shadow sloped plating and only a tiny constant bias is needed.
+#ifdef WL_BALANCED
+#define PCSS_BLOCKER_TAPS 4
+#define PCSS_FILTER_TAPS 5
+#else
 #define PCSS_BLOCKER_TAPS 6
 #define PCSS_FILTER_TAPS 8
+#endif
 float shadowPCSS(int i, vec3 P, vec3 N, float rotation) {
     if (uShadowsOn == 0 || uLightShadow[i] < 0.5) return 1.0;
     vec3 lightPos = uLightPosRadius[i].xyz;

@@ -8,6 +8,8 @@
 // reload() recompiles from disk; on failure the previous program stays alive.
 class Shader {
 public:
+    // Select before compiling any stages. Reload retains the startup profile.
+    static void setBalanced(bool enabled);
     Shader() = default;
     ~Shader();
     Shader(const Shader&) = delete;

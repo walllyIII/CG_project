@@ -19,6 +19,7 @@ void printUsage() {
         "  --guided-demo   enable F3 inspection stops in the suit, no inventory changes\n"
         "  --video-only     pipe --record frames to FFmpeg without PNGs (even dimensions)\n"
         "  --gpu-timings     append GPU pass times (ms) to --benchmark CSV, for profiling only\n"
+        "  --balanced        lower PCSS, fog and AO sample counts at the requested resolution\n"
         "  --benchmark-path  use the recording path during --benchmark (views 27 and 28 select ROV tours)\n"
         "  --view N     camera preset: 0 near survey, 1 bow approach, 2 stem + anchor,\n"
         "               3 anchor / backscatter, 4 forecastle deck, 5 hull plating,\n"
@@ -103,6 +104,8 @@ bool parseOptions(int argc, char** argv, Options& out, std::string& error) {
             out.guidedDemo = true;
         } else if (arg == "--video-only") {
             out.videoOnly = true;
+        } else if (arg == "--balanced") {
+            out.balanced = true;
         } else if (arg == "--gpu-timings") {
             out.gpuTimings = true;
         } else if (arg == "--benchmark-path") {

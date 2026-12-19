@@ -24,7 +24,9 @@ uniform int uFrameIndex;
 // six-light rig that is 6 x 16 = 96 shadow taps per pixel at half resolution - the same
 // budget as the old 3 x 32, but with twice the step resolution across each beam edge;
 // the residual error is high-frequency and the temporal filter integrates it away.
-#ifndef FOG_STEPS
+#ifdef WL_BALANCED
+#define FOG_STEPS 12
+#else
 #define FOG_STEPS 16
 #endif
 const float kStartDistance = 0.15f;

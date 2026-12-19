@@ -11,6 +11,7 @@
 Shader::~Shader() { destroy(); }
 
 namespace {
+bool balanced = false;
 
 std::string readRawFile(const std::string& path) {
     std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
@@ -84,6 +85,10 @@ GLuint Shader::compileStage(GLenum type, const std::string& source, const std::s
     return stage;
 }
 
+void Shader::setBalanced(bool enabled) {
+    balanced = enabled;
+}
+
 bool Shader::load(const std::string& vertFile, const std::string& fragFile) {
     m_vertFile = vertFile;
     m_fragFile = fragFile;
@@ -96,6 +101,14 @@ bool Shader::load(const std::string& vertFile, const std::string& fragFile) {
     if (vertSrc.empty()) { m_lastError = "cannot read " + vertPath; logger::error("%s", m_lastError.c_str()); return false; }
     if (fragSrc.empty()) { m_lastError = "cannot read " + fragPath; logger::error("%s", m_lastError.c_str()); return false; }
 
+    // GLSL requires #version first. Specialise only programs with a
+    // sampling budget, without changing other effects or shader locations.
+    if (balanced && fragSrc.find("WL_BALANCED") != std::string::npos) {
+        const auto version = fragSrc.find("#version");
+        const auto end = fragSrc.find('\n',version);
+        if (end != std::string::npos)
+            fragSrc.insert(end+1,"#define WL_BALANCED 1\n#line 2\n");
+    }
     std::string log;
     GLuint vs = compileStage(GL_VERTEX_SHADER, vertSrc, vertPath, log);
     GLuint fs = compileStage(GL_FRAGMENT_SHADER, fragSrc, fragPath, log);
