@@ -96,6 +96,7 @@ private:
     };
     std::vector<ShadowCaster> m_shadowCasters;
     std::array<glm::mat4, kMaxLights> m_shadowMatrices{};
+    std::array<glm::mat4, kMaxLights> m_casterClip{};
     std::array<bool, kMaxLights> m_shadowValid{};
 
     GLuint m_rangePbo = 0;

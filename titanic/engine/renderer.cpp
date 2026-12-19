@@ -52,6 +52,34 @@ glm::vec3 kelvinRgb(float kelvin) {
     return glm::vec3(r / m, g / m, b / m);
 }
 
+// The lamp only illuminates a cone inside its square projection. Cull
+// cells against that cone's circumscribed square, with guard bands for
+// the 1.20 m PCSS penumbra, blocker search, normal offset and PCF taps.
+// The actual shadow projection, sampling pattern and resolution are unchanged.
+glm::mat4 casterClip(const SpotLight& light) {
+    static const bool full = [] {
+        const char* v = std::getenv("TITANIC_BEAM_CULL");
+        return v && *v == '0';
+    }();
+    if (full || light.cosOuter <= 0.f) return light.viewProj;
+    const float slope = std::sqrt(std::max(0.f,1.f-light.cosOuter*light.cosOuter))/light.cosOuter;
+    const float ratio = slope/light.tanHalfFov + 24.f/kShadowMapSize;
+    if (ratio >= 1.f) return light.viewProj;
+    const float pad = (std::max(1.2f,2.f*light.sourceRadius)+.12f) / light.tanHalfFov;
+    // Alter only the culling half-spaces. Expanding W also extends the
+    // near/far planes, so apply the same linear transform to Z to keep
+    // both depth clips exact.
+    auto rows=glm::transpose(light.viewProj);
+    const auto w=rows[3];
+    const float a=(light.farZ+light.nearZ)/(light.farZ-light.nearZ);
+    const float b=2.f*light.nearZ*light.farZ/(light.farZ-light.nearZ);
+    rows[2]=(ratio*a + 2.f*pad/(light.farZ-light.nearZ))*w;
+    rows[2].w-=ratio*b+pad*a;
+    rows[3]=ratio*w;
+    rows[3].w+=pad;
+    return glm::transpose(rows);
+}
+
 void finishLight(SpotLight& light, const glm::vec3& upHint) {
     glm::vec3 hint = upHint;
     if (std::abs(glm::dot(light.direction, hint)) > 0.97f) {
@@ -417,7 +445,8 @@ void Renderer::shadowPass(const Scene& scene) {
     m_shadowShader.use();
     for (int i = 0; i < kMaxLights; ++i) {
         if (!m_lights[i].enabled || m_lights[i].shadowStrength <= 0.0f) continue;
-        if (m_shadowValid[i] && m_shadowMatrices[i] == m_lights[i].viewProj) continue;
+        const auto clip = casterClip(m_lights[i]);
+        if (m_shadowValid[i] && m_shadowMatrices[i] == m_lights[i].viewProj && m_casterClip[i] == clip) continue;
         m_shadowFbo[i].bindForDraw();
         glClearDepth(1.0);
         glClear(GL_DEPTH_BUFFER_BIT);
@@ -425,8 +454,9 @@ void Renderer::shadowPass(const Scene& scene) {
         for (const DrawItem& item : scene.opaqueItems()) {
             if (!item.castShadow || !item.mesh || !item.mesh->valid()) continue;
             m_shadowShader.setMat4("uModel", item.model);
-            item.mesh->drawVisible(m_lights[i].viewProj * item.model);
+            item.mesh->drawVisible(clip * item.model);
         }
+        m_casterClip[i] = clip;
         m_shadowMatrices[i] = m_lights[i].viewProj;
         m_shadowValid[i] = true;
     }
