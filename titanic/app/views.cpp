@@ -6,13 +6,14 @@
 // toward +Z. Stem head at (0, 12, -6); the sediment stands about y = 5 around the
 // buried forefoot. yaw 0 looks down -Z (north), yaw 180 looks at the bow from ahead.
 // Layout of the presets:
-//   0 far / silhouette test (45-50 m out, elevated, the whole bow piece in frame)
+//   0 original approach, ~20 m from the stem. 27 stand-off arc at 45 m.
 //   1 bow approach            2 stem + anchor          3 anchor / backscatter demo
 //   4 forecastle deck         5 hull plating close-up
 //   6 well deck / fallen mast 7 boat deck / davits     8 torn break
 //   9 the DSV ARGONAUT overhead (proves the vehicle is visible geometry)
 namespace {
 
+constexpr float kLampsOut = 0.85f;  // survey lamps on the ROV arms
 constexpr float kHelmetOffset = 0.16f;  // default helmet rig, B extends to 0.85 m
 constexpr float kLampsIn = 0.12f;    // lamps pulled in beside the lens (backscatter demo)
 
@@ -47,12 +48,11 @@ T catmullRom(const T& p0, const T& p1, const T& p2, const T& p3, float t) {
 
 ViewPose fixedView(int index) {
     switch (index) {
+        case kStandOffShot: return standOffPose(0.f);
+        case kRelicShot: return relicTourPose(0.f);
         case 0:
-            // SILHOUETTE TEST (v2 W1 acceptance): 48 m out and 10 m above the deck line,
-            // three-quarter from starboard. The point of this shot is the outline: raked
-            // stem, sheer, forecastle, the well-deck notch, the layered superstructure
-            // bands, the boat-deck edge with davits, and the torn break at the far end.
-            return makeView("silhouette 24 m", glm::vec3(12.0f, 15.0f, -22.0f), glm::vec3(0.0f, 10.5f, -2.0f),
+            // Keep this historic view in the descent path and on the 1 key.
+            return makeView("near survey", glm::vec3(12.0f, 15.0f, -22.0f), glm::vec3(0.0f, 10.5f, -2.0f),
                             kHelmetOffset);
         case 1:
             // The classic three-quarter view of the bow.
@@ -117,9 +117,45 @@ ViewPose fixedView(int index) {
             // rivets, thrusters idling (natural-light + helmet-lamp close work).
             return makeView("ADS swim / hull", glm::vec3(17.0f, 8.6f, 2.0f), glm::vec3(6.0f, 8.2f, 9.0f),
                             kHelmetOffset);
+        case 15:
+            return makeView("wildcats", {3.950f,14.150f,4.350f}, {0.600f,12.330f,10.800f}, kLampsOut);
+        case 16:
+            return makeView("cable run", {2.300f,13.120f,-0.120f}, {2.000f,12.400f,6.000f}, kLampsOut);
+        case 17:
+            return makeView("deck survey", {-4.950f,16.600f,-8.000f}, {0.000f,11.900f,9.800f}, kLampsOut);
+        case 18:
+            return makeView("bower anchor", {8.300f,8.400f,1.900f}, {2.480f,8.390f,2.800f}, kLampsOut);
+        case 19:
+            return makeView("strake profile", {13.300f,9.200f,-10.900f}, {1.200f,8.830f,2.800f}, kLampsOut);
+        case 20:
+            return makeView("sidelights", {9.900f,10.100f,15.800f}, {4.100f,9.500f,7.800f}, kLampsOut);
+        case 21:
+            return makeView("cargo hold", {1.450f,0.840f,43.150f}, {0.300f,-0.850f,48.300f}, kLampsOut);
+        case 22:
+            return makeView("staircase", {2.72f,19.52f,83.74f}, {-.26f,19.34f,80.16f}, kLampsOut);
+        case 23:
+            return makeView("boiler catwalk", {-0.530f,14.230f,97.770f}, {0.220f,12.540f,105.100f}, kLampsOut);
+        case 25:
+            return makeView("B-64 stateroom", {11.535f,15.808f,114.581f},{7.32f,15.245f,115.55f},kLampsOut);
+        case 26:
+            return makeView("B-64 manifest", {1.10f,6.91f,149.15f},{.32f,6.51f,145.83f},kLampsOut);
+        case 24:
+            return makeView("radio bench", {1.370f,22.370f,132.570f}, {1.450f,22.320f,134.210f}, kLampsOut);
         default:
             return fixedView(1);
     }
+}
+
+ViewPose standOffPose(float u) {
+    // Maintain the full 3D range, including the height excursion. A periodic
+    // azimuth and elevation give continuous velocity through the loop seam.
+    const float phase = 2.f*kPi*u;
+    const float elevation = 3.8f*std::sin(phase);
+    const float azimuth = (34.f - 13.f*std::cos(phase))*kDegToRad;
+    const float horizontal = std::sqrt(45.f*45.f - elevation*elevation);
+    const glm::vec3 stem(0.f, 12.f, -6.f);
+    const glm::vec3 radial(horizontal*std::sin(azimuth), elevation, -horizontal*std::cos(azimuth));
+    return makeView("bow at 45 m", stem+radial, {2.f,10.15f,3.f}, kLampsOut);
 }
 
 ViewPose recordPathPose(float u) {
@@ -154,4 +190,218 @@ ViewPose recordPathPose(float u) {
     out.lightSeparation = kHelmetOffset;
     out.name = "record";
     return out;
+}
+
+ViewPose bowTourPose(int shot, float u) {
+    struct Key { glm::vec3 from, aim; };
+    static const Key shots[kSurveyShots][5] = {
+        { // Out of the blue, then along the right-hand shell to the stockless bower.
+            {{15.7f,9.5f,-14.3f},{.6f,9.6f,1.9f}},
+            {{13.3f,9.2f,-10.9f},{1.2f,8.83f,2.8f}},
+            {{11.4f,8.9f,-6.55f},{2.2f,8.55f,2.7f}},
+            {{9.45f,8.5f,-2.15f},{2.67f,8.44f,2.7f}},
+            {{8.3f,8.4f,1.9f},{2.48f,8.39f,2.8f}}
+        },
+        { // Sweep past the stem and rise above the rail.
+            {{6.12f,9.92f,-13.65f},{.5f,10.18f,-2.8f}},
+            {{4.25f,11.57f,-12.1f},{.2f,10.86f,-3.8f}},
+            {{1.8f,13.62f,-10.63f},{.2f,11.47f,-1.1f}},
+            {{-1.75f,15.44f,-8.78f},{.36f,11.91f,4.9f}},
+            {{-4.9f,16.1f,-5.47f},{.41f,11.84f,8.47f}}
+        },
+        { // Follow the starboard chain just clear of the crane and the brakes.
+            {{1.25f,15.53f,-4.7f},{.42f,11.72f,2.65f}},
+            {{1.73f,14.34f,-1.78f},{.95f,12.11f,4.95f}},
+            {{2.62f,13.56f,1.87f},{1.69f,12.29f,8.45f}},
+            {{3.74f,14.06f,4.25f},{.69f,12.33f,10.8f}},
+            {{3.38f,13.49f,5.99f},{1.45f,12.19f,9.8f}}
+        }
+    };
+    const auto& k=shots[shot>=1 && shot<=kSurveyShots ? shot-1 : 0];
+    float t=4.f*(.82f*clampf(u,0,1)+.18f*smoothstep01(u));
+    int i=t>=4.f?3:static_cast<int>(t);
+    t-=i;
+    const Key &a=k[i>0?i-1:0], &b=k[i], &c=k[i+1], &d=k[i<3?i+2:4];
+    return makeView("survey",catmullRom(a.from,b.from,c.from,d.from,t),
+                    catmullRom(a.aim,b.aim,c.aim,d.aim,t),kLampsOut);
+}
+
+
+// Fly down from port, skim across the cable shadow and approach
+// the open firebox obliquely. Aim points are interpolated in world space,
+// avoiding any 0/360 degree wrap on the cross-over.
+ViewPose fractureTourPose(float u) {
+    struct Key { glm::vec3 eye, aim; };
+    static const Key k[] = {
+        {{-9.28f,11.52f,161.48f},{-2.12f,8.24f,144.42f}},
+        {{-7.17f,10.01f,158.64f},{-1.89f,7.58f,144.60f}},
+        {{-5.05f, 8.55f,155.85f},{-1.17f,6.96f,144.93f}},
+        {{-3.26f, 7.44f,153.28f},{ -.50f,6.18f,145.26f}},
+        {{-1.22f, 6.61f,150.92f},{ -.40f,5.88f,145.43f}},
+        {{  .58f, 5.94f,149.28f},{ -.71f,5.54f,145.48f}},
+        {{ 1.26f, 5.53f,148.47f},{-1.08f,5.43f,145.43f}},
+    };
+    u=clampf(u,0.f,1.f);
+    float t=6.f*(.80f*u+.20f*smoothstep01(u));
+    const int i=std::min(static_cast<int>(t),5);
+    t-=i;
+    const auto &a=k[std::max(i-1,0)], &b=k[i], &c=k[i+1], &d=k[std::min(i+2,6)];
+    return makeView("fracture",catmullRom(a.eye,b.eye,c.eye,d.eye,t),
+                    catmullRom(a.aim,b.aim,c.aim,d.aim,t),kLampsOut);
+}
+
+
+// One continuous ROV pass, over the damaged promenade and across the
+// threshold into B-64. World-space aim points avoid yaw discontinuities.
+ViewPose promenadeTourPose(float u) {
+    struct Key { glm::vec3 eye,aim; };
+    static const Key k[] = {
+        {{21.25f,16.64f,74.1f}, {12.25f,17.16f,78.85f}},
+        {{18.53f,17.22f,78.2f}, {12.25f,17.55f,81.97f}},
+        {{16.86f,17.72f,82.0f}, {12.15f,17.63f,86.38f}},
+        {{16.33f,17.64f,86.7f}, {12.11f,17.26f,92.26f}},
+        {{16.59f,17.05f,92.1f}, {12.02f,16.66f,98.21f}},
+        {{17.38f,16.61f,97.3f}, {12.12f,16.44f,103.42f}},
+        {{18.53f,16.22f,102.6f},{12.36f,15.84f,110.56f}},
+        {{19.15f,16.06f,107.9f},{12.20f,15.69f,114.90f}},
+        {{17.83f,15.97f,112.4f},{11.42f,15.61f,115.28f}},
+        {{15.41f,15.84f,114.85f},{9.55f,15.47f,115.28f}},
+        {{12.30f,15.73f,115.37f},{7.32f,15.28f,115.72f}},
+        {{9.89f,15.59f,114.57f},{7.41f,15.29f,115.53f}},
+        {{8.42f,15.73f,114.78f},{7.29f,15.45f,114.87f}}
+    };
+    constexpr int last=int(sizeof(k)/sizeof(k[0]))-1;
+    u=clampf(u,0.f,1.f);
+    const float scaled=last*(.78f*u+.22f*smoothstep01(u));
+    const int i=std::min(int(scaled),last-1);
+    const float t=scaled-i;
+    const auto &a=k[std::max(0,i-1)], &b=k[i], &c=k[i+1], &d=k[std::min(i+2,last)];
+    return makeView("starboard promenade",catmullRom(a.eye,b.eye,c.eye,d.eye,t),
+                    catmullRom(a.aim,b.aim,c.aim,d.aim,t),kLampsOut);
+}
+
+// Follow a torn section from the seabed to the open promenade and
+// then cross the crushed edge of the boat deck. No intermediate cuts.
+ViewPose riftTourPose(float u) {
+    struct Key { glm::vec3 eye,aim; };
+    static const Key k[]={
+        {{30.320f,3.210f,122.850f},{25.720f,1.870f,127.570f}},
+        {{29.180f,3.580f,124.580f},{24.570f,2.310f,128.320f}},
+        {{28.210f,4.050f,126.470f},{21.970f,3.060f,130.730f}},
+        {{27.950f,4.670f,128.550f},{20.430f,3.460f,131.650f}},
+        {{26.760f,5.140f,130.420f},{19.570f,3.620f,131.340f}},
+        {{25.030f,5.730f,132.070f},{18.770f,4.330f,131.830f}},
+        {{23.290f,7.150f,133.290f},{16.310f,6.030f,130.840f}},
+        {{22.200f,9.030f,133.620f},{13.690f,8.510f,129.830f}},
+        {{21.620f,11.270f,132.990f},{13.120f,12.310f,129.360f}},
+        {{21.410f,13.380f,131.660f},{12.640f,15.280f,129.850f}},
+        {{20.420f,15.090f,130.010f},{12.200f,15.990f,130.670f}},
+        {{18.610f,16.550f,128.990f},{11.640f,15.890f,131.710f}},
+        {{16.560f,18.330f,127.780f},{11.030f,16.610f,130.690f}},
+        {{14.530f,20.580f,127.260f},{8.950f,17.900f,128.680f}},
+        {{12.600f,22.630f,127.030f},{6.950f,20.420f,126.160f}},
+        {{10.840f,24.330f,126.820f},{4.230f,21.830f,123.030f}},
+        {{9.090f,25.420f,126.210f},{0.960f,22.100f,121.050f}},
+        {{7.360f,25.870f,125.160f},{-0.730f,21.990f,119.920f}},
+        {{6.130f,25.950f,123.980f},{-1.240f,21.920f,119.370f}},
+        {{5.350f,25.880f,123.320f},{-1.170f,21.810f,119.440f}}
+    };
+    constexpr int last=int(sizeof(k)/sizeof(k[0]))-1;
+    u=clampf(u,0.f,1.f);
+    const float scaled=last*(.86f*u+.14f*smoothstep01(u));
+    const int i=std::min(int(scaled),last-1);
+    const float t=scaled-i;
+    const auto &a=k[std::max(0,i-1)], &b=k[i], &c=k[i+1], &d=k[std::min(i+2,last)];
+    return makeView("fallen gallery",catmullRom(a.eye,b.eye,c.eye,d.eye,t),
+                    catmullRom(a.aim,b.aim,c.aim,d.aim,t),kLampsOut);
+}
+
+ViewPose relicTourPose(float u) {
+    // Interpolate physical targets rather than wrapped headings. Knot spacing
+    // contracts inside the stateroom for a slow, close look at the key.
+    struct Key { glm::vec3 eye, aim; };
+    static const Key k[]={
+        {{18.970f,13.760f,135.340f},{11.910f,15.660f,130.550f}},
+        {{17.600f,14.430f,134.120f},{11.310f,15.970f,130.230f}},
+        {{16.330f,15.220f,132.670f},{11.240f,15.900f,130.090f}},
+        {{15.430f,15.790f,131.170f},{11.360f,15.760f,129.790f}},
+        {{14.920f,16.240f,129.780f},{11.830f,15.740f,128.880f}},
+        {{14.870f,16.310f,128.320f},{12.140f,15.760f,127.690f}},
+        {{14.920f,15.850f,126.900f},{12.200f,15.230f,126.010f}},
+        {{15.230f,15.270f,125.380f},{12.250f,14.870f,123.720f}},
+        {{15.870f,14.890f,123.510f},{12.360f,14.840f,120.990f}},
+        {{16.780f,14.850f,121.500f},{12.470f,15.060f,117.850f}},
+        {{17.240f,15.060f,119.330f},{12.150f,15.280f,115.630f}},
+        {{16.980f,15.400f,117.470f},{11.620f,15.460f,115.170f}},
+        {{15.940f,15.640f,116.170f},{10.570f,15.510f,115.120f}},
+        {{14.600f,15.750f,115.530f},{9.060f,15.500f,115.270f}},
+        {{13.310f,15.750f,115.340f},{8.310f,15.430f,115.580f}},
+        {{12.090f,15.730f,115.240f},{7.490f,15.390f,115.970f}},
+        {{11.210f,15.690f,115.030f},{7.450f,15.370f,116.220f}},
+        {{10.480f,15.580f,114.640f},{7.510f,15.220f,116.010f}},
+        {{9.880f,15.540f,114.350f},{7.410f,15.190f,115.450f}},
+        {{9.500f,15.750f,114.330f},{7.190f,15.360f,114.870f}},
+        {{9.210f,15.920f,114.460f},{7.060f,15.530f,114.470f}},
+        {{8.940f,16.040f,114.660f},{7.040f,15.430f,114.480f}},
+        {{8.670f,16.050f,114.860f},{7.190f,15.320f,114.720f}},
+        {{8.460f,15.940f,114.980f},{7.280f,15.266f,114.820f}},
+        {{8.310f,15.860f,114.980f},{7.280f,15.266f,114.820f}}
+    };
+    constexpr int last=int(sizeof(k)/sizeof(k[0]))-1;
+    u=clampf(u,0.f,1.f);
+    float scaled=last*(.77f*u+.23f*smoothstep01(u));
+    int i=std::min(int(scaled),last-1);
+    float t=scaled-i;
+    const auto &a=k[std::max(0,i-1)], &b=k[i], &c=k[i+1], &d=k[std::min(i+2,last)];
+    return makeView("B-64 relic",catmullRom(a.eye,b.eye,c.eye,d.eye,t),
+                    catmullRom(a.aim,b.aim,c.aim,d.aim,t),kLampsOut);
+}
+
+ViewPose cabinTourPose(int shot, float u) {
+    struct Point { glm::vec3 eye, look; };
+    static const Point path[kCabinLast-kCabinFirst+1][5] = {
+        { // Descend alongside the cargo ladder, ending on the radiator.
+            {{0.350f,5.800f,42.100f},{0.220f,-1.320f,47.150f}},
+            {{0.670f,4.340f,42.160f},{0.100f,-1.080f,47.400f}},
+            {{1.130f,2.200f,42.650f},{0.090f,-0.860f,47.720f}},
+            {{1.530f,0.790f,43.650f},{0.300f,-0.780f,48.300f}},
+            {{2.100f,0.270f,44.920f},{0.250f,-0.770f,48.110f}}
+        },
+        { // Drift down the starboard side of the well and approach the damaged dial.
+            {{2.68f,20.96f,85.10f},{-.21f,19.29f,80.06f}},
+            {{2.85f,20.11f,84.52f},{-.33f,19.28f,80.19f}},
+            {{2.72f,19.52f,83.74f},{-.26f,19.34f,80.16f}},
+            {{2.26f,19.81f,82.67f},{ .32f,19.87f,79.72f}},
+            {{1.60f,20.23f,81.47f},{ .64f,20.18f,79.42f}}
+        },
+        { // Inspect the furnace doors from the aft firing bay.
+            {{0.140f,9.910f,121.680f},{2.420f,9.220f,119.080f}},
+            {{1.190f,9.540f,121.960f},{2.660f,9.160f,119.080f}},
+            {{2.350f,9.180f,122.040f},{2.620f,9.140f,119.080f}},
+            {{3.290f,8.980f,121.660f},{2.610f,9.150f,119.080f}},
+            {{3.420f,9.130f,121.080f},{2.510f,9.060f,119.080f}}
+        },
+        { // Sweep from the wireless panel to the induction coil.
+            {{0.050f,22.350f,131.140f},{1.750f,22.330f,134.150f}},
+            {{0.680f,22.420f,131.550f},{1.810f,22.340f,134.150f}},
+            {{1.620f,22.430f,131.970f},{1.820f,22.320f,134.280f}},
+            {{2.320f,22.470f,132.310f},{1.740f,22.300f,134.320f}},
+            {{2.940f,22.550f,132.690f},{1.710f,22.340f,134.340f}}
+        },
+        { // From the side breach, across the brass bed to the key tray.
+            {{12.25f,15.826f,115.484f},{7.30f,15.250f,115.884f}},
+            {{11.08f,15.676f,114.851f},{7.68f,15.232f,116.111f}},
+            {{9.89f,15.594f,114.534f},{7.41f,15.294f,115.565f}},
+            {{8.89f,15.814f,114.763f},{7.06f,15.554f,114.862f}},
+            {{7.992f,15.665f,114.982f},{7.28f,15.290f,114.801f}}
+        }
+    };
+    const auto& k=path[isCabinShot(shot) ? shot-kCabinFirst : 0];
+    u=clampf(u,0.f,1.f);
+    float t=4.f*(.73f*u+.27f*smoothstep01(u));
+    int i=t>=4.f ? 3 : static_cast<int>(t);
+    t-=i;
+    const Point &a=k[i>0?i-1:0], &b=k[i], &c=k[i+1], &d=k[i<3?i+2:4];
+    return makeView("cabin",catmullRom(a.eye,b.eye,c.eye,d.eye,t),
+                    catmullRom(a.look,b.look,c.look,d.look,t),kLampsOut);
 }

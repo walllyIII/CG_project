@@ -50,7 +50,8 @@ float rampf(float target, float current, float rate, float dt) {
 }
 
 bool isSedimentHit(const glm::vec3& point, const glm::vec3& normal) {
-    if (normal.y < 0.55f) return false;
+    float floor;
+    if (normal.y < 0.55f || collision::roomFloorAt(point,floor)) return false;
     return point.y <= deformation::heightAt(point.x, point.z) + 0.55f;
 }
 
@@ -66,7 +67,9 @@ bool artifactNearRay(const glm::vec3& origin, const glm::vec3& dir, float maxDis
         const glm::vec3 d = a.position - origin;
         const float t = glm::dot(d, dir);
         if (t < 0.2f || t > maxDist) continue;
-        if (glm::length(d - dir * t) > 0.85f) continue;
+        if (glm::length(d - dir * t) > std::min(.75f,a.radius)) continue;
+        const float distance=glm::length(d);
+        if (collision::raycast(origin,d/distance,distance-.08f,nullptr)>0.f) continue;
         if (t < bestT) { bestT = t; best = &a; }
     }
     if (!best) return false;
@@ -91,24 +94,34 @@ void carveAndBlow(const glm::vec3& origin, const glm::vec3& point, const glm::ve
     g.lastSiltBurst = silt + 3;
 }
 
-void revealCheck(float dt) {
+void revealCheck(float dt,bool directHit=false) {
     if (!g.haveTarget || g.flow <= 0.05f) return;
     for (Artifact& a : g.artifacts) {
         if (a.revealed) continue;
-        const glm::vec2 d(a.position.x - g.target.x, a.position.z - g.target.z);
+        const glm::vec3 d=a.position-g.target;
+        // Interior deposits have no deformable terrain. They require a
+        // direct, visibility-tested jet hit on this particular item.
+        float floor=0.f;
+        const bool interior=collision::roomFloorAt(a.position,floor);
+        if(interior && (!directHit || glm::dot(d,d)>1.e-8f))continue;
+        // A cloud in the same XZ column on another deck reveals nothing.
+        if(std::abs(d.y)>.43f)continue;
         if (glm::dot(d, d) > a.radius * a.radius) continue;
         // Primary rule: enough sediment has been carved away. Fallback: holding the jet on
         // the item's footprint for kExposeSeconds also uncovers it (needed for items buried
         // in the static interior sediment sheets, which do not displace with the field).
         a.exposure += dt;
-        const bool carved = deformation::sample(a.position.x, a.position.z) + 1.0e-4f >= a.revealDepth;
+        const bool carved=!interior &&
+            deformation::sample(a.position.x,a.position.z)+1e-4f>=a.revealDepth;
         if (!carved && a.exposure < kExposeSeconds) continue;
         a.revealed = true;
         g.revealedEvents.push_back(a.position);
         g.revealedNames.push_back(a.name);
         ++g.pendingEvent;
-        particles::spawnSilt(a.position + glm::vec3(0.0f, 0.10f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), 0.5f, 0.9f, 8,
-                             g.seed + 101u);
+        if (collision::roomFloorAt(a.position,floor))
+            particles::spawnDust(a.position,glm::vec3(.4f,.7f,0),.22f,6,g.seed+101u);
+        else
+            particles::spawnSilt(a.position+glm::vec3(0,.10f,0),glm::vec3(0,1,0),.5f,.9f,8,g.seed+101u);
         particles::spawnBubble(a.position, glm::vec3(0.0f, 0.3f, 0.0f), 0.02f, 3, g.seed + 202u);
         logger::info("silt_blow: artifact exposed -> '%s'", a.name);
     }
@@ -144,6 +157,11 @@ void registerArtifact(const char* name, const glm::vec3& position, float radius,
     g.artifacts.push_back(a);
 }
 
+float clearing(const std::string& name) {
+    for(const auto& item:g.artifacts)if(name==item.name)
+        return item.revealed?1.f:glm::clamp(item.exposure/kExposeSeconds,0.f,.995f);
+    return 1.f;
+}
 int artifactCount() { return (int)g.artifacts.size(); }
 const Artifact* artifacts() { return g.artifacts.data(); }
 int revealedArtifactCount() {
@@ -174,17 +192,23 @@ bool jetImpact(const glm::vec3& origin, const glm::vec3& dirIn) {
 
     glm::vec3 n(0.0f, 1.0f, 0.0f);
     const float hit = collision::raycast(origin, dir, 4.0f, &n);
-    if (hit <= 0.0f) {
-        glm::vec3 artifactPoint(0.0f);
-        if (artifactNearRay(origin, dir, 4.0f, artifactPoint)) {
+    glm::vec3 artifactPoint(0.0f);
+    // Resolve the near target first even if the stream would hit the desk
+    // or floor behind it. artifactNearRay rejects occluded targets.
+    if (artifactNearRay(origin,dir,4.f,artifactPoint)) {
             g.haveTarget = true;
             g.target = artifactPoint;
             g.normal = glm::vec3(0.0f, 1.0f, 0.0f);
-            particles::spawnDust(artifactPoint, glm::vec3(0.0f, 1.0f, 0.0f), 0.45f, 3, g.seed);
+            // Thin accretion on a dial dislodges as small flakes. Reserving
+            // the long-lived plume for bottom sediment keeps the lock visible.
+            particles::spawnDust(artifactPoint,glm::vec3(-.59f,.86f,.06f),.21f,3,g.seed);
             particles::spawnJetStream(origin, artifactPoint, 2, g.seed + 9u);
-            revealCheck(kToolInterval);
+            particles::spawnDust(g.target,glm::vec3(.72f,.31f,0),.37f,2,g.seed+97u);
+            particles::spawnBubble(g.target,glm::vec3(0,.12f,0)-dir*.05f,.012f,1,g.seed+39u);
+            revealCheck(kToolInterval,true);
             return true;
-        }
+    }
+    if(hit<=0.f) {
         particles::spawnJetStream(origin, origin + dir * 3.0f, 2, g.seed);
         return false;
     }
@@ -228,7 +252,15 @@ void update(float dt, const Inputs& in) {
     if (g.flow > 0.05f) {
         glm::vec3 n(0.0f, 1.0f, 0.0f);
         const float hit = collision::raycast(in.cameraPos, forward, kJetRange, &n);
-        if (hit > 0.0f && hit <= kJetRange) {
+        glm::vec3 nearest(0);
+        if(artifactNearRay(in.cameraPos,forward,kJetRange,nearest)) {
+            g.haveTarget=true;
+            g.target=nearest;
+            g.normal=glm::vec3(0,1,0);
+            particles::spawnDust(nearest,up,.38f,3,g.seed);
+            particles::spawnJetStream(in.cameraPos+forward*kHeadOffset,nearest,2,g.seed+6u);
+            revealCheck(dt,true);
+        } else if (hit > 0.0f && hit <= kJetRange) {
             g.haveTarget = true;
             g.target = in.cameraPos + forward * hit;
             g.normal = n;
@@ -258,17 +290,7 @@ void update(float dt, const Inputs& in) {
         } else {
             g.digDepth = 0.0f;
             const glm::vec3 nozzle = in.cameraPos + forward * kHeadOffset - up * 0.18f;
-            glm::vec3 artifactPoint(0.0f);
-            if (artifactNearRay(in.cameraPos, forward, kJetRange, artifactPoint)) {
-                g.haveTarget = true;
-                g.target = artifactPoint;
-                g.normal = glm::vec3(0.0f, 1.0f, 0.0f);
-                particles::spawnDust(artifactPoint, up, 0.45f, 3, g.seed + 5u);
-                particles::spawnJetStream(nozzle, artifactPoint, 2, g.seed + 6u);
-                revealCheck(dt);
-            } else {
-                particles::spawnJetStream(nozzle, nozzle + forward * 2.4f, 2, g.seed + 4u);
-            }
+            particles::spawnJetStream(nozzle,nozzle+forward*2.4f,2,g.seed+4u);
         }
     } else {
         g.digDepth = 0.0f;

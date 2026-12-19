@@ -1,6 +1,7 @@
 #pragma once
 #include <GLFW/glfw3.h>
 #include <array>
+#include <vector>
 
 // Keyboard/mouse state. Single global instance wired to GLFW callbacks by App.
 // The callbacks are installed BEFORE Dear ImGui's, so ImGui chains to them and both
@@ -14,6 +15,9 @@ public:
     bool down(int key) const { return m_down[key] != 0; }
     bool pressed(int key) const { return m_pressed[key] != 0; }
     bool released(int key) const { return m_released[key] != 0; }
+
+    // Preserve order and repeats of separate keypresses in a single frame.
+    const std::vector<int>& presses() const { return m_presses; }
 
     bool mouseDown(int button) const { return m_mouseDown[button] != 0; }
     bool mousePressed(int button) const { return m_mousePressed[button] != 0; }
@@ -45,6 +49,7 @@ private:
     static void focusCallback(GLFWwindow*, int focused);
 
     GLFWwindow* m_window = nullptr;
+    std::vector<int> m_presses;
     std::array<unsigned char, GLFW_KEY_LAST + 1> m_down{};
     std::array<unsigned char, GLFW_KEY_LAST + 1> m_pressed{};
     std::array<unsigned char, GLFW_KEY_LAST + 1> m_released{};

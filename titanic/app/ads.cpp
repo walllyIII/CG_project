@@ -2,6 +2,7 @@
 
 #include "engine/noise.hpp"
 #include "scene/collision.hpp"
+#include "scene/ads_gear.hpp"
 #include "scene/deformation.hpp"
 
 #include <algorithm>
@@ -31,7 +32,7 @@ namespace {
 constexpr float kSeaLevelY = 3804.6f;
 
 // --- body --------------------------------------------------------------------
-constexpr float kEyeHeight = 1.72f;
+constexpr float kEyeHeight = Ads::eyeHeight();
 constexpr float kCapsuleRadius = 0.60f;
 constexpr float kCapsuleHeight = 2.10f;
 constexpr float kStepHeight = 0.35f;
@@ -77,8 +78,6 @@ constexpr float kBatteryLamps = 1.0f / 6000.0f;
 constexpr float kBatteryThrust = 1.0f / 2600.0f;
 constexpr float kLowOxygenSeconds = 8.0f * 60.0f;
 constexpr float kLowBatteryFraction = 0.20f;
-constexpr float kRescueSeconds = 10.0f;
-constexpr float kRescueRadius = 5.0f;
 
 constexpr float kHandLampReturnSeconds = 0.35f;
 constexpr float kToolInterval = 0.12f;
@@ -121,6 +120,7 @@ void applyDevOverrides(AdsState& state) {
 }  // namespace
 
 void Ads::init(const glm::vec3& position, float yawRadians, float pitchRadians) {
+    m_initialized=true;
     m_state = AdsState{};
     m_state.position = position;
     m_state.yaw = yawRadians;
@@ -165,14 +165,34 @@ void Ads::init(const glm::vec3& position, float yawRadians, float pitchRadians) 
 }
 
 void Ads::setPose(const glm::vec3& position, float yawDegrees, float pitchDegrees) {
+    if(!m_initialized) { init(position,yawDegrees*kDegToRad,pitchDegrees*kDegToRad);return; }
     AdsState keep = m_state;   // keep resources / scan state across teleports
+    const float scan=m_scanCooldown,tool=m_toolCooldown;
     init(position, yawDegrees * kDegToRad, pitchDegrees * kDegToRad);
-    m_state.oxygenSeconds = keep.oxygenSeconds > 0.0f ? keep.oxygenSeconds : kOxygenSeconds;
-    m_state.battery = keep.battery > 0.0f ? keep.battery : 1.0f;
+    m_scanCooldown=scan;
+    m_toolCooldown=tool;
+    m_state.oxygenSeconds = keep.oxygenSeconds;
+    m_state.battery = keep.battery;
+    m_state.lowOxygen=keep.lowOxygen;
+    m_state.lowBattery=keep.lowBattery;
+    m_state.rescueCountdown=keep.rescueCountdown;
+    m_state.rescueSeconds=keep.rescueSeconds;
+    m_state.rescued=keep.rescued;
+    m_state.missionFailed=keep.missionFailed;
+    m_state.scanTimer=keep.scanTimer;
     m_state.scanPulseId = keep.scanPulseId;
     m_state.lampDim = keep.lampDim;
     m_state.lampTempK = keep.lampTempK;
-    applyDevOverrides(m_state);
+}
+
+void Ads::refit() {
+    m_state.battery=1.f;
+    m_state.oxygenSeconds=kOxygenSeconds;
+    m_state.lampDim=1.f;
+    m_state.lampTempK=6500.f;
+    m_state.lowBattery=m_state.lowOxygen=false;
+    m_state.missionFailed=m_state.rescueCountdown=false;
+    m_state.rescueSeconds=0.f;
 }
 
 void Ads::levelCamera() {
@@ -193,7 +213,8 @@ glm::vec3 Ads::up() const {
 }
 
 void Ads::update(float dt, const AdsInput& input) {
-    if (!(dt > 0.0f)) return;
+    if (!(dt > 0.0f) || m_state.missionFailed) return;
+    m_state.rescued=false;
     const float frameDt = std::min(dt, 0.10f);
 
     // --- look input, applied ONCE per frame ------------------------------------
@@ -219,7 +240,7 @@ void Ads::update(float dt, const AdsInput& input) {
     // --- sub-stepped simulation (<= 1/120 s) ------------------------------------
     const int steps = std::max(1, (int)std::ceil(frameDt / (1.0f / 120.0f)));
     const float h = frameDt / (float)steps;
-    for (int i = 0; i < steps; ++i) step(h, input);
+    for (int i = 0; i < steps && !m_state.missionFailed; ++i) step(h, input);
 
     // --- guards: never let a NaN poison the camera ------------------------------
     if (!allFinite(m_state.position) || !allFinite(m_state.velocity) || !std::isfinite(m_state.yaw) ||
@@ -236,7 +257,7 @@ void Ads::update(float dt, const AdsInput& input) {
     m_state.speed = glm::length(m_state.velocity);
     m_state.oxygenSeconds = std::min(m_state.oxygenSeconds, kOxygenSeconds);
 
-    updatePresentation(frameDt, input);
+    if(!m_state.missionFailed)updatePresentation(frameDt, input);
 }
 
 void Ads::step(float dt, const AdsInput& input) {
@@ -265,7 +286,7 @@ void Ads::step(float dt, const AdsInput& input) {
                 m_holdDepthY = m_state.position.y;
             }
         } else {
-            const bool touchdown = !input.swim && above <= 0.06f && m_state.velocity.y <= 0.20f;
+            const bool touchdown = !input.swim && above <= 0.009f && m_state.velocity.y <= 0.20f;
             if (touchdown) {
                 m_state.mode = AdsMode::Walking;
                 m_state.onGround = true;
@@ -292,7 +313,10 @@ void Ads::step(float dt, const AdsInput& input) {
                           collision::groundHeight(glm::vec3(feet.x, feet.y, feet.z - e))) / (2.0f * e);
         const float slope = std::sqrt(hx * hx + hz * hz);
         glm::vec3 slideAccel(0.0f);
-        if (slope > kSlopeLimit) {
+        // A very large sample delta is the discontinuity across a hatch
+        // or deck edge, not a slope under the boots. Let the wall solver
+        // handle it instead of generating a sideways kick from the void.
+        if (slope > kSlopeLimit && slope < 1.8f) {
             const glm::vec3 uphill = glm::vec3(hx, 0.0f, hz) / slope;
             // no uphill control: keep only the downhill part of the wish
             const float up = glm::dot(wish, uphill);
@@ -319,7 +343,15 @@ void Ads::step(float dt, const AdsInput& input) {
         // Stick to the ground / climb the step, or step off an edge.
         const float newGround = collision::groundHeight(m_state.position);
         const float rise = newGround - m_state.position.y;
-        if (rise <= kStepHeight) {
+        // The cabin sill opens onto deep water. Beyond the last support,
+        // keep the current height and let the thrusters catch the suit.
+        if (rise < -.60f) {
+            m_state.mode = AdsMode::Swimming;
+            m_state.onGround = false;
+            m_state.velocity.y = std::min(m_state.velocity.y, -0.15f);
+            m_thrusterRise = 0.0f;
+            m_holdDepthY = m_state.position.y;
+        } else if (rise <= kStepHeight) {
             m_state.position.y = newGround;
             m_state.velocity.y = 0.0f;
         } else {
@@ -330,14 +362,6 @@ void Ads::step(float dt, const AdsInput& input) {
             m_state.position.y = feet.y;
             m_state.velocity.x = 0.0f;
             m_state.velocity.z = 0.0f;
-        }
-        if (m_state.position.y < newGround - 0.05f) m_state.position.y = newGround;   // safety
-        if (m_state.position.y - newGround > 0.60f) {   // walked off a ledge
-            m_state.mode = AdsMode::Swimming;
-            m_state.onGround = false;
-            m_state.velocity.y = std::min(m_state.velocity.y, -0.15f);
-            m_thrusterRise = 0.0f;
-            m_holdDepthY = m_state.position.y;
         }
     } else {
         // ======================= SWIMMING ====================================
@@ -394,7 +418,7 @@ void Ads::step(float dt, const AdsInput& input) {
     // --- life support & battery (v2 9.2) ---------------------------------------
     if (!m_infiniteResources) {
         m_state.oxygenSeconds = std::max(0.0f, m_state.oxygenSeconds - dt);
-        const float drain = kBatteryAvionics + kBatteryLamps +
+        const float drain = kBatteryAvionics + (m_workLights?kBatteryLamps:0.f) +
                             kBatteryThrust * (m_state.mode == AdsMode::Swimming ? m_thrusterFraction : 0.15f);
         m_state.battery = std::max(0.0f, m_state.battery - drain * dt);
     }
@@ -410,7 +434,7 @@ void Ads::step(float dt, const AdsInput& input) {
         m_state.lampTempK = 4200.0f + 2300.0f * t;
     }
 
-    // --- rescue countdown (state only in W2: no mission chain yet) --------------
+    // Emergency reserve. Use the same helmet-to-hook range as the collection handoff.
     if (!m_state.rescued && !m_state.missionFailed && !m_infiniteResources) {
         const bool depleted = m_state.oxygenSeconds <= 0.0f || m_state.battery <= 0.0f;
         if (depleted) {
@@ -420,10 +444,10 @@ void Ads::step(float dt, const AdsInput& input) {
             }
             m_state.rescueSeconds += dt;
             if (m_rescuePoint.y > -1.0e8f &&
-                glm::length(m_state.position - m_rescuePoint) < kRescueRadius) {
+                glm::length(camera().position - m_rescuePoint) < dockRadius) {
+                refit();
                 m_state.rescued = true;
-                m_state.rescueCountdown = false;
-            } else if (m_state.rescueSeconds >= kRescueSeconds) {
+            } else if (m_state.rescueSeconds >= reserveSeconds) {
                 m_state.missionFailed = true;
             }
         }
@@ -475,8 +499,11 @@ void Ads::updatePresentation(float dt, const AdsInput& input) {
             const Camera cam = camera();
             const glm::vec3 aim = glm::normalize(cam.forward() + cam.right() * std::tan(m_handLampYaw) +
                                                  cam.up() * std::tan(m_handLampPitch));
-            const glm::vec3 tool = cam.position - cam.right() * 0.17f - cam.up() * 0.13f + aim * 0.55f;
-            onToolImpact(tool, aim);
+            const glm::vec3 tool=glm::vec3(glm::inverse(cam.view())*glm::vec4(ads_gear::nozzle(),1.f));
+            // Keep the jet on this side of walls even at point-blank range.
+            const glm::vec3 neck=tool-cam.position;
+            if(collision::raycast(cam.position,neck,glm::length(neck),nullptr)<=0.f)
+                onToolImpact(tool,glm::normalize(cam.position+aim*1.9f-tool));
             m_toolCooldown = kToolInterval;
         }
     }

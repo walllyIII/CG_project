@@ -12,8 +12,7 @@
 //
 // Contents: 17 collapsed crate stacks, drifts of mail sacks, the wreck of a 1900s Renault,
 // a cargo ladder under the hatch, fallen hatch boards, coal, sediment and debris.
-// The pickable safe that stands in the after-starboard corner is NOT part of this mesh:
-// pickups are separate draw items owned by scene/artifacts.cpp (artifacts::pickups()). The room
+// The safe in the after-starboard corner is assembled in scene/case_props.cpp. The room
 // shell has riveted plate walls with transverse frames + stringers, deck beams, hatch side
 // girders, pillars and a torn dark niche in the forward bulkhead (sealed).
 //

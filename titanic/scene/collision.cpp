@@ -4,7 +4,10 @@
 #include "engine/noise.hpp"
 #include "scene/deformation.hpp"
 #include "scene/hull.hpp"
+#include "scene/slide.hpp"
 #include "scene/stern.hpp"
+#include "scene/break_plant.hpp"
+#include "scene/case_collision.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -148,6 +151,16 @@ inline Sd takeMax(Sd best, const Sd& candidate) {
 
 Sd hullSd(const glm::vec3& p) {
     Sd best = hullBodySd(p);
+    auto frames=slide::contact(p);
+    best=takeMax(best,Sd{frames.inside,frames.normal});
+    auto casings=deck_remains::contact(p);
+    best=takeMax(best,Sd{casings.inside,casings.normal});
+    // Analytic proxies share the barrel axes and bent walkway with the mesh.
+    // Keep even distant rays conservative as the pipe projects past z=145.
+    if (p.z>131.f && p.y<24.f) {
+        const auto plant=break_plant::contact(p);
+        best=takeMax(best,Sd{plant.inside,plant.normal});
+    }
     const float s = p.z - kZ0;
 
     // --- forecastle break bulkhead at s = 34 (the 2.4 m step down to the well deck) --
@@ -174,11 +187,14 @@ Sd hullSd(const glm::vec3& p) {
     // --- superstructure tiers, s 61..149 -----------------------------------------
     if (s > kSuperstructureS0 - 1.0f && s < kBreakS + 1.0f) {
         const float yBase = wellTop(s) - 0.03f;
-        best = takeMax(best, slabSd(p, kSuperstructureS0, kBreakS, yBase, kCDeckY, cHalf(s)));
-        best = takeMax(best, slabSd(p, kSuperstructureS0, kBreakS, kCDeckY, kBDeckY, bHalf(s)));
-        best = takeMax(best, slabSd(p, kSuperstructureS0, kBreakS, kBDeckY, kPromenadeDeckY, aHalf(s)));
-        best = takeMax(best, slabSd(p, kSuperstructureS0, kBreakS, kPromenadeDeckY,
-                                    boatDeckSurface(s, p.x), dHalf(s)));
+        const float c=rift::height(kCDeckY,p.x,p.z);
+        const float b=rift::height(kBDeckY,p.x,p.z);
+        const float a=rift::height(kPromenadeDeckY,p.x,p.z);
+        best=takeMax(best,slabSd(p,kSuperstructureS0,kBreakS,yBase,c,cHalf(s)));
+        best=takeMax(best,slabSd(p,kSuperstructureS0,kBreakS,c,b,bHalf(s)));
+        best=takeMax(best,slabSd(p,kSuperstructureS0,kBreakS,b,a,aHalf(s)));
+        best=takeMax(best,slabSd(p,kSuperstructureS0,kBreakS,a,
+                                   rift::height(boatDeckSurface(s,p.x),p.x,p.z),dHalf(s)));
         // bridge wings (thin slabs cantilevered forward of the bridge front)
         best = takeMax(best, ringSd(p, kWingS0, kWingS1, 21.02f, kWingTop, kWingInner, kWingOuter));
         // ruined wheelhouse stub
@@ -212,6 +228,7 @@ float walkTopAt(float x, float z) {
         if (ax <= dHalf(s)) top = boatDeckSurface(s, x);    // boat deck
         else if (ax <= bHalf(s)) top = kBDeckY;             // B-deck tier roof
         else if (ax <= cHalf(s)) top = kCDeckY;             // C-deck tier roof
+        top=std::max(rift::height(top,x,z),deck_remains::top(x,z));
         if (s >= kWingS0 && s <= kWingS1 && ax >= kWingInner && ax <= kWingOuter) {
             top = std::max(top, kWingTop);
         }
@@ -240,6 +257,7 @@ struct CarvedRoom {
     float halfV = 0.0f;
     float floorY = 0.0f;          // walkable room floor (world Y)
     float interiorSign = -1.0f;   // +1: the room lies along +n from the quad
+    bool side=false;
     bool hasFloor = true;         // false for a throat volume (portal at its bottom)
     bool enabled = true;
 };
@@ -257,6 +275,10 @@ bool insideAabb(const glm::vec3& lo, const glm::vec3& hi, const glm::vec3& p) {
 
 bool inPortalPrism(const CarvedRoom& r, const glm::vec3& p) {
     const glm::vec3 d = p - r.quad;
+    if(r.side) {
+        return std::fabs(glm::dot(d,r.u))<=r.halfU && std::fabs(glm::dot(d,r.v))<=r.halfV &&
+               std::fabs(glm::dot(d,r.n))<=1.05f;
+    }
     return std::fabs(glm::dot(d, r.u)) <= r.halfU && std::fabs(glm::dot(d, r.v)) <= r.halfV &&
            std::fabs(glm::dot(d, r.n)) <= kPortalHalfDepth;
 }
@@ -277,6 +299,7 @@ float carvedFloorAt(const glm::vec3& feet) {
     for (const CarvedRoom& r : g_carved) {
         if (!r.enabled || !r.hasFloor) continue;
         if (inPortalPrism(r, feet)) return r.floorY;
+        if(r.side && insideAabb(r.lo,r.hi,feet))return r.floorY;
         if (!insideAabb(r.lo, r.hi, feet)) continue;
         if (glm::dot(feet - r.quad, r.n) * r.interiorSign > kRoomEntryDepth) return r.floorY;
     }
@@ -412,6 +435,11 @@ void selfTest() {
     logger::info("[collision] self-test done: %d passed, %d failed", passed, failed);
 }
 
+float sedimentAt(float x,float z) {
+    const float raw=deformation::heightAt(x,z);
+    return std::max(raw,break_plant::siltTop(x,z,raw-.23f));
+}
+
 void debugOnce() {
     if (g_checked) return;
     g_checked = true;
@@ -426,7 +454,7 @@ void debugOnce() {
 // public API
 // ===========================================================================
 float groundHeight(float x, float z) {
-    const float sediment = deformation::heightAt(x, z);
+    const float sediment = sedimentAt(x,z);
     float wreck = walkTopAt(x, z);
     if (sternCollisionEnabled()) {
         const float sternTop = stern::solidTop(x, z);
@@ -446,13 +474,17 @@ bool resolveCapsule(glm::vec3& position, glm::vec3& velocity, float radius, floa
     // --- 1) keep the feet on top of the sediment (deformation included) ------------
     // Skipped inside a carved room: the sediment surface is outside the hull there.
     if (!pointCarved(position)) {
-        const float sediment = deformation::heightAt(position.x, position.z);
+        const float sediment = sedimentAt(position.x, position.z);
         if (position.y < sediment) {
             position.y = sediment;
             if (velocity.y < 0.0f) velocity.y = 0.0f;
             pushed = true;
         }
     }
+
+    // Keep the capsule on the cabin side of a wall before evaluating the
+    // hull's enclosing solid. Furniture uses the same axes as the meshes.
+    if(!g_carved.empty() && manifest::resolveFixtures(position,velocity,r,h))pushed=true;
 
     // --- 2) push the capsule out of the wreck, preserving tangential velocity ------
     constexpr int kSamples = 3;
@@ -551,7 +583,7 @@ bool resolveCapsule(glm::vec3& position, glm::vec3& velocity, float radius, floa
 
     // --- 4) final sediment clamp (the push-out may have moved us sideways) ---------
     if (!pointCarved(position)) {
-        const float sediment = deformation::heightAt(position.x, position.z);
+        const float sediment = sedimentAt(position.x, position.z);
         if (position.y < sediment) {
             position.y = sediment;
             if (velocity.y < 0.0f) velocity.y = 0.0f;
@@ -559,6 +591,11 @@ bool resolveCapsule(glm::vec3& position, glm::vec3& velocity, float radius, floa
         }
     }
     return pushed;
+}
+
+bool roomFloorAt(const glm::vec3& p,float& floor) {
+    floor=carvedFloorAt(p);
+    return floor>-1.0e8f;
 }
 
 bool insideHull(const glm::vec3& point) {
@@ -578,6 +615,25 @@ float raycast(const glm::vec3& origin, const glm::vec3& dir, float maxDist, glm:
     if (len < 1e-6f) return 0.0f;
     const glm::vec3 d = dir / len;
 
+    // Short interaction rays stay in their actual interior. A ray cannot
+    // pass from one carved room into steel, or across a deck unnoticed.
+    float tRoom=0.f;
+    glm::vec3 nRoom(0,1,0);
+    if(!g_carved.empty()) {
+        tRoom=manifest::furnitureRay(origin,d,maxDist,nRoom);
+        if(pointCarved(origin)) {
+            for(float t=0.f;;t=std::min(t+.049f,maxDist)) {
+                const glm::vec3 p=origin+d*t;
+                float floor;
+                if ((roomFloorAt(p,floor) && p.y<floor) ||
+                    (!pointCarved(p) && hullSd(p).d>0.f)) {
+                    if(!tRoom || t<tRoom){tRoom=std::max(.0001f,t);nRoom=-d;}
+                    break;
+                }
+                if(t>=maxDist || (tRoom>0 && t>=tRoom))break;
+            }
+        }
+    }
     // --- hull: sphere-trace the union signed distance -----------------------------
     // From inside a carved W3 room the hull solid is open space (the room shell is not
     // collidable yet), so only the stern and the sediment can be hit.
@@ -587,6 +643,11 @@ float raycast(const glm::vec3& origin, const glm::vec3& dir, float maxDist, glm:
         float t = 0.0f;
         for (int i = 0; i < 192; ++i) {
             const glm::vec3 p = origin + d * t;
+            if(pointCarved(p)) {
+                t+=.055f;
+                if(t>maxDist)break;
+                continue;
+            }
             const Sd sd = hullSd(p);
             if (sd.d > -2e-3f) {          // touching / inside: that is the hit
                 tHull = t;
@@ -624,21 +685,26 @@ float raycast(const glm::vec3& origin, const glm::vec3& dir, float maxDist, glm:
         float t = 0.0f;
         for (int i = 0; i < 512; ++i) {
             const glm::vec3 p = origin + d * t;
-            const float gap = p.y - deformation::heightAt(p.x, p.z);
+            if(pointCarved(p)) {
+                prev=t;t+=.12f;
+                if(t>maxDist)break;
+                continue;
+            }
+            const float gap = p.y - sedimentAt(p.x, p.z);
             if (gap <= 0.0f) {
                 float lo = prev, hi = t;
                 for (int b = 0; b < 14; ++b) {
                     const float mid = 0.5f * (lo + hi);
                     const glm::vec3 q = origin + d * mid;
-                    if (q.y - deformation::heightAt(q.x, q.z) <= 0.0f) hi = mid; else lo = mid;
+                    if (q.y - sedimentAt(q.x, q.z) <= 0.0f) hi = mid; else lo = mid;
                 }
                 tGround = hi;
                 const glm::vec3 q = origin + d * tGround;
                 const float e = 0.25f;
-                const float hl = deformation::heightAt(q.x - e, q.z);
-                const float hr = deformation::heightAt(q.x + e, q.z);
-                const float hd = deformation::heightAt(q.x, q.z - e);
-                const float hu = deformation::heightAt(q.x, q.z + e);
+                const float hl = sedimentAt(q.x - e, q.z);
+                const float hr = sedimentAt(q.x + e, q.z);
+                const float hd = sedimentAt(q.x, q.z - e);
+                const float hu = sedimentAt(q.x, q.z + e);
                 nGround = glm::normalize(glm::vec3(hl - hr, 2.0f * e, hd - hu));
                 break;
             }
@@ -656,6 +722,7 @@ float raycast(const glm::vec3& origin, const glm::vec3& dir, float maxDist, glm:
             nHit = n;
         }
     };
+    consider(tRoom,nRoom);
     consider(tHull, nHull);
     consider(tStern, nStern);
     consider(tGround, nGround);
@@ -696,14 +763,21 @@ void addCarvedRoom(const glm::vec3& boundsMin, const glm::vec3& boundsMax, const
             r.interiorSign = glm::dot(roomCentre - r.quad, r.n) >= 0.0f ? 1.0f : -1.0f;
             // a real room hangs below its entrance (portal near the AABB top); a throat
             // volume sits above its quad and must not act as a floor when descending it
-            r.hasFloor = roomCentre.y < r.quad.y - 0.30f;
+            r.side=std::abs(r.n.y)<.20f;
+            r.hasFloor = r.side || roomCentre.y < r.quad.y - 0.30f;
+            if(r.side) {
+                // A side entry is a horizontal passage, not a shaft.
+                // Leave headroom for the capsule near the uneven sill.
+                r.halfU=.5f*lenU+.03f;
+                r.halfV=.5f*lenV+.173f;
+            }
         }
     }
     (void)c2;
     g_carved.push_back(r);
 }
 
-void clearCarvedRooms() { g_carved.clear(); }
+void clearCarvedRooms() { g_carved.clear(); manifest::setDoorContact(0.f); }
 
 float groundHeight(const glm::vec3& feet) {
     const float room = carvedFloorAt(feet);

@@ -10,7 +10,7 @@
 // W3 interior room 3 - the boiler room under funnel No.2 (v2 M4 / section 8).
 //
 // The space is a sealed steel box inside the forward superstructure:
-//     s 86..116 (world z 80..110), x -5..+5, floor y = 6, ceiling y = 18.98
+//     s 98.7..128.7 (world z 92.7..122.7), x -5..+5, floor y = 6, ceiling y = 18.98
 // The boat-deck funnel ellipse (7.4 x 4.9 m at s = 101) is the only opening. It is
 // approximated in the ceiling by a 5.4 x 3.3 m rectangular throat that flares up to just
 // inside the real funnel ellipse, so the boatdeck skirt drops into it cleanly.
@@ -164,12 +164,15 @@ void addLadder(MeshData& m, const glm::vec3& foot, const glm::vec3& top, float w
 
 // Steam pipe with a couple of flanges.
 void addPipe(MeshData& m, const std::vector<glm::vec3>& path, float radius, float wear, bool flanges) {
-    tubeR(m, path, radius, 9, wear, false, false);
+    const float previous=m.kind;
+    m.kind=surface_kind::kShackle;
+    tubeR(m, path, radius, 12, wear, false, false);
     if (flanges) {
         for (size_t i = 1; i + 1 < path.size(); i += 2) {
             addFlange(m, path[i], path[i + 1] - path[i - 1], radius * 1.7f, wear);
         }
     }
+    m.kind=previous;
 }
 
 void addCoalHeap(MeshData& m, const glm::vec3& centre, const glm::vec3& radii, uint32_t seed) {
@@ -208,11 +211,14 @@ void addValveWheel(MeshData& m, const glm::vec3& centre, const glm::vec3& axis, 
     const glm::vec3 hint = std::abs(a.y) < 0.9f ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(1.0f, 0.0f, 0.0f);
     f.x = glm::normalize(glm::cross(hint, a));
     f.y = glm::cross(a, f.x);
-    geo::ring(m, f, radius, radius, 0.028f, 14, 4, wear);
+    const float previous=m.kind;
+    m.kind=surface_kind::kSteel;
+    geo::ring(m, f, radius, radius, 0.031f, 22, 6, wear);
     for (int i = 0; i < 4; ++i) {
         const float ang = geo::kTwoPi * (float)i / 4.0f;
         tubeR(m, {f.o, f.o + (f.x * std::cos(ang) + f.y * std::sin(ang)) * radius}, 0.018f, 4, wear, false, false);
     }
+    m.kind=previous;
 }
 
 void addGauge(MeshData& m, const glm::vec3& centre, const glm::vec3& normal, float wear) {
@@ -222,11 +228,47 @@ void addGauge(MeshData& m, const glm::vec3& centre, const glm::vec3& normal, flo
     const glm::vec3 hint = std::abs(normal.y) < 0.9f ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(1.0f, 0.0f, 0.0f);
     f.x = glm::normalize(glm::cross(hint, normal));
     f.y = glm::cross(normal, f.x);
-    geo::ring(m, f, 0.16f, 0.16f, 0.030f, 12, 4, wear);
-    m.kind = surface_kind::kVoid;
-    discFacing(m, centre + normal * 0.01f, normal, 0.13f, 12, 0.1f);
-    m.kind = surface_kind::kSteel;
-    geo::box(m, f, glm::vec3(0.0f, 0.06f, 0.02f), glm::vec3(0.010f, 0.11f, 0.006f), wear + 0.2f);
+    using namespace surface_kind;
+    using Vec=glm::vec3;
+    const bool aged=normal.z<0.f && centre.x< -2.f;
+    // The cup sits on its mounting spigot. Use actual depth for the raised
+    // rim, a chipped enamel sector, the stops, pointer and a bent pipe.
+    m.kind=kShackle;
+    auto at=[&](float a,float r,float h) {
+        return f.point({r*std::cos(a),r*std::sin(a),h});
+    };
+    geo::cylinder(m,centre-normal*.085f,centre-normal*.024f,.069f,.05f,8,wear);
+    geo::cylinder(m,centre-normal*.046f,centre+normal*.012f,.171f,.169f,24,wear);
+    m.kind=kBronze;
+    geo::ring(m,f,.162f,.162f,.025f,26,6,wear);
+    m.kind=kVoid;
+    discFacing(m,centre+normal*.013f,normal,.151f,24,.15f);
+    m.kind=kEnamel;
+    for(int k=0;k<30;++k) {
+        auto chip=[&](int i){return (i==23||i==21)?.117f:(i==22?.099f:.146f);};
+        if(aged && k>5 && k<10)continue;
+        auto point=[&](Vec pos){return geo::vertex(pos,normal,{pos.x,pos.y},.83f);};
+        geo::triFacing(m,point(centre+normal*.014f),
+                        point(at(geo::kTwoPi*k/30,chip(k),.014f)),
+                        point(at(geo::kTwoPi*(k+1)/30,chip(k+1),.014f)),normal);
+    }
+    m.kind=kVoid;
+    for(int i=0;i<=30;++i) {
+        if(aged && i>11 && i<19)continue;
+        float a=3.916f-.157f*i;
+        geo::cylinder(m,at(a,(i%5)?.115f:.092f,.016f),at(a,.13f,.016f),
+                      (i%5)?.0017f:.0038f,.0027f,4,.18f);
+    }
+    m.kind=kShackle;
+    float a=aged?.06f:3.64f+.13f*std::sin(centre.x*8.6f);
+    geo::cylinder(m,at(a,-.034f,.021f),at(a,.123f,.021f),.009f,.0029f,5,.52f);
+    m.kind=kBrass;
+    geo::cylinder(m,centre+normal*.014f,centre+normal*.035f,.019f,.011f,6,.72f);
+    m.kind=kBronze;
+    geo::tube(m,{f.point({0,-.151f,-.019f}),f.point({0,-.24f,-.019f}),
+                f.point({.037f,-.29f,-.023f}),f.point({.118f,-.31f,-.031f}),
+                f.point({.145f,-.307f,-.12f})},.015f,7,.61f);
+    m.kind=kSteel;
 }
 
 void addCageLamp(MeshData& m, const glm::vec3& ceilingPoint, float drop, float wear) {
@@ -253,63 +295,186 @@ void addCageLamp(MeshData& m, const glm::vec3& ceilingPoint, float drop, float w
 // ---------------------------------------------------------------------------
 // boiler + furnace end
 // ---------------------------------------------------------------------------
-void addFurnaceDoor(MeshData& m, const glm::vec3& centre, bool open, float wear, uint32_t seed) {
-    geo::Rng rng(seed);
-    const glm::vec3 n(0.0f, 0.0f, 1.0f);
-    const float rx = 0.52f, ry = 0.62f;
 
-    // dark furnace mouth (a black disc just in front of the tube plate, which is solid)
-    m.kind = surface_kind::kVoid;
-    discFacing(m, centre + n * 0.030f, n, 0.50f, 16, 0.2f);
-    m.kind = surface_kind::kSteel;
-    // grate bars + a little coal standing out against the black
-    for (int i = 0; i < 3; ++i) {
-        const float y = centre.y - 0.18f + 0.13f * (float)i;
-        geo::cylinder(m, glm::vec3(centre.x - 0.34f, y, centre.z + 0.07f),
-                      glm::vec3(centre.x + 0.34f, y, centre.z + 0.07f), 0.020f, 0.020f, 5, wear);
+// Triangulate outwards from the eccentric furnace opening. Each ray
+// intersects the circular tube sheet exactly once. The lining recedes
+// behind the iron seat so lateral motion reveals the inside of the barrel.
+void tubeSheet(MeshData& m,float x,float y,float z,int door,float wear,bool external) {
+    using Vec=glm::vec3;
+    const Vec normal(0,0,1),centre(x,y,z);
+    const Vec opening=centre+Vec(1.25f*door,.30f,0);
+    const Vec offset=opening-centre;
+    const float radius=kBoilerR+.02f;
+    const int slices=external ? 96 : 56;
+    const int layers=external ? 4 : 2;
+    auto ringPoint=[&](float a,int layer) {
+        Vec ray(std::cos(a),std::sin(a),0);
+        float b=glm::dot(offset,ray);
+        float extent=std::sqrt(b*b+radius*radius-glm::dot(offset,offset))-b;
+        Vec corner=opening+ray*Vec(.471f,.532f,0);
+        return glm::mix(corner,opening+ray*extent,float(layer)/layers);
+    };
+    auto at=[&](Vec p,Vec n){return geo::vertex(p,n,{p.x,p.y},wear);};
+    for (int i=0;i<slices;++i) {
+        float a=geo::kTwoPi*i/slices,b=geo::kTwoPi*(i+1)/slices;
+        m.kind=surface_kind::kSteel;
+        for(int j=0;j<layers;++j)
+            geo::quadFacing(m,at(ringPoint(a,j),normal),at(ringPoint(a,j+1),normal),
+                             at(ringPoint(b,j+1),normal),at(ringPoint(b,j),normal),normal);
+        m.kind=surface_kind::kShackle;
+        Vec p=ringPoint(a,0),q=ringPoint(b,0);
+        Vec np=glm::normalize(opening-p),nq=glm::normalize(opening-q);
+        geo::quadFacing(m,at(p+.12f*normal,np),at(q+.12f*normal,nq),
+                         at(q-1.52f*normal,nq),at(p-1.52f*normal,np),np+nq);
     }
-    addCoalHeap(m, centre + glm::vec3(rng.range(-0.12f, 0.12f), -0.20f, 0.08f), glm::vec3(0.24f, 0.11f, 0.09f),
-                seed * 7u + 3u);
+    geo::Frame liner;
+    for(int i=0;i<7;++i) {
+        liner.o=opening-normal*(.12f+.193f*i);
+        geo::ring(m,liner,.464f,.526f,.031f,external?32:23,5,.56f);
+    }
+    m.kind=surface_kind::kVoid;
+    discFacing(m,opening-1.51f*normal,normal,.54f,32,.42f);
+    m.kind=surface_kind::kSteel;
+}
 
-    // door frame ring
-    geo::Frame rf;
-    rf.o = centre;
-    rf.x = glm::vec3(1.0f, 0.0f, 0.0f);
-    rf.y = glm::vec3(0.0f, 1.0f, 0.0f);
-    rf.z = n;
-    geo::ring(m, rf, rx + 0.085f, ry + 0.085f, 0.065f, 16, 4, wear + 0.1f);
+// Spalled material follows the inner weld on a furnace and the nicks
+// around the fasteners. All pendants hang in local -Y under gravity.
+void fireboxScale(MeshData& m,const geo::Frame& f,uint32_t seed,bool open) {
+    using Vec=glm::vec3;
+    geo::Rng rng(seed+427u);
+    m.kind=surface_kind::kScale;
+    for(int i=0;i<(open?10:6);++i) {
+        float phase=(i%3==0?4.43f:5.28f)+rng.range(-.42f,.38f);
+        Vec a=f.point({.559f*std::cos(phase),.624f*std::sin(phase),.032f});
+        const float h=rng.range(.061f,.226f),r=rng.range(.011f,.034f);
+        geo::tube(m,{a,a+Vec(.005f,-h*.27f,.012f),a+Vec(-.01f,-h*.61f,.015f),
+                     a+Vec(-.007f,-h,.019f)},{r,r*1.14f,r*.55f,.0028f},5,rng.range(.48f,.87f),false,true,true);
+    }
+    m.kind=surface_kind::kSteel;
+}
 
-    // the door itself: closed, or swung 55 degrees on its left hinge
-    if (!open) {
-        std::vector<glm::vec2> outline;
-        for (int i = 0; i < 16; ++i) {
-            const float a = geo::kTwoPi * (float)i / 16.0f;
-            outline.push_back(glm::vec2(std::cos(a) * rx, std::sin(a) * ry));
+void addFurnaceDoor(MeshData& m, const glm::vec3& centre, bool open, float wear, uint32_t seed, bool exposed) {
+    geo::Rng rng(seed);
+    // A real lip in front of the tube plate, with a recessed dark
+    // throat visible only on the open door. None of the grate or coal
+    // should protrude through a closed loading door.
+    using Vec=glm::vec3;
+    const Vec n(0,0,1);
+    const float rx=.462f,ry=.526f;
+    geo::Frame rim;
+    rim.o=centre;
+    m.kind=surface_kind::kShackle;
+    geo::ring(m,rim,rx+.083f,ry+.083f,.064f,32,7,wear+.1f);
+    auto seat=rim; seat.o+=n*.042f;
+    geo::ring(m,seat,rx+.012f,ry+.012f,.027f,32,6,wear+.21f);
+    for (int i=0;i<12;++i) {
+        const float angle=geo::kTwoPi*i/12.f+.14f;
+        const auto pin=centre+Vec((rx+.084f)*std::cos(angle),(ry+.084f)*std::sin(angle),.052f);
+        geo::cylinder(m,pin,pin+.046f*n,.031f,.028f,6,.51f);
+    }
+    if(!exposed) fireboxScale(m,rim,seed,open);
+    if(open) {
+        // Two grate rods buckled away and left a sightline into the flue.
+        m.kind=surface_kind::kShackle;
+        for (int j=-3;j<=3;++j) {
+            const float h=j*.114f;
+            const float w=.485f*std::sqrt(1.f-h*h/(ry*ry));
+            Vec a=centre+Vec(-w,h,-.045f),b=centre+Vec(w,h,-.045f);
+            if(j==0 || j==1) {
+                geo::tube(m,{a,a+Vec(.13f,-.017f,0),a+Vec(.19f,-.042f,-.08f)},.021f,7,wear);
+                geo::tube(m,{b,b+Vec(-.16f,-.031f,0),b+Vec(-.22f,-.125f,-.046f)},.021f,7,wear);
+            } else {
+                geo::tube(m,{a,.5f*(a+b)+Vec(0,-.017f-.022f*rng.next(),-.056f),b},.024f,8,wear);
+            }
         }
-        geo::prism(m, rf, outline, 0.035f, wear);
-        geo::box(m, rf, glm::vec3(0.44f, 0.0f, 0.09f), glm::vec3(0.06f, 0.13f, 0.035f), wear + 0.2f);
-        for (int k = -1; k <= 1; k += 2) {
-            geo::cylinder(m, centre + glm::vec3(-rx - 0.06f, 0.30f * (float)k, 0.03f),
-                          centre + glm::vec3(-rx - 0.06f, 0.30f * (float)k, 0.16f), 0.042f, 0.042f, 5, wear);
+        for(int j=0;j<18;++j) {
+            const float x=rng.range(-.275f,.275f), depth=rng.range(-.69f,-.02f);
+            geo::blob(m,centre+Vec(x,-.453f+.58f*x*x,depth),
+                      Vec(.113f,.079f,.086f),.59f,seed*7u+3u+j,4,6,.38f);
         }
+    }
+    // The pivot stays fixed on the left of the door, even when
+    // the free edge swings out into the firing bay.
+    float angle=open ? (exposed ? rng.range(1.36f,1.80f) : rng.range(1.19f,1.48f)) : 0.f;
+    const Vec pivot=centre+Vec(-rx-.037f,0,.111f);
+    geo::Frame f;
+    f.x=Vec(std::cos(angle),0,std::sin(angle));
+    f.z=glm::cross(f.x,f.y);
+    f.o=pivot+f.x*(rx+.037f);
+    std::vector<glm::vec2> outline;
+    for(int i=0;i<30;++i) {
+        float a=geo::kTwoPi*i/30.f;
+        outline.emplace_back(rx*std::cos(a),ry*std::sin(a));
+    }
+    m.kind=surface_kind::kAnchor;
+    geo::prism(m,f,outline,.045f,wear);
+    if(open) {
+        // Lining, vent and broken locking dogs on the inner door surface.
+        auto back=f;
+        back.o=f.point({0,0,-.067f});
+        m.kind=surface_kind::kShackle;
+        geo::ring(m,back,.413f,.47f,.033f,32,6,.47f);
+        geo::ring(m,back,.286f,.324f,.018f,24,5,.54f);
+        geo::cylinder(m,back.o,back.o-.055f*back.z,.19f,.18f,20,.46f);
+        m.kind=surface_kind::kVoid;
+        for(int j=-2;j<=2;++j)
+            geo::box(m,back,{0,.049f*j,-.057f},{.114f-.011f*j*j,.012f,.006f},.2f);
+        m.kind=surface_kind::kAnchor;
+        for(int i=0;i<10;++i) {
+            float a=geo::kTwoPi*i/10.f;
+            Vec p=back.point({.357f*std::cos(a),.413f*std::sin(a),.023f});
+            if(i==6 || i==3) continue;
+            geo::cylinder(m,p,p-.057f*back.z,.029f,.024f,6,.61f);
+        }
+        for(float y:{-.16f,.16f})
+            geo::box(m,back,{.312f,y,-.024f},{.082f,.024f,.024f},.51f);
+    }
+    m.kind=surface_kind::kShackle;
+    f.o+=f.z*.043f;
+    geo::ring(m,f,.398f,.454f,.016f,28,5,wear);
+    for(int sign:{-1,1}) {
+        float y=.206f*sign;
+        const Vec hinge=pivot+Vec(0,y,0);
+        const Vec up=Vec(0,.09f,0);
+        geo::cylinder(m,hinge-up,hinge+up,.045f,.045f,8,.42f);
+        geo::box(m,rim,{-.504f,y,.058f},{.053f,.093f,.059f},wear);
+        geo::box(m,f,{-.32f,y,.011f},{.181f,.034f,.023f},.61f);
+        for(float x:{-.36f,-.232f}) {
+            const auto p=f.point({x,y,.029f});
+            geo::cylinder(m,p,p+.026f*f.z,.025f,.022f,6,.53f);
+        }
+    }
+    // A small damper, its slotted face and a handle on the latch.
+    auto vent=f;
+    vent.o=f.point({.003f,-.036f,.017f});
+    geo::cylinder(m,vent.o-.028f*f.z,vent.o+.024f*f.z,.205f,.195f,26,.67f);
+    vent.o+=f.z*.023f;
+    geo::ring(m,vent,.187f,.187f,.016f,22,6,wear);
+    if (!exposed) {
+        float turn=2.14f*rng.next();
+        vent.x=f.x*std::cos(turn)+f.y*std::sin(turn);
+        vent.y=glm::cross(vent.z,vent.x);
+    }
+    m.kind=surface_kind::kVoid;
+    for(int j=-2;j<=2;++j) {
+        const float w=.123f-.014f*j*j;
+        geo::box(m,vent,{.0f,j*.055f,.004f},{w,.012f,.004f},.51f);
+    }
+    m.kind=surface_kind::kSteel;
+    geo::cylinder(m,vent.o,vent.o+.057f*f.z,.039f,.034f,7,.48f);
+    geo::box(m,f,{.377f,.004f,.042f},{.056f,.102f,.044f},.65f);
+    const Vec lock=f.point({.376f,0,.053f});
+    geo::cylinder(m,lock,lock+.1f*f.z,.039f,.035f,8,.48f);
+    if(!exposed && seed%4==0) {
+        // Only the sheared root of a broken latch survives.
+        geo::tube(m,{lock+.086f*f.z,f.point({.332f,-.016f,.156f})},.022f,7,.73f);
     } else {
-        const float ang = 55.0f * kDegToRad;
-        geo::Frame f;
-        f.o = centre + glm::vec3(-rx - 0.02f, 0.0f, 0.05f);
-        f.x = glm::vec3(std::cos(ang), 0.0f, std::sin(ang));
-        f.y = glm::vec3(0.0f, 1.0f, 0.0f);
-        f.z = glm::cross(f.x, f.y);
-        std::vector<glm::vec2> outline;
-        for (int i = 0; i < 16; ++i) {
-            const float a = geo::kTwoPi * (float)i / 16.0f;
-            outline.push_back(glm::vec2(std::cos(a) * rx, std::sin(a) * ry) + glm::vec2(rx, 0.0f));
-        }
-        geo::prism(m, f, outline, 0.035f, wear);
-        geo::box(m, f, glm::vec3(2.0f * rx - 0.06f, 0.0f, 0.05f), glm::vec3(0.055f, 0.13f, 0.035f), wear + 0.2f);
+        geo::tube(m,{lock+.086f*f.z,f.point({.246f,-.07f,.16f}),f.point({.256f,-.23f,.184f})},.023f,7,.55f);
+        geo::cylinder(m,f.point({.247f,-.12f,.166f}),f.point({.257f,-.253f,.185f}),.032f,.034f,7,.67f);
     }
 }
 
-void addBoiler(MeshData& m, float xCenter, float sCenter, float wear, uint32_t seed) {
+void addBoiler(MeshData& m, float xCenter, float sCenter, float wear, uint32_t seed, bool exposed = false) {
     geo::Rng rng(seed);
     const float y0 = kBoilerAxisY;
     const float R = kBoilerR;
@@ -338,16 +503,45 @@ void addBoiler(MeshData& m, float xCenter, float sCenter, float wear, uint32_t s
         geo::ring(m, f, R + 0.005f, R + 0.005f, 0.045f, 26, 4, wear + 0.1f);
     }
     // front tube plate + rear dished head
-    discFacing(m, glm::vec3(xCenter, y0, zF + 0.04f), glm::vec3(0.0f, 0.0f, 1.0f), R + 0.02f, 26, wear);
+    // Keep the exterior survey aligned with its matching collision data.
+    const uint32_t stagger=exposed ? 0u : (xCenter<0.f?3u:2u);
+    const int openIndex=int((seed+stagger)%3u)-1;
+    const auto first=m.vertices.size();
+    tubeSheet(m,xCenter,y0,zF+.04f,openIndex,wear,exposed);
+    if(!exposed) {
+        for (auto i=first;i<m.vertices.size();++i) {
+            auto& v=m.vertices[i];
+            if (v.kind!=surface_kind::kSteel) continue;
+            v.kind=surface_kind::kFurnace;
+            v.uv={v.position.x-xCenter,v.position.y-y0};
+        }
+    }
     discFacing(m, glm::vec3(xCenter, y0, zB - 0.02f), glm::vec3(0.0f, 0.0f, -1.0f), R * 0.97f, 26, wear);
     addFlange(m, glm::vec3(xCenter, y0, zB + 0.10f), glm::vec3(0.0f, 0.0f, 1.0f), R + 0.06f, wear);
     addFlange(m, glm::vec3(xCenter, y0, zF - 0.10f), glm::vec3(0.0f, 0.0f, 1.0f), R + 0.06f, wear);
 
+    // Bolted end-plates. The end closest to the shaft used to be a
+    // flat circular sheet even at arm's length.
+    for (float sign:{-1.f,1.f}) {
+        if (exposed && sign<0.f) continue; // behind the pressed-in bulkhead
+        auto centre=glm::vec3(xCenter,y0,sign<0?zB-.027f:zF+.042f);
+        const auto axis=glm::vec3(0,0,sign);
+        m.kind=surface_kind::kShackle;
+        geo::Frame rim;
+        rim.o=centre;
+        rim.x={1,0,0}; rim.y={0,1,0}; rim.z={0,0,1};
+        geo::ring(m,rim,2.224f,2.224f,.047f,48,5,.46f);
+        for(int j=0;j<52;++j) {
+            float a=geo::kTwoPi*j/52.f;
+            auto pt=centre+glm::vec3(std::cos(a),std::sin(a),0)*2.128f;
+            geo::cylinder(m,pt-axis*.02f,pt+axis*.046f,.045f,.036f,6,.44f);
+        }
+        m.kind=surface_kind::kSteel;
+    }
     // three furnace doors (one of them usually hanging open on this boiler)
-    const int openIndex = (int)(seed % 3u) - 1;         // -1,0,1: one door open per boiler
     for (int d = -1; d <= 1; ++d) {
         const glm::vec3 c(xCenter + 1.25f * (float)d, y0 + 0.30f, zF + 0.10f);
-        addFurnaceDoor(m, c, d == openIndex, wear + 0.05f, seed + (uint32_t)(d + 2) * 13u);
+        addFurnaceDoor(m, c, d == openIndex, wear + 0.05f, seed + (uint32_t)(d + 2) * 13u, exposed);
     }
     // ash-pit doors under the furnaces
     for (int d = -1; d <= 1; ++d) {
@@ -358,9 +552,15 @@ void addBoiler(MeshData& m, float xCenter, float sCenter, float wear, uint32_t s
         f.z = glm::vec3(0.0f, 0.0f, 1.0f);
         geo::box(m, f, glm::vec3(0.0f), glm::vec3(0.40f, 0.28f, 0.035f), wear + 0.1f);
         geo::box(m, f, glm::vec3(0.0f, 0.28f, 0.02f), glm::vec3(0.44f, 0.035f, 0.05f), wear + 0.2f);
+        m.kind=surface_kind::kShackle;
+        for(int j=-1;j<2;++j)
+            geo::box(m,f,{0,.12f*j,.043f},{.274f,.023f,.018f},wear);
+        geo::tube(m,{f.point({-.125f,0,.045f}),f.point({-.12f,0,.133f}),
+                     f.point({.12f,0,.133f}),f.point({.125f,0,.045f})},.021f,7,wear);
+        m.kind=surface_kind::kSteel;
     }
     // rear manhole ring + a blow-down elbow
-    {
+    if (!exposed) {
         geo::Frame f;
         f.o = glm::vec3(xCenter, y0, zB - 0.05f);
         f.x = glm::vec3(1.0f, 0.0f, 0.0f);
@@ -396,7 +596,8 @@ void addBoiler(MeshData& m, float xCenter, float sCenter, float wear, uint32_t s
     // stop valve + handwheel on the drum, gauge on the front plate
     addValveWheel(m, glm::vec3(xCenter, y0 + R + 0.62f, zF - 1.1f), glm::vec3(0.0f, 1.0f, 0.0f), 0.24f,
                   wear + 0.1f);
-    addGauge(m, glm::vec3(xCenter + 1.95f, y0 + 1.55f, zF + 0.10f), glm::vec3(0.0f, 0.0f, 1.0f), wear);
+    addGauge(m, glm::vec3(xCenter + 1.23f, y0 + 1.37f, zF + 0.104f), glm::vec3(0.0f, 0.0f, 1.0f), wear);
+    if (exposed) return; // the firing floor has sheared off at the break
     // ash on the floor in front of the ash pits
     addAshHeap(m, glm::vec3(xCenter + rng.range(-1.3f, 1.3f), kYFloor + 0.10f, zF + 0.65f), rng.range(0.7f, 1.1f),
                seed + 91u);
@@ -626,8 +827,15 @@ void buildCatwalk(MeshData& m) {
     for (float z = z0 + 2.4f; z < z1; z += 4.2f) {
         geo::box(m, upright(glm::vec3(0.0f, y - 0.24f, z)), glm::vec3(0.0f), glm::vec3(halfX + 0.06f, 0.055f, 0.05f),
                  0.42f);
-        // hanger rod to the ceiling
-        geo::cylinder(m, glm::vec3(0.0f, y + 0.03f, z), glm::vec3(0.0f, kYCeil - 0.26f, z), 0.028f, 0.028f, 6, 0.42f);
+        // Suspend the outer lips of the cross beam, not the path itself.
+        // Under the funnel throat the span is picked up by the side posts.
+        if(std::abs(z-zPortal())<kPortalHZ+.14f) continue;
+        for(float side:{-1.f,1.f}) {
+            float x=side*1.035f;
+            geo::cylinder(m,{x,y-.28f,z},{x,kYCeil-.07f,z},.029f,.026f,8,.46f);
+            for(float h:{y-.30f,y+.139f,y+1.04f,kYCeil-.23f})
+                geo::cylinder(m,{x,h-.053f,z},{x,h+.053f,z},.056f,.06f,7,.36f);
+        }
     }
     // railings: posts + two courses of bar on both sides
     std::vector<float> postZ;
@@ -661,8 +869,10 @@ void buildCatwalk(MeshData& m) {
 // steam pipes and loose machinery
 // ---------------------------------------------------------------------------
 void buildPipes(MeshData& m) {
-    // main steam header along the centreline high in the room
-    addPipe(m, {glm::vec3(0.0f, 16.75f, zAt(99.7f)), glm::vec3(0.0f, 16.75f, zAt(128.0f))}, 0.22f, 0.42f, true);
+    // Dog-leg around the funnel opening so the centre of the entry
+    // prism remains clear to the grating below.
+    addPipe(m, {glm::vec3(-1.73f,16.75f,zAt(99.7f)),glm::vec3(-1.73f,16.75f,zAt(102.9f)),
+                glm::vec3(0.0f,16.75f,zAt(104.6f)),glm::vec3(0.0f,16.75f,zAt(128.f))},.22f,.42f,true);
     // risers from every boiler drum up into the header
     for (int row = -1; row <= 1; row += 2) {
         for (float s : kBankS) {
@@ -782,6 +992,31 @@ void addNameplateMount(MeshData& m) {
 
 }  // namespace
 
+void appendExposedBoiler(MeshData& dst, glm::vec3 face, float yaw, float roll, uint32_t seed) {
+    MeshData barrel;
+    addBoiler(barrel, 0.f, kBankS[0], .47f, seed, true);
+    const glm::vec3 origin(0.f, kBoilerAxisY, zAt(kBankS[0]) + kBoilerHalfLen);
+    const glm::mat3 axes = glm::mat3(glm::rotate(glm::mat4(1.f), glm::radians(yaw), glm::vec3(0,1,0)) *
+                                    glm::rotate(glm::mat4(1.f), glm::radians(roll), glm::vec3(0,0,1)));
+    for (Vertex& v : barrel.vertices) {
+        glm::vec3 p = v.position - origin;
+        // Buckle the shoulders under the collapsed catwalk. The Jacobian's
+        // inverse transpose preserves the curvature of the crushed steam drum.
+        const float d = std::max(p.y - 1.35f, 0.f);
+        p.y -= .085f*d*d;
+        p.z -= .17f*d*d;
+        glm::vec3 n = v.normal;
+        n.y = (n.y + .34f*d*n.z) / (1.f - .17f*d);
+        v.position = face + axes*p;
+        v.normal = glm::normalize(axes*n);
+        if (v.kind == surface_kind::kSteel) {
+            v.kind = surface_kind::kFurnace;
+            v.uv = glm::vec2(p.x,p.y);
+        }
+    }
+    dst.append(barrel);
+}
+
 glm::vec3 nameplatePos() {
     // flat on the aft bulkhead (inner face z = kZ0 + kSAft = 122.7), between the 8.4 m and 11.2 m stringers
     return glm::vec3(1.30f, 9.45f, zAt(kSAft) - 0.07f);
@@ -794,7 +1029,9 @@ Room build() {
 
     buildShell(m);
     buildBoilers(m);
+    m.kind=surface_kind::kShackle;
     buildCatwalk(m);
+    m.kind=surface_kind::kSteel;
     buildPipes(m);
     buildFiringGear(m);
     addNameplateMount(m);

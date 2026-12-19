@@ -1,5 +1,7 @@
 #pragma once
 #include "scene/mesh_data.hpp"
+#include "engine/math.hpp"
+#include <array>
 
 // =============================================================================
 // W2 / M3 - first-person ADS-12 "EXOSUIT" gear.
@@ -11,14 +13,12 @@
 // as the helmet aperture vignette (dark border / corners, plus the top edge of the
 // chest console at the bottom of the frame).
 //
-// The three parts are separate so the App can sway them independently (spec 7.3:
-// arms lag the view by ~0.1 s) - or just use build() for one merged DrawItem.
-// All of it is plain suit material (surface_kind::kSteel); the only light-emitting
-// surface is the hand-held lamp lens (surface_kind::kEmissive).
+// The helmet, jet and shoulder form the stationary part. The three
+// hydraulic sections, wrist and fingers move as separate rigid links.
 // =============================================================================
 namespace ads_gear {
 
-// Whole rig merged into one mesh (helmet frame + left arm + right arm), camera space.
+// Helmet, left arm and fixed portion of the right arm.
 MeshData build();
 
 // Dark visor aperture around the frame, brow, chin guard and the top edge of the
@@ -27,8 +27,12 @@ MeshData buildHelmetFrame();
 
 // Left arm: shoulder/upper arm/forearm armour + hand-held floodlight / water-jet tool.
 MeshData buildLeftArm();
+glm::vec3 nozzle();   // jet origin in the pilot's camera frame
 
-// Right arm: forearm + three-finger manipulator claw (open rest pose).
-MeshData buildRightArm();
+enum Joint { Sleeve, Piston, Shaft, Wrist, Finger0, Finger1, Finger2, JointCount };
+using Actuators=std::array<glm::mat4,JointCount>;
+std::array<MeshData,JointCount> manipulator();
+inline constexpr glm::vec3 parked{.354f,-.257f,-.896f};
+Actuators reach(glm::vec3 tip,float grip);
 
 }  // namespace ads_gear

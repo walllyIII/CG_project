@@ -1,6 +1,8 @@
 #include "scene/wreckbreak.hpp"
+#include "scene/rift.hpp"
 #include "scene/geo.hpp"
 #include "scene/hull.hpp"
+#include "scene/break_plant.hpp"
 #include "engine/log.hpp"
 
 #include <algorithm>
@@ -99,7 +101,8 @@ void emitSheet(MeshData& m, const Sheet& s) {
     const int stride = s.nu + 1;
     for (int j = 0; j < s.nv; ++j) {
         for (int i = 0; i < s.nu; ++i) {
-            if (!s.keep.empty() && s.keep[(size_t)j * stride + i] == 0) continue;
+            // keep has one entry per quad, p/n have one per vertex.
+            if (!s.keep.empty() && s.keep.at((size_t)j * s.nu + i) == 0) continue;
             const int k0 = j * stride + i, k1 = k0 + 1, k2 = k0 + stride + 1, k3 = k0 + stride;
             const glm::vec2 uv0((float)i / s.nu, (float)j / s.nv);
             const glm::vec2 uv1((float)(i + 1) / s.nu, (float)j / s.nv);
@@ -286,21 +289,21 @@ void addInwardBentPlates(MeshData& m) {
     };
     const Bent plates[] = {
         {-5.2f, 10.4f, 144.6f, 4.6f, 4.2f, 2.4f, 1.7f},
-        {2.6f, 10.5f, 144.4f, 3.4f, 3.2f, 1.8f, 3.1f},
+        {2.9f, 10.5f, 144.4f, 2.9f, 2.44f, 1.8f, 3.1f},
         {8.4f, 10.2f, 143.8f, 2.8f, 4.6f, 2.9f, 5.3f},
     };
     m.kind = surface_kind::kSteel;
     for (const Bent& b : plates) {
         auto pos = [&](float u, float v) {
-            const float t = u;
-            return glm::vec3(b.x + (v - 0.5f) * b.width + b.in * 0.15f * t * t,
+            const float t=u*(.71f+.51f*geo::vnoise2(v*7.5f,b.seed));
+            return glm::vec3(b.x + (v - .5f)*b.width*(1.f-.31f*t*t) + b.in*.21f*t*t,
                              b.y - b.length * t + 0.30f * t * t,
                              b.z - b.in * t * t + 0.25f * std::sin(v * 5.0f + b.seed) * t);
         };
-        const Sheet s = makeSheet(5, 5, pos, [&](float u, float v) {
+        const Sheet s = makeSheet(7, 15, pos, [&](float u, float v) {
             return rustWear(glm::vec3(b.x + (v - 0.5f) * b.width, b.y - b.length * u, b.z), 0.4f + 0.3f * u);
         });
-        emitSheet(m, s);
+        emitSlab(m,s,.045f,surface_kind::kSteel);
     }
 }
 
@@ -359,8 +362,9 @@ void addDeckPlate(MeshData& m, const DeckPlateSpec& sp) {
     const float maxX = std::max(1.0f, std::max(std::abs(sp.x0), std::abs(sp.x1)));
     auto extra = [&](float v) {
         const float n = geo::fbm2(v * 4.7f + (float)(sp.seed % 17u) * 1.7f, (float)(sp.seed % 13u) * 2.3f, 3);
-        const float saw = std::abs(std::sin(v * 11.0f + (float)sp.seed * 1.3f));
-        return sp.jagAmp * (0.10f + 0.90f * (0.55f * n + 0.45f * saw));
+        const float rip = geo::vnoise2(v*17.1f + sp.seed*1.37f, sp.seed*2.13f);
+        const float cut = std::abs(v-(.29f+.4f*hashf(sp.seed,7.9f)));
+        return sp.jagAmp * (.28f*n + .82f*rip - .91f*std::exp(-18.f*cut));
     };
     auto platePos = [&](float u, float v) {
         const float x = sp.x0 + (sp.x1 - sp.x0) * v;
@@ -372,9 +376,15 @@ void addDeckPlate(MeshData& m, const DeckPlateSpec& sp) {
         const float x2 = x * std::cos(roll) - y1 * std::sin(roll);
         const float y2 = x * std::sin(roll) + y1 * std::cos(roll);
         const float wob = geo::fbm2(x * 0.55f + 3.0f, z1 * 0.55f, 2) - 0.5f;
-        return glm::vec3(x2, sp.y + y2 + 0.12f * wob * u, sp.zFront + z1);
+        // A short fixed end and a yielding free end. The central fracture
+        // runs through successive decks, while each hangs at a different angle.
+        float hinge = std::max(0.f,(u-.29f)/.71f);
+        const float offset = x - (2.8f*std::sin(.65f*sp.y) - 1.5f);
+        const float drop = hinge*hinge*(.16f+2.6f*std::exp(-.044f*offset*offset)) *
+                           (.48f+.52f*hashf(sp.seed,4.79f));
+        return glm::vec3(x2+.15f*drop, sp.y+y2+.28f*wob*u-drop, sp.zFront+z1-.24f*drop);
     };
-    const Sheet top = makeSheet(7, 24, platePos, [&](float u, float v) {
+    const Sheet top = makeSheet(8, 36, platePos, [&](float u, float v) {
         const glm::vec3 p = platePos(u, v);
         return rustWear(p, sp.wearBase + 0.15f * u);
     });
@@ -382,16 +392,16 @@ void addDeckPlate(MeshData& m, const DeckPlateSpec& sp) {
 
     // torn skirt hanging off the aft edge, in pieces
     m.kind = surface_kind::kSteel;
-    Sheet skirt = makeSheet(3, 20, [&](float u, float v) {
+    Sheet skirt = makeSheet(3, 36, [&](float u, float v) {
         const glm::vec3 e = platePos(1.0f, v);
-        const float len = 0.20f + 0.95f * geo::fbm2(v * 6.0f + (float)sp.seed, 4.2f, 2);
+        const float tear=hashf(int(v*36.f+.5f),sp.seed*.315f);
+        const float split=std::max(0.f,1.f-std::abs(v-.68f)*12.f);
+        const float len=.16f+.48f*tear*tear+.63f*split;
         const float t = u;
         return e + glm::vec3(0.0f, -len * t, -0.22f * t * t + 0.10f * std::sin(v * 9.0f + (float)sp.seed) * t);
     }, [&](float u, float v) { return 0.55f + 0.25f * u + 0.2f * hashf((int)(v * 30.0f), (float)sp.seed); });
-    skirt.keep.assign((size_t)skirt.nu * (size_t)skirt.nv, 1);
-    for (int j = 0; j < skirt.nv; ++j)
-        for (int i = 0; i < skirt.nu; ++i)
-            if (hashf(j * 3 + i, (float)sp.seed * 2.1f) < 0.22f) skirt.keep[(size_t)j * skirt.nu + i] = 0;
+    // Keep this attached to the deck. A missing cell can otherwise
+    // leave a perfectly rectangular fragment suspended below the lip.
     emitSheet(m, skirt);
 
     // torn side skirts along the outboard edges, so the slab ends read as torn plate
@@ -411,10 +421,13 @@ void addDeckPlate(MeshData& m, const DeckPlateSpec& sp) {
     // two transverse deck beams under the plate, visible in the gap below
     for (int b = 0; b < 2; ++b) {
         const float u = 0.35f + 0.35f * (float)b;
-        glm::vec3 p0 = platePos(u, 0.02f), p1 = platePos(u, 0.98f);
-        p0.y -= sp.thickness + 0.13f;
-        p1.y -= sp.thickness + 0.13f;
-        geo::cylinder(m, p0, p1, 0.075f, 0.075f, 6, 0.5f);
+        std::vector<glm::vec3> line;
+        for (int i=0;i<=20;++i) {
+            glm::vec3 p=platePos(u,.02f+.96f*i/20.f);
+            line.emplace_back(p.x,p.y-sp.thickness-.11f,p.z);
+        }
+        geo::loft(m,line,std::vector<glm::vec2>(line.size(),{.095f,.135f}),
+                  {0,0,1},6,.51f,true,true,6.f);
     }
 }
 
@@ -500,9 +513,12 @@ void addCutFace(MeshData& m) {
                 const float top = y1 - 0.42f * geo::fbm2(u * 4.1f + seed, 1.7f, 2);
                 const float bot = y0 + 0.34f * geo::fbm2(u * 4.6f + seed + 4.0f, 2.3f, 2);
                 const float dz = 0.14f * (geo::fbm2(u * 3.0f + seed, v * 3.1f, 2) - 0.5f);
-                return glm::vec3(x, bot + (top - bot) * v, zz + 0.10f * std::sin(u * 6.0f + seed) + dz);
+                const float fold=std::abs(u-.48f)*(.75f+3.42f*hs)*(1.f-v*v);
+                const float crease=std::abs(std::sin(u*9.6f+seed+.39f*v));
+                return glm::vec3(x+.28f*fold,bot+(top-bot)*v-.76f*fold+.21f*crease,
+                                 zz+fold+.36f*crease+dz);
             };
-            Sheet s = makeSheet(9, 6, pos, [&](float u, float v) {
+            Sheet s = makeSheet(19, 8, pos, [&](float u, float v) {
                 return rustWear(glm::vec3(uLo * w + (uHi - uLo) * w * u, y0 + (y1 - y0) * v, z), 0.28f + 0.30f * v);
             });
             s.keep.assign((size_t)s.nu * (size_t)s.nv, 1);
@@ -510,7 +526,9 @@ void addCutFace(MeshData& m) {
                 for (int i = 0; i < s.nu; ++i) {
                     const float u = ((float)i + 0.5f) / s.nu, v = ((float)j + 0.5f) / s.nv;
                     const float n = geo::fbm2(u * 2.7f + seed, v * 2.9f + seed * 1.3f, 3);
-                    if (n < 0.24f) s.keep[(size_t)j * s.nu + i] = 0;
+                    const float rip = std::abs(u-.39f-.19f*v-.124f*std::sin(seed+v*3.2f));
+                    if (n<.27f || (rip<.16f*(1.f-v)+.041f && v<.82f))
+                        s.keep[(size_t)j * s.nu + i] = 0;
                 }
             emitSheet(m, s);
         }
@@ -734,8 +752,8 @@ void addInteriorShelves(MeshData& m) {
         float y, x0, x1, z0, z1, tiltDeg, seed;
     };
     const Shelf sh[] = {
-        {8.30f, -13.3f, -2.6f, 139.6f, 143.6f, -3.0f, 1.3f},
-        {5.20f, 2.4f, 13.2f, 139.2f, 143.2f, 4.5f, 3.7f},
+        {3.42f, -12.7f, -2.6f, 138.5f, 145.4f, -2.0f, 1.3f},
+        {2.91f, -2.62f, 12.8f, 138.6f, 144.4f, -1.5f, 3.7f},
         {9.40f, -8.0f, 6.2f, 137.2f, 140.4f, -6.0f, 8.9f},
     };
     for (const Shelf& s : sh) {
@@ -876,31 +894,22 @@ void addStringers(MeshData& m) {
             emitSheet(m, s);
         }
     }
-    // broken athwartship deck beams crossing the opening: T-section, sagging
-    for (int i = 0; i < 2; ++i) {
-        const float y = 4.2f + 3.4f * (float)i;
-        const float z = kZEnd - 0.72f - 1.05f * (float)(i % 2);
-        const float s = z - kZ0;
-        const float half = halfWidthAt(s, y) - 0.30f;
-        const float sag = 0.22f + 0.18f * hashf(i, 4.0f);
-        const float skew = 0.16f * (hashf(i, 7.0f) - 0.5f);
-        auto beam = [&](float u, float v) {
-            const float x = -half + 2.0f * half * u;
-            const float drop = sag * std::sin(3.14159265f * u);
-            return glm::vec3(x, y - drop - 0.34f * v, z + skew * std::sin(3.14159265f * u) + 0.08f * std::sin(u * 6.0f));
-        };
-        const Sheet web = makeSheet(16, 1, beam, [&](float u, float) {
-            return rustWear(glm::vec3(-half + 2.0f * half * u, y, z), 0.36f + 0.2f * hashf(i, 9.0f));
-        });
-        emitSheet(m, web);
-        auto flange = [&](float u, float v) {
-            const glm::vec3 w = beam(u, 1.0f);
-            return w + glm::vec3(0.0f, 0.0f, (v - 0.5f) * 0.30f);
-        };
-        const Sheet fl = makeSheet(16, 1, flange, [&](float u, float) {
-            return rustWear(glm::vec3(-half + 2.0f * half * u, y - 0.34f, z), 0.45f);
-        });
-        emitSheet(m, fl);
+    // The original full-width beams have sheared off at the sides of the boilers.
+    for (int side : {-1, 1}) {
+        for (int i = 0; i < 2; ++i) {
+            const float y = 4.2f + 3.4f * i;
+            const float z = kZEnd - .72f - 1.05f*i;
+            const float half = halfWidthAt(z - kZ0,y) - .30f;
+            const float reach = 2.8f + 1.5f*hashf(side + 11*i,7.1f);
+            std::vector<glm::vec3> path;
+            for (int j=0; j<=6; ++j) {
+                const float t=j/6.f;
+                path.emplace_back(side*(half-reach*t), y-1.4f*t*t, z+1.8f*t*t);
+            }
+            geo::loft(m,path,std::vector<glm::vec2>(path.size(),{.048f,.21f}),{0,0,1},6,.52f,true,true,7.f);
+            for (auto& p:path) p.y-=.19f;
+            geo::loft(m,path,std::vector<glm::vec2>(path.size(),{.17f,.035f}),{0,0,1},6,.34f,true,true,7.f);
+        }
     }
 }
 
@@ -915,7 +924,7 @@ void addPipes(MeshData& m) {
     };
     const Pipe pipes[] = {
         {{{-6.0f, 9.8f, 140.4f}, {-6.3f, 9.4f, 143.2f}, {-6.8f, 8.6f, 145.4f}, {-7.2f, 7.2f, 146.4f}, {-7.5f, 5.6f, 146.8f}}, 0.16f},
-        {{{4.5f, 10.2f, 141.0f}, {4.8f, 9.8f, 144.0f}, {5.4f, 9.0f, 146.2f}, {5.8f, 7.6f, 147.2f}, {6.1f, 6.0f, 147.4f}}, 0.13f},
+        {{{4.5f, 10.2f, 141.0f}, {4.8f, 9.8f, 144.0f}, {5.4f, 9.0f, 146.2f}, {6.3f, 8.4f, 146.2f}, {6.7f, 8.1f, 146.4f}}, 0.13f},
         {{{10.5f, 8.0f, 143.0f}, {11.4f, 7.6f, 145.0f}, {12.2f, 6.8f, 146.3f}, {12.8f, 5.6f, 146.8f}}, 0.11f},
         {{{-10.8f, 7.2f, 142.8f}, {-11.6f, 6.8f, 144.8f}, {-12.4f, 5.8f, 146.1f}, {-13.0f, 4.8f, 146.4f}}, 0.12f},
         {{{8.6f, 3.2f, 142.2f}, {9.0f, 2.8f, 144.4f}, {9.4f, 2.4f, 146.0f}, {10.0f, 1.9f, 146.6f}}, 0.22f},
@@ -924,11 +933,11 @@ void addPipes(MeshData& m) {
         {{{-2.6f, 10.5f, 143.8f}, {-2.4f, 9.6f, 145.2f}, {-2.0f, 8.4f, 145.9f}, {-1.7f, 7.0f, 146.1f}}, 0.10f},
     };
     for (const Pipe& p : pipes) {
-        m.kind = surface_kind::kSteel;
         const std::vector<glm::vec3> path = smoothPath(p.ctrl, 4);
-        geo::tube(m, path, p.radius, 6, 0.55f + 0.2f * hashf((int)(p.radius * 100.0f), 1.0f), true);
-        // an open flange on the biggest pipe
-        if (p.radius > 0.20f) {
+        m.kind=surface_kind::kRail;
+        geo::tube(m, path, p.radius, 10, 0.55f + 0.2f * hashf((int)(p.radius * 100.0f), 1.0f), false);
+        // Open flanges on the larger pipes
+        if (p.radius > 0.14f) {
             const glm::vec3 end = path.back();
             const glm::vec3 prev = path[path.size() - 2];
             glm::vec3 tan = glm::normalize(end - prev);
@@ -937,7 +946,9 @@ void addPipes(MeshData& m) {
             rf.z = tan;
             rf.x = glm::normalize(glm::cross(tan, glm::vec3(0.0f, 1.0f, 0.0f)));
             rf.y = glm::cross(rf.z, rf.x);
-            geo::ring(m, rf, p.radius * 1.45f, p.radius * 1.45f, 0.035f, 12, 5, 0.6f);
+            geo::ring(m, rf, p.radius*1.23f, p.radius*1.23f, .055f, 16, 5, .6f);
+            m.kind=surface_kind::kVoid;
+            geo::cylinder(m,end-.12f*tan,end-.118f*tan,p.radius,p.radius,12,.24f);
         }
     }
 }
@@ -1029,7 +1040,7 @@ void addDarkBacking(MeshData& m) {
 
 }  // namespace
 
-MeshData build() {
+MeshData build(MeshData* detail) {
     MeshData m;
     m.vertices.reserve(220000);
     m.indices.reserve(660000);
@@ -1054,8 +1065,10 @@ MeshData build() {
     addInteriorShelves(m);
     addPipes(m);
     addCables(m);
+    break_plant::append(m,detail);
     addDarkBacking(m);
 
+    rift::settle(m);
     logger::info("wreckbreak: %zu verts, %zu tris", m.vertices.size(), m.triangles());
     return m;
 }

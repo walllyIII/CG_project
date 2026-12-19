@@ -2,7 +2,7 @@
 
 ## Titanic wreck exploration
 
-This branch adds a separate Windows executable, `titanic.exe`, alongside the original `wrecklight.exe`. Explore the bow, stern, debris field and four interior spaces in first person. Recover the ship's bell, boiler nameplate, radio coil and compass binnacle, then return to the ARGONAUT recovery point.
+This branch adds a separate Windows executable, `titanic.exe`, alongside the original `wrecklight.exe`. Explore the bow, stern, debris field and five interior spaces in first person. Recover the ship's bell, boiler nameplate, radio coil and compass binnacle, then return to the ARGONAUT recovery point.
 
 Use a Windows machine with an OpenGL 4.6 driver, Git, CMake, Ninja and a C++17 compiler. Run these commands in PowerShell from the repository root. Some MinGW and Ninja builds need an ASCII-only checkout path.
 
@@ -13,11 +13,65 @@ cmake --build build --target titanic --parallel 4
 .\build\titanic.exe --windowed --width 1280 --height 720
 ```
 
-The submodules pin GLM and Dear ImGui. CMake fetches GLFW 3.4 if no installed GLFW package is available. Keep the `shaders` directory beside the executable when moving the build.
+The submodules pin GLM and Dear ImGui. CMake fetches GLFW 3.4 if no installed GLFW package is available. When moving the build, keep both **shaders/** and **assets/salvage/** next to the executable. The [survey guide](titanic/FREE_BOW.md) lists the four CC0 material sets and capture settings.
 
-Use **WASD** and the mouse to explore, **Space** to swim up and **Left Ctrl** to descend. Press **Q** to scan for nearby items, hold the **right mouse button** to clear silt and press **E** to recover an exposed item within reach. **F1** opens the settings panel. **V** toggles volumetric scattering and **H** toggles shadows.
+The optional **B-64** investigation starts at the broken boiler. Recover the key from the starboard stateroom, copy the tape in the radio room, uncover the forward hold safe and return its pendant. Use **F** to switch routes, **J** to check your notes or review the tape at the dials, and **Q** to see the next waypoint. The normal dive starts at `--view 26`. Add `--guided-demo` to enable **F3** inspection stops. Both routes share the same session and are scored separately. The five B-64 milestones are the key, tape, opened lock, pendant and delivery. The boiler tag is optional. See the [Chinese guide](titanic/FREE_BOW.md) for a classroom walkthrough and verification commands.
 
-This prototype still has incomplete collision coverage inside the wreck. The safe puzzle remains planned. The original game's controls and save system below apply to `wrecklight.exe`.
+For the bow and interior tours, run the commands below after building. Press **F4** for the 45 m survey, **U** for the five rooms, **F10** for the broken boiler, **Y** for the bow, **P** to pause, or **WASD** to take control. In free flight, **0** cycles deck details, **I** visits hatches, **J** visits rooms, and **M** toggles the layered materials. Press **F8** to switch back to the diving suit.
+
+```powershell
+$env:TITANIC_FREECAM='1'
+$env:TITANIC_NOHUD='1'
+$env:TITANIC_FLYBY='1'
+.\build\titanic.exe --windowed --view 19 --width 1600 --height 900
+Remove-Item Env:TITANIC_FREECAM, Env:TITANIC_NOHUD, Env:TITANIC_FLYBY
+```
+
+To distribute a Windows build with its textures, run **.\titanic\tools\package.ps1**. The ZIP in **build/dist/** has eleven numbered launchers. Use `05_Manifest.cmd` to play B-64 or `06_Demo.cmd` to present it with unlimited resources and F3 stops.
+
+### Relic • from the starboard breach into B-64
+
+![The collapsed gallery with hanging rust and a fallen window frame, captured in OpenGL](titanic/docs/relic/gallery.jpg)
+
+| 10_Relic.cmd | 11_Relic_Balanced.cmd | 05_Manifest.cmd |
+| --- | --- | --- |
+| 36 s close inspection at 1920 × 1080 | Same path at 1600 × 900 with fewer shadow, AO and fog samples | Play the timed investigation in the suit |
+
+Use **Page Down** in the ROV to toggle the continuous flight. **P** pauses it. Use **WASD** to take over. **J** visits each room. The tour ends at the key. Item recovery, the safe and delivery require the diving suit. Press **F8** to switch modes.
+
+| Rust and sediment around a detached pipe | The B-64 stateroom and washstand |
+| --- | --- |
+| ![Detached pipe and folded frame](titanic/docs/relic/seabed.jpg) | ![B-64 in the work lights](titanic/docs/relic/cabin.jpg) |
+
+These in-engine captures use the four bundled CC0 material sets. The wreck, rooms and clues are artistic reconstructions for the game. The program builds chipped surfaces, gravity-aligned rusticles, the opened furnace doors, clockwork, radio controls and the car in the hold from geometry. The geometric details contribute to the depth and shadow passes. Moving close to an object retracts the ROV lamps using a 3 × 3 depth reading. Toggle this aid in **F1**. The [Chinese guide](titanic/FREE_BOW.md) includes the controls, implementation notes and reproducible measurements.
+
+To start this shot, export a silent H.264 clip or time a full pass, run one of these commands from the repository root. Install FFmpeg with libx264 on PATH for video. Use even image dimensions for `--video-only`.
+
+```powershell
+.\build\titanic.exe --windowed --view 28 --width 1920 --height 1080
+.\build\titanic.exe --record build\relic-video --view 28 --video-only --seconds 36 --fps 30 --width 1920 --height 1080
+.\build\titanic.exe --benchmark build\relic.csv --view 28 --benchmark-path --width 1920 --height 1080 --warmup 120 --frames 2160
+```
+
+Compare at the same resolution by appending `--balanced` and changing the output filename. For a separate profiling run, add `--gpu-timings` to measure ten GPU stages. GPU queries add overhead. Use uninstrumented runs to compare frame rates. The new path has no direct counterpart before this branch. For a matched comparison, set `$env:TITANIC_TOUR='10'`, `$env:TITANIC_FREECAM='1'`, use `--view 10` and measure 1440 frames. Use 11 for both view and tour with 2160 frames for the ascent. Clear both environment variables afterward.
+
+### More ROV routes
+
+Open `09_Rift.cmd` for a 36-second ascent from a fallen five-window section to the torn starboard gallery, then over the deck to the third funnel casing. Press **End** to toggle it in free flight, **P** to pause or **WASD** to take over. The second funnel still leads to the boiler room. The invented damage, debris and clues are part of the game. The [survey guide](titanic/FREE_BOW.md) covers the geometry checks and recording commands.
+
+Open `08_Promenade.cmd` for a 24-second ROV trip past the recessed starboard windows, through the B-64 breach and up to the vanity. Press **Home** to toggle the route in the ROV, **P** to pause or **WASD** to take control. Only the breach provides access to the cabin. The other bays have depth and closed backs. The fixed profile at `--view 10` remains available without the flyby flag.
+
+Open `07_StandOff.cmd` or launch `titanic.exe --view 27` for the 20-second ROV loop. The camera stays 45 m from the stem head with a 24° vertical field of view. The floodlight carrier holds position near the bow. Press **G** to compare the lighting, **P** to pause, and **F4** to toggle the loop. The original view 0 remains on the descent path. See [capture and benchmark commands](titanic/FREE_BOW.md).
+
+For Windows, extract the game to a writable directory. UTF-8 names are supported for assets, shaders, logs, F12 screenshots and command-line output. Press **F12** to save a PNG next to the executable in the screenshots folder. To test the packaged build in a fresh directory with non-ASCII characters, spaces and punctuation, run the following command in PowerShell. Add `-WithVideo` if FFmpeg and FFprobe are on PATH to check the PNG sequence and direct video paths in the same directory.
+
+```powershell
+.\titanic\tools\verify_paths.ps1 -Zip .\build\dist\TitanicROV.zip
+```
+
+In the diving suit, use **WASD** and the mouse to explore, **Space** to swim up and **Left Ctrl** to descend. Press **Q** to display a bearing, hold the **right mouse button** to clear silt and press **E** to recover an exposed item within reach. In the normal suit, **I** requests or cancels a refit at ARGONAUT. Swim within 6 m to replace the scrubber and battery. **L** switches the work lights. Either resource running out starts a ten-second emergency reserve. Press **Enter** after a failed dive to restart. **F1** opens the settings panel. **V** toggles volumetric scattering and **H** toggles shadows.
+
+Collision uses simplified hull and furniture bounds. Some decorative objects are permeable. The Titanic prototype has no persistent save. The original game’s controls and save system below apply to `wrecklight.exe`.
 
 **Titanic performance checks** use the same Release executable and shader directory as the game. The fixed view measures a stationary camera with reusable shadow maps. Add `--benchmark-path` to move the camera and lights along the recording route. The route spans the measured frames, so keep the frame count and warmup identical across runs.
 

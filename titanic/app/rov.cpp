@@ -3,6 +3,10 @@
 #include "engine/log.hpp"
 #include "engine/noise.hpp"
 #include "scene/hull.hpp"
+#include "scene/slide.hpp"
+#include "scene/collision.hpp"
+#include "scene/case_collision.hpp"
+#include "scene/break_plant.hpp"
 
 #include <cmath>
 
@@ -60,7 +64,13 @@ bool finite(float v) { return std::isfinite(v); }
 
 // Is the point inside the wreck solid, inflated by the vehicle margin?
 bool insideHull(const glm::vec3& p) {
-    return hull::shape::insideSolid(p, kHullMargin);
+    float floor;
+    if (collision::roomFloorAt(p,floor)) return false;
+    if (p.z>136.f && p.z<149.f && p.y<13.f &&
+        break_plant::contact(p).inside>-kHullMargin) return true;
+    if(p.y<10.f && p.z>68.f && p.z<146.f && slide::contact(p).inside>-kHullMargin)return true;
+    if(p.y>16.f && p.z>64.f && p.z<126.f && deck_remains::contact(p).inside>-kHullMargin)return true;
+    return hull::shape::insideSolid(p,kHullMargin);
 }
 
 // Push a penetrating point out along the cheapest axis and return the outward
@@ -106,13 +116,15 @@ void Rov::init(const glm::vec3& position, float yawRadians, float pitchRadians) 
     m_previousState = m_state;
 }
 
-void Rov::setPose(const glm::vec3& position, float yawDegrees, float pitchDegrees) {
+void Rov::setPose(const glm::vec3& position, float yawDegrees, float pitchDegrees, bool zoom) {
     const float gear = m_state.gear;
     const bool depthHold = m_state.depthHold;
     init(position, yawDegrees * kDegToRad, pitchDegrees * kDegToRad);
     m_state.gear = gear;
     m_state.depthHold = depthHold;
     m_state.depthHoldTarget = kSeaLevelY - position.y;   // the autopilot holds the new depth
+    if (zoom) m_state.fovY = m_fovTarget = kFovZoom;
+    m_previousState = m_state;
 }
 
 void Rov::toggleDepthHold() {
@@ -211,8 +223,13 @@ void Rov::step(float dt, const PilotInput& pilot) {
 
 void Rov::applyWorldLimits() {
     // Sediment: keep the camera (and the lamps) clear of the seafloor.
-    const float ground = noise::seabedHeight(m_state.position.x, m_state.position.z) +
-                         kSeabedClearance;
+    float floor=0.f;
+    const auto& p=m_state.position;
+    if (!collision::roomFloorAt(p,floor)) {
+        const float bed=noise::seabedHeight(p.x,p.z);
+        floor=std::max(bed,break_plant::siltTop(p.x,p.z,bed-.23f));
+    }
+    const float ground=floor+kSeabedClearance;
     if (m_state.position.y < ground) {
         m_state.position.y = ground;
         if (m_state.velocity.y < 0.0f) m_state.velocity.y = 0.0f;
@@ -239,8 +256,11 @@ void Rov::applyWorldLimits() {
         m_state.velocity.z = std::max(m_state.velocity.z, 0.0f);
     }
     // The wreck is solid: slide along the plating instead of flying through it.
+    glm::vec3 fixtureBase=m_state.position-glm::vec3(0,.21f,0);
+    const bool fixture=manifest::resolveFixtures(fixtureBase,m_state.velocity,.21f,.42f);
+    if(fixture)m_state.position=fixtureBase+glm::vec3(0,.21f,0);
     const glm::vec3 pushDir = resolveHull(m_state.position);
-    m_state.touchingHull = glm::dot(pushDir, pushDir) > 0.0f;
+    m_state.touchingHull = fixture || glm::dot(pushDir, pushDir) > 0.0f;
     if (m_state.touchingHull) {
         const float into = glm::dot(m_state.velocity, pushDir);
         if (into < 0.0f) m_state.velocity -= pushDir * into;   // kill the inward component

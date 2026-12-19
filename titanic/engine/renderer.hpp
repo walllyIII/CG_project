@@ -1,5 +1,6 @@
 #pragma once
 #include "engine/render_types.hpp"
+#include "engine/pass_timers.hpp"
 #include "engine/decals.hpp"
 #include "engine/gtao.hpp"
 #include "engine/light_env.hpp"
@@ -50,6 +51,7 @@ public:
     // Exposure multiplier in use (GPU readback: debug panel / logs only).
     float currentExposure() const { return m_post.currentExposure(m_params); }
 
+    PassTimers& passTimers() { return m_timers; }
     int width() const { return m_width; }
     int height() const { return m_height; }
     float aspect() const { return m_height > 0 ? (float)m_width / (float)m_height : 1.0f; }
@@ -63,11 +65,21 @@ private:
     void updateLights(const FrameInput& frame, const RenderParams& params);
     void bakeProbes(const RenderParams& params);
     void shadowPass(const Scene& scene);
-    void opaquePass(const Scene& scene, const RenderParams& params);
+    void opaquePass(const Scene& scene, const RenderParams& params, float time);
     void temporalPass(int mode);
     void updateCenterRange(bool interactive);
+    void measureStill(const Scene& scene, float time);
+    void selectItems(const Scene& scene);
+    void drawDepth(const Scene& scene, float time);
     void resetCenterRange();
 
+    PassTimers m_timers;
+    struct InView {
+        int room = -1;
+        Mesh::Ranges ranges;
+    };
+    std::vector<InView> m_inView;
+    std::vector<size_t> m_visible;
     int m_width = 0, m_height = 0;
 
     GLuint m_sceneColor = 0, m_sceneDepth = 0;
@@ -93,17 +105,22 @@ private:
     };
     std::vector<ShadowCaster> m_shadowCasters;
     std::array<glm::mat4, kMaxLights> m_shadowMatrices{};
+    std::array<glm::mat4, kMaxLights> m_casterClip{};
     std::array<bool, kMaxLights> m_shadowValid{};
 
     GLuint m_rangePbo = 0;
     GLsync m_rangeFence = nullptr;
     float m_rangeNear = 0.0f, m_rangeFar = 0.0f;
     float m_centerRange = 0.0f;
+    float m_lampRange = 0.f, m_lampFold = 0.f;
+    bool m_lampSample = false;
 
     Shader m_shadowShader;
+    Shader m_prepassShader;
     Shader m_surfaceShader;
     Shader m_temporalShader;
     GLuint m_whiteTexture = 0;
+    GLuint m_noisePlane = 0, m_noiseVolume = 0;
     GLuint m_flatNormalTexture = 0;
 
     FullscreenTriangle m_fullscreen;

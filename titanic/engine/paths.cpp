@@ -1,14 +1,15 @@
 #include "engine/paths.hpp"
 #include "engine/log.hpp"
 #include <windows.h>
+#include <filesystem>
 #include <cstdlib>
 #include <string>
 
 namespace {
 
 bool dirExists(const std::string& path) {
-    DWORD attrs = GetFileAttributesA(path.c_str());
-    return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY);
+    std::error_code error;
+    return std::filesystem::is_directory(std::filesystem::u8path(path),error);
 }
 
 }
@@ -23,42 +24,49 @@ std::string join(const std::string& a, const std::string& b) {
 }
 
 bool ensureDir(const std::string& path) {
-    std::string p = path;
-    if (p.empty()) return false;
-    for (char& c : p) {
-        if (c == '/') c = '\\';
-    }
-    // Create each parent component, then the leaf.
-    size_t pos = 0;
-    while ((pos = p.find('\\', pos + 1)) != std::string::npos) {
-        std::string sub = p.substr(0, pos);
-        if (sub.size() == 2 && sub[1] == ':') continue;
-        CreateDirectoryA(sub.c_str(), nullptr);
-    }
-    CreateDirectoryA(p.c_str(), nullptr);
-    return dirExists(p);
+    if(path.empty()) return false;
+    std::error_code error;
+    const auto dir=std::filesystem::u8path(path);
+    return std::filesystem::create_directories(dir,error) || std::filesystem::is_directory(dir,error);
 }
 
 const std::string& exeDir() {
-    static std::string dir = [] {
-        char buffer[MAX_PATH] = {};
-        DWORD n = GetModuleFileNameA(nullptr, buffer, MAX_PATH);
-        std::string s(buffer, n);
-        size_t cut = s.find_last_of("\\/");
-        return cut == std::string::npos ? std::string(".") : s.substr(0, cut);
+    static const std::string dir = [] {
+        std::wstring file(MAX_PATH,L'\0');
+        for (;;) {
+            const DWORD n=GetModuleFileNameW(nullptr,file.data(),static_cast<DWORD>(file.size()));
+            if (!n) return std::string(".");
+            if (n<file.size()) {
+                file.resize(n);
+                return std::filesystem::path(file).parent_path().u8string();
+            }
+            if (file.size()>=32768) return std::string(".");
+            file.resize(file.size()*2);
+        }
     }();
     return dir;
+}
+
+std::string fromEnv(const wchar_t* name) {
+    const auto* value=_wgetenv(name);
+    return value && *value ? std::filesystem::path(value).u8string() : std::string();
 }
 
 const std::string& shaderDir() {
     static std::string dir = [] {
         const std::string exe = exeDir();
-        const char* env = std::getenv("TITANIC_SHADERS");
+        // Hot-reload in the usual CMake build layouts without embedding
+        // a path to the developer's checkout in the shipped executable.
+        const auto buildShaders=[](const std::string& root) -> std::string {
+            std::error_code ec;
+            const auto cache=std::filesystem::u8path(join(root,"CMakeCache.txt"));
+            if (!std::filesystem::is_regular_file(cache,ec)) return {};
+            return join(root, "..\\titanic\\shaders");
+        };
         const std::string candidates[] = {
-            env ? std::string(env) : std::string(),
-#ifdef TITANIC_SHADER_DIR
-            std::string(TITANIC_SHADER_DIR),   // this build tree: R reloads what you edit
-#endif
+            fromEnv(L"TITANIC_SHADERS"),
+            buildShaders(exe),
+            buildShaders(join(exe,"..")),
             join(exe, "shaders"),              // shipped layout: titanic.exe + shaders\\
             join(exe, "..\\titanic\\shaders"),
             join(exe, "..\\..\\titanic\\shaders"),

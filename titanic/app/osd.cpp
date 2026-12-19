@@ -273,6 +273,14 @@ void Osd::buildAdsHud(const OsdData& data, int fontScale, int linePitch) {
         emitLine(fw * 0.805f, fh * 0.135f, fw * 0.845f, fh * 0.11f, 1.0f, scratch);
     }
 
+    if(data.diveEnded) {
+        emitQuad(0,0,fw,fh,glm::vec4(.002f,.012f,.018f,.94f));
+        textCentered(fw*.5f,fh*.37f,"ADS-12    /    SIGNAL LOST",kAdsCrit);
+        textCentered(fw*.5f,fh*.47f,"LIFE SUPPORT DEPLETED",kAdsText);
+        textCentered(fw*.5f,fh*.62f,"ENTER  RESTART DIVE     ESC  QUIT",kAdsSubtle);
+        return;
+    }
+
     // ---------- top-left: depth + walk/swim -----------------------------------
     std::snprintf(row, sizeof(row), "DEPTH  %5.1f m", (double)clampf(data.depthMeters, 0.0f, 9999.9f));
     text((float)marginX, (float)marginY, row, kAdsText);
@@ -344,18 +352,84 @@ void Osd::buildAdsHud(const OsdData& data, int fontScale, int linePitch) {
         textCentered(cx, baseY - 13.0f * fontScale, row, kAdsText);
     }
 
-    // ---------- bottom-left: current objective --------------------------------
-    {
-        const float y = fh - (float)marginY - 8.0f * (float)fontScale;
-        const char* task = (data.taskLine && data.taskLine[0]) ? data.taskLine : "SURVEY THE FORWARD WRECK";
-        text((float)marginX, y, task, kAdsText);
-        if (data.taskProgress > 0.001f) {
-            const int recovered = (int)std::lround(clampf(data.taskProgress, 0.0f, 1.0f) * 4.0f);
-            std::snprintf(row, sizeof(row), "%d/4", recovered);
-            textRight(fw - marginX, y, row, kAdsSubtle);
+    const float fs=float(fontScale), lp=float(linePitch);
+    const glm::vec4 brass(.95f,.78f,.47f,1.f), sea(.49f,.88f,.84f,1.f);
+    const glm::vec4 ink(.015f,.045f,.06f,.82f);
+    const glm::vec4 accent=data.caseActive?brass:sea;
+    const float mid=fw*.5f;
+    auto strip=[&](float y,const char* s,const glm::vec4& colour) {
+        float half=.5f*textWidthPx(s,fontScale)+6.f*fs;
+        emitQuad(mid-half,y-3*fs,mid+half,y+10*fs,ink);
+        textCentered(mid,y,s,colour);
+    };
+    // A single low instrument line. Show Q hints at the top, away from
+    // the lower compass and the player hands.
+    if(!data.logVisible && !data.combination) {
+        const float y=fh-marginY-8.f*fs;
+        const char* task=data.taskLine?data.taskLine:"SURVEY THE WRECK";
+        text(float(marginX),y,task,accent);
+        if(data.caseActive)
+            std::snprintf(row,sizeof(row),"B-64  %d / 5",data.caseSteps);
+        else std::snprintf(row,sizeof(row),"SALVAGE  %d / 4",int(std::lround(data.taskProgress*4.f)));
+        if(textWidthPx(task,fontScale)+textWidthPx(row,fontScale)+3*marginX<w)
+            textRight(fw-marginX,y,row,kAdsText);
+        const float hintY=float(marginY);
+        const char* help=data.guidedDemo ? "DEMO   F3 NEXT    J LOG    F TRACK" : "Q GUIDE   J LOG   F TRACK   I REFIT   F2 HELP";
+        if(textWidthPx(help,fontScale)>=int(fw*.55f))
+            help=data.guidedDemo?"F3 NEXT   J LOG   F TRACK":"Q GUIDE  J LOG  F TRACK  I REFIT  F2";
+        if(data.reserve>=0.f)help="SPACE  ASCEND     SHIFT  BOOST";
+        if(textWidthPx(help,fontScale)<int(fw*.55f)) {
+            const float hw=.5f*textWidthPx(help,fontScale)+4*fs;
+            emitQuad(mid-hw,hintY-2*fs,mid+hw,hintY+9*fs,glm::vec4(.009f,.016f,.022f,.52f));
+            textCentered(mid,hintY,help,kAdsText);
         }
-        if (data.hint && data.hint[0] != '\0') {
-            text((float)marginX, y - (float)linePitch, data.hint, kAdsSubtle);
+        if(data.reserve>=0.f){
+            std::snprintf(row,sizeof(row),"EMERGENCY RESERVE   %.1f s",data.reserve);
+            strip(fh*.70f,row,kAdsCrit);
+        } else if(data.action) {
+            strip(fh*.70f,data.action,kAdsText);
+            if(data.exposureProgress>=0 && data.exposureProgress<1.f){
+                const float yb=fh*.70f+11.f*fs;
+                emitQuad(mid-61*fs,yb,mid+61*fs,yb+1.5f*fs,ink);
+                emitQuad(mid-61*fs,yb,mid+(122*data.exposureProgress-61)*fs,yb+1.5f*fs,sea);
+            }
+        }
+        if(data.news) strip(hintY+lp*2.7f,data.news,sea);
+        else if(data.waypoint) {
+            const float ha=data.headingError*kRadToDeg;
+            char turn[24]="AHEAD",depth[32]="LEVEL";
+            if(std::abs(ha)>5.f)
+                std::snprintf(turn,sizeof(turn),"%s %02d",ha>0 ? "RIGHT" : "LEFT",int(std::abs(ha)+.5f));
+            if(std::abs(data.rise)>.18f)
+                std::snprintf(depth,sizeof(depth),"%s %.1f m",data.rise>0?"UP":"DN",std::abs(data.rise));
+            std::snprintf(row,sizeof(row),"%s   %.1f m    %s    %s",data.waypoint,data.range,turn,depth);
+            if(data.pointing) {
+                strip(hintY+lp*2.7f,row,accent);
+                const auto q=data.projected;
+                const float edge=std::max(std::abs(q.x)/.74f,std::abs(q.y)/.50f);
+                const auto pt=glm::vec2(mid,.5f*fh)*(1.f+q/std::max(edge,1.f));
+                const float r=4.2f*fs;
+                if(edge>1.f){
+                    const auto dir=glm::normalize(pt-glm::vec2(mid,.5f*fh));
+                    const auto side=glm::vec2(-dir.y,dir.x);
+                    for (float sign:{-1.f,1.f}) {
+                        const auto arm=pt+r*(side*sign-1.12f*dir);
+                        emitLine(pt.x,pt.y,arm.x,arm.y,1.24f*fs,accent);
+                    }
+                } else {
+                    const float x=pt.x,y=pt.y;
+                    const glm::vec2 p[4]={{x-r,y},{x,y-r},{x+r,y},{x,y+r}};
+                    for(int i=0;i<4;++i) {
+                        const auto b=p[(i+1)%4];
+                        emitLine(p[i].x,p[i].y,b.x,b.y,1.0f*fs,accent);
+                    }
+                }
+            } else {
+                // Keep a small bearing between sonar pulses for long swims.
+                if(textWidthPx(row,fontScale)>int(.63f*fw))
+                    std::snprintf(row,sizeof(row),"%s   %s   %s",data.waypoint,turn,depth);
+                textCentered(mid,hintY+lp,row,accent);
+            }
         }
     }
 
@@ -388,6 +462,49 @@ void Osd::buildAdsHud(const OsdData& data, int fontScale, int linePitch) {
             emitLine(cx + radius * std::cos(a0), cy + radius * std::sin(a0), cx + radius * std::cos(a1),
                      cy + radius * std::sin(a1), std::max(1.0f, 0.9f * (float)fontScale),
                      glm::vec4(0.78f, 0.91f, 0.96f, alpha));
+        }
+    }
+
+    if(data.logVisible || data.combination) {
+        const bool keypad=data.combination;
+        // Leave the wheels visible while typing. On narrow windows the
+        // numeric dialog falls back to centre alignment.
+        const float hw=std::min(.475f*fw,(keypad?70.f:144.f)*fs);
+        const float panel=keypad && fw>440.f*fs ? fw-marginX-hw : mid;
+        const float top=fh*.5f-(keypad?4.99f:4.53f)*lp;
+        const float bottom=fh-top;
+        const float left=panel-hw, right=panel+hw;
+        if(!keypad)emitQuad(0,0,fw,fh,glm::vec4(.003f,.010f,.014f,.30f));
+        emitQuad(left,top,right,bottom,glm::vec4(.013f,.052f,.068f,.96f));
+        emitQuad(left,top,right,top+fs,brass);
+        if(keypad) {
+            textCentered(panel,top+.70f*lp,"B-64    INNER LOCK",brass);
+            textCentered(panel,top+1.76f*lp,data.rejected?"TRY AGAIN":"SET THREE DIALS",
+                         data.rejected?kAdsCrit:kAdsSubtle);
+            for(int k=0;k<3;++k) {
+                const float x=panel+float(k-1)*25.f*fs;
+                const float y=top+2.78f*lp;
+                const bool active=k==int(data.inputDigits.size());
+                const char digit[]={k<int(data.inputDigits.size()) ? data.inputDigits[size_t(k)] : '-',0};
+                emitQuad(x-9*fs,y,x+9*fs,y+17*fs,glm::vec4(.06f,.13f,.14f,.95f));
+                emitQuad(x-9*fs,y+16*fs,x+9*fs,y+17*fs,active?brass:kAdsSubtle);
+                textCentered(x,y+4.5f*fs,digit,active?brass:kAdsText);
+            }
+            if(data.tapeHint)std::snprintf(row,sizeof(row),"J   TAPE    %s",data.tapeHint);
+            textCentered(panel,top+4.65f*lp,data.tapeHint?row:"J   CHECK TAPE",brass);
+            textCentered(panel,top+5.76f*lp,"0-9   TYPE",kAdsText);
+            textCentered(panel,top+6.75f*lp,"BACKSPACE   ERASE",kAdsText);
+            textCentered(panel,top+7.74f*lp,"ENTER   UNLOCK",sea);
+            textCentered(panel,top+8.73f*lp,"ESC   LEAVE",kAdsText);
+        } else {
+            const float x=left+10*fs;
+            text(x,top+.68f*lp,"DIVE LOG   /   B-64",brass);
+            std::snprintf(row,sizeof(row),"SALVAGE  %d / 4",int(std::lround(data.taskProgress*4.f)));
+            textRight(right-10*fs,top+.68f*lp,row,kAdsSubtle);
+            for (int k=0;k<5;++k)
+                text(x,top+(k+2.0f)*lp,data.evidence[size_t(k)].c_str(),kAdsText);
+            emitQuad(x,bottom-1.96f*lp,right-10*fs,bottom-1.96f*lp+.7f*fs,kAdsSubtle);
+            text(x,bottom-1.31f*lp,"F   SWITCH ROUTE     J   CLOSE",sea);
         }
     }
 

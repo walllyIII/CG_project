@@ -24,7 +24,7 @@ uniform vec4 uLightColor[MAX_LIGHTS];       // rgb on-axis radiant intensity, w 
 uniform vec4 uLightCone[MAX_LIGHTS];        // x cosInner, y cosOuter, z near, w far
 uniform mat4 uLightViewProj[MAX_LIGHTS];
 uniform int uShadowsOn;
-uniform float uLightShadow[MAX_LIGHTS];     // 0 = no shadow layer for this light
+uniform float uLightShadow[MAX_LIGHTS];     // one-based layer, 0 for a fill lamp
 uniform sampler2DArrayShadow uShadowCmp;    // hardware 2x2 PCF compare
 uniform sampler2DArray uShadowTex;          // raw depth for the blocker search
 uniform sampler2D uWaterLut;                // T_rgb(total path), u = sqrt(d / WATER_LUT_MAX)
@@ -89,14 +89,19 @@ float shadowSimple(int i, vec3 P) {
     vec2 uv = c.xy / c.w * 0.5 + 0.5;
     if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return 1.0;
     float ref = shadowDepth(c.w - 0.06, uLightCone[i].z, uLightCone[i].w);
-    return texture(uShadowCmp, vec4(uv, float(i), ref));
+    return texture(uShadowCmp, vec4(uv, uLightShadow[i]-1., ref));
 }
 
 // Percentage-closer soft shadows: blocker search -> penumbra estimate -> PCF.
 // The comparison depth follows the receiver plane, so wide kernels do not
 // self-shadow sloped plating and only a tiny constant bias is needed.
+#ifdef WL_BALANCED
+#define PCSS_BLOCKER_TAPS 4
+#define PCSS_FILTER_TAPS 5
+#else
 #define PCSS_BLOCKER_TAPS 6
 #define PCSS_FILTER_TAPS 8
+#endif
 float shadowPCSS(int i, vec3 P, vec3 N, float rotation) {
     if (uShadowsOn == 0 || uLightShadow[i] < 0.5) return 1.0;
     vec3 lightPos = uLightPosRadius[i].xyz;
@@ -135,7 +140,7 @@ float shadowPCSS(int i, vec3 P, vec3 N, float rotation) {
     float blockerCount = 0.0;
     for (int k = 0; k < PCSS_BLOCKER_TAPS; ++k) {
         vec2 o = vogelDisk(k, PCSS_BLOCKER_TAPS, rotation) * searchUv;
-        float depth = texture(uShadowTex, vec3(uv + o, float(i))).r;
+        float depth = texture(uShadowTex, vec3(uv + o, uLightShadow[i]-1.)).r;
         float d = (nearZ * farZ) / (nearZ + (1.0 - depth) * (farZ - nearZ));
         if (d < z + dot(grad, o) - bias) {
             blockerSum += d;
@@ -154,7 +159,7 @@ float shadowPCSS(int i, vec3 P, vec3 N, float rotation) {
     for (int k = 0; k < PCSS_FILTER_TAPS; ++k) {
         vec2 o = vogelDisk(k, PCSS_FILTER_TAPS, rotation + 1.7) * filterUv;
         float ref = shadowDepth(z + dot(grad, o) - bias, nearZ, farZ);
-        lit += texture(uShadowCmp, vec4(uv + o, float(i), ref));
+        lit += texture(uShadowCmp, vec4(uv + o, uLightShadow[i]-1., ref));
     }
     return lit / float(PCSS_FILTER_TAPS);
 }

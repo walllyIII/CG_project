@@ -13,14 +13,19 @@ struct Options {
     int frames = 600;
     int warmup = 120;
     bool benchmarkPath = false;
+    bool gpuTimings = false;
+    bool balanced = false;   // fewer samples only, keep the same render size and maps
+    bool videoOnly = false;   // optional direct MP4 output for --record
+    bool guidedDemo = false;    // enable F3 inspection stops, without completing tasks
     int vsync = 1;
+    int limitFps = 0;   // interactive frame pacing only, separate from recording FPS
     bool windowed = false;    // interactive: start in a window instead of borderless fullscreen
     float scale = 1.0f;       // interactive: render resolution = window pixels * scale
     bool scaleGiven = false;  // false: pick the scale so the render is at most 1440 lines tall
     bool help = false;
 };
 
-constexpr int kViewCount = 15;
+constexpr int kViewCount = 29;
 
 bool parseOptions(int argc, char** argv, Options& out, std::string& error);
 void printUsage();

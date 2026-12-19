@@ -17,7 +17,7 @@ struct AdsInput {
     bool interact = false;      // E
     bool scan = false;          // Q (edge-triggered)
     bool lightAim = false;      // MMB held: mouse aims the hand lamp instead of the head
-    bool zoom = false;          // RMB: camera zoom (silt blower is on RMB in the gameplay pass)
+    bool zoom = false;          // RMB: silt blower in the pressure suit
 };
 
 enum class AdsMode { Walking, Swimming };
@@ -52,11 +52,11 @@ struct AdsState {
     bool handLampAim = false;    // MMB: lamp decoupled from the head
     glm::vec2 handLampYawPitch{0.0f, 0.0f};   // lamp direction relative to the head
 
-    // Rescue state (v2 9.2). Not wired to a mission chain yet: when either resource is
+    // Rescue state (v2 9.2). When either resource is
     // empty the pilot has 10 s to get back to the ARGONAUT, then the dive is lost.
     bool rescueCountdown = false;
     float rescueSeconds = 0.0f;
-    bool rescued = false;
+    bool rescued = false;       // true on the frame the tender swaps life support
     bool missionFailed = false;
 };
 
@@ -76,6 +76,7 @@ public:
     glm::vec3 right() const;
     glm::vec3 up() const;
     const AdsState& state() const { return m_state; }
+    static constexpr float eyeHeight() { return 1.72f; }
 
     // Called on every footfall (App routes it to silt particles + deformation footprints).
     std::function<void(const glm::vec3& footWorldPosition, float radius)> onFootstep;
@@ -85,6 +86,10 @@ public:
     // The App may tell the controller where the ARGONAUT is so the rescue countdown can
     // succeed (v2 9.2: get back within 10 s). Optional; -1e9 y means "unknown".
     void setRescuePoint(const glm::vec3& argusWorld) { m_rescuePoint = argusWorld; }
+    void refit();
+    void setWorkLights(bool enabled) { m_workLights=enabled; }
+    static constexpr float dockRadius=6.f;
+    static constexpr float reserveSeconds=10.f;
     // Free-exploration mode: life support / battery do not drain (demo & screenshots).
     void setInfiniteResources(bool infinite) { m_infiniteResources = infinite; }
     // Hide the first-person rig (set by TITANIC_GEAR=0; also useful for dev captures).
@@ -111,7 +116,8 @@ private:
     float m_toolCooldown = 0.0f;      // silt blower cadence
     float m_thrusterFraction = 0.0f;  // 0..1, for HUD/audio hooks
     float m_holdDepthY = 0.0f;        // swimming auto depth hold target (feet Y)
-    float m_oxygenNominal = 48.0f * 60.0f;
+    bool m_workLights=true;
+    bool m_initialized=false;
     bool m_infiniteResources = false;
     bool m_gearVisible = true;
     bool m_hadWalkContact = false;

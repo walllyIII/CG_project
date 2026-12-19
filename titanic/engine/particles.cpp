@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <filesystem>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -63,7 +64,7 @@ GLint g_simDtLoc = -1, g_simTimeLoc = -1, g_cameraWrapLoc = -1, g_currentLoc = -
 float g_simTime = 0.0f;
 
 std::string readTextFile(const std::string& path) {
-    std::ifstream in(path, std::ios::binary);
+    std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
     if (!in) return std::string();
     std::ostringstream ss;
     ss << in.rdbuf();

@@ -23,6 +23,22 @@ float hash13(vec3 p3) {
     return fract((p3.x + p3.y) * p3.z);
 }
 
+// Surface-only lattice. textureLod keeps the smooth curve even inside
+// material branches and preserves the existing per-octave distance fades.
+#ifdef MATERIAL_LATTICE
+uniform sampler2D uNoisePlane;
+uniform sampler3D uNoiseVolume;
+float vnoise2(vec2 p) {
+    vec2 f=fract(p);
+    vec2 q=floor(p)+f*f*(3.-2.*f)+.5;
+    return textureLod(uNoisePlane, q/vec2(textureSize(uNoisePlane,0)), 0.).x;
+}
+float vnoise3(vec3 p) {
+    vec3 f=fract(p);
+    vec3 q=floor(p)+f*f*(3.-2.*f)+.5;
+    return textureLod(uNoiseVolume, q/vec3(textureSize(uNoiseVolume,0)), 0.).x;
+}
+#else
 // 2D value noise, 0..1
 float vnoise2(vec2 p) {
     vec2 i = floor(p);
@@ -51,6 +67,8 @@ float vnoise3(vec3 p) {
     return mix(mix(mix(n000, n100, f.x), mix(n010, n110, f.x), f.y),
                mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y), f.z);
 }
+
+#endif
 
 // Fractal sums, 0..1 (mean 0.5)
 float fbm2(vec2 p, int octaves) {

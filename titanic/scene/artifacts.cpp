@@ -1,5 +1,6 @@
 #include "scene/artifacts.hpp"
 #include "scene/geo.hpp"
+#include "scene/case_props.hpp"
 #include "scene/interior_boiler.hpp"
 #include "scene/interior_marconi.hpp"
 #include "scene/interior_stairs.hpp"
@@ -69,8 +70,7 @@ void localBox(MeshData& m, const geo::Frame& f, const glm::vec3& centre, const g
 // ===========================================================================
 void buildBell(MeshData& m) {
     m.kind = surface_kind::kSteel;
-    // hanger rod up to the beam (the stairs room keeps the transverse beam itself)
-    geo::tube(m, {glm::vec3(0.0f, 0.58f, 0.0f), glm::vec3(0.0f, 0.30f, 0.0f)}, 0.028f, 5, 0.55f, true);
+    // The hanger belongs to the fixed stairwell beam. Only the crown loop moves.
     // crown loop
     {
         geo::Frame rf = geo::frameFromY(glm::vec3(0.0f, 0.27f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f),
@@ -82,7 +82,11 @@ void buildBell(MeshData& m) {
     const std::vector<glm::vec2> profile = {{0.335f, -0.30f}, {0.345f, -0.27f}, {0.315f, -0.16f},
                                             {0.265f, -0.03f}, {0.215f, 0.08f},  {0.165f, 0.17f},
                                             {0.120f, 0.235f}, {0.070f, 0.275f}, {0.0f, 0.29f}};
-    geo::lathe(m, f, profile, 18, 0.42f, true);
+    m.kind=surface_kind::kBronze;
+    geo::lathe(m, f, profile, 52, 0.42f, false);
+    const std::vector<glm::vec2> lip={{.0f,.246f},{.115f,.19f},{.231f,-.031f},
+                                       {.308f,-.278f},{.321f,-.302f},{.335f,-.30f}};
+    geo::lathe(m,f,lip,52,.46f,false);
     // three cast bands around the waist
     for (int i = 0; i < 3; ++i) {
         const float y = -0.21f + 0.075f * (float)i;
@@ -92,7 +96,8 @@ void buildBell(MeshData& m) {
         rf.x = glm::vec3(1.0f, 0.0f, 0.0f);
         rf.y = glm::vec3(0.0f, 0.0f, 1.0f);
         rf.z = glm::vec3(0.0f, -1.0f, 0.0f);
-        geo::ring(m, rf, r, r, 0.010f, 16, 4, 0.5f);
+        m.kind=i==1?surface_kind::kBrass:surface_kind::kBronze;
+        geo::ring(m, rf, r, r, i==1?.006f:.009f, 52, 7, .68f);
     }
     // dark inside + clapper
     m.kind = surface_kind::kVoid;
@@ -111,34 +116,68 @@ void buildBoilerPlate(MeshData& m) {
     // local: +X right, +Y up, the plate front faces -Z (it hangs on the aft bulkhead
     // and is read from forward), matching interior_boiler::nameplatePos().
     m.kind = surface_kind::kSteel;
-    // dark backing/mount plate bolted to the bulkhead
-    geo::box(m, uprightFrame(glm::vec3(0.0f), 0.0f), glm::vec3(0.0f, 0.0f, 0.035f),
-             glm::vec3(0.72f, 0.44f, 0.028f), 0.30f);
-    // four stand-offs
-    for (int sx = -1; sx <= 1; sx += 2) {
-        for (int sy = -1; sy <= 1; sy += 2) {
-            geo::cylinder(m, glm::vec3(0.50f * (float)sx, 0.30f * (float)sy, 0.010f),
-                          glm::vec3(0.50f * (float)sx, 0.30f * (float)sy, 0.085f), 0.030f, 0.030f, 6, 0.45f, true);
+    // The room already owns the fixed backplate and the four mounts.
+    // Only this cast, removable serial plate travels with the diver.
+    using V=glm::vec3;
+    geo::Frame front{{0,0,-.163f},{-1,0,0},{0,1,0},{0,0,-1}};
+    m.kind=surface_kind::kBronze;
+    geo::box(m,front,{0,0,-.088f},{.655f,.377f,.075f},.49f);
+    m.kind=surface_kind::kBrass;
+    geo::box(m,front,{0,0,-.008f},{.64f,.36f,.008f},.69f);
+    m.kind=surface_kind::kShackle;
+    geo::box(m,front,{0,0,.001f},{.512f,.276f,.003f},.41f);
+    m.kind=surface_kind::kBrass;
+    for(float sign:{-1.f,1.f}) {
+        geo::box(m,front,{sign*.586f,0,.005f},{.008f,.32f,.006f},.56f);
+        geo::box(m,front,{0,sign*.333f,.005f},{.574f,.008f,.006f},.56f);
+        geo::box(m,front,{0,sign*.289f,.005f},{.495f,.004f,.006f},.68f);
+        geo::box(m,front,{0,sign*.104f,.006f},{.436f,.003f,.005f},.42f);
+    }
+    // Raised small capitals in the local frame. Text is an in-game
+    // inventory label, not an attribution to a historical foundry.
+    auto word=[&](const char* text,float height,float baseline){
+        const float advance=.83f*height;
+        float cursor=-.5f*advance*(std::char_traits<char>::length(text)-1);
+        for(const char* p=text;*p;++p,cursor+=advance){
+            auto stroke=[&](std::initializer_list<glm::vec2> path) {
+                std::vector<V> points;
+                for(auto v:path)points.push_back(front.point({cursor+v.x*height,baseline+v.y*height,.012f}));
+                geo::tube(m,points,.052f*height,7,.35f,true);
+            };
+            switch(*p){
+            case 'B':
+                stroke({{-.29f,-.48f},{-.29f,.48f},{.102f,.48f},{.24f,.37f},{.24f,.14f},{.09f,0},{-.29f,0}});
+                stroke({{.09f,0},{.29f,-.12f},{.29f,-.35f},{.12f,-.48f},{-.29f,-.48f}});break;
+            case 'O':stroke({{-.14f,-.47f},{-.29f,-.33f},{-.29f,.33f},{-.14f,.47f},
+                             {.14f,.47f},{.29f,.33f},{.29f,-.33f},{.14f,-.47f},{-.14f,-.47f}});break;
+            case 'I':
+                stroke({{0,-.48f},{0,.48f}});
+                for(float y:{-.48f,.48f})stroke({{-.199f,y},{.199f,y}});break;
+            case 'L':stroke({{-.28f,.48f},{-.28f,-.48f},{.29f,-.48f}});break;
+            case 'E':stroke({{.28f,.48f},{-.28f,.48f},{-.28f,-.48f},{.28f,-.48f}});
+                     stroke({{-.28f,.025f},{.175f,.025f}});break;
+            case 'R':stroke({{-.28f,-.48f},{-.28f,.48f},{.12f,.48f},{.26f,.355f},{.26f,.147f},
+                             {.12f,.031f},{-.28f,.031f}});stroke({{-.09f,.03f},{.31f,-.48f}});break;
+            case 'N':stroke({{-.28f,-.48f},{-.28f,.48f},{.28f,-.48f},{.28f,.48f}});break;
+            case 'A':stroke({{-.30f,-.48f},{0,.48f},{.30f,-.48f}});stroke({{-.18f,-.11f},{.18f,-.11f}});break;
+            case 'K':stroke({{-.29f,.48f},{-.29f,-.48f}});
+                     stroke({{.26f,.48f},{-.27f,-.05f},{.29f,-.48f}});break;
+            }
+        }
+    };
+    word("BOILER",.119f,.181f);
+    word("BANK",.105f,.002f);
+    auto serial=front;
+    serial.o=front.point({0,-.185f,.009f});
+    manifest::stamp(m,serial,"B-03",.091f,surface_kind::kBrass);
+    for(float sign:{1.f,-1.f}){
+        for(float y:{.002f,-.183f}) {
+            auto lineY=[&](float d){return front.point({sign*d,y,.011f});};
+            geo::cylinder(m,lineY(.189f),lineY(.383f),.005f,.005f,7,.39f);
+            geo::blob(m,lineY(.413f),{.011f,.011f,.008f},.11f,319u,5,9,.55f);
         }
     }
-    // the brass plate itself, proud of the backing
     const glm::vec3 c(0.0f, 0.0f, -0.045f);
-    geo::box(m, uprightFrame(glm::vec3(0.0f), 0.0f), c + glm::vec3(0.0f, 0.0f, -0.090f),
-             glm::vec3(0.62f, 0.34f, 0.020f), 0.88f);
-    geo::box(m, uprightFrame(glm::vec3(0.0f), 0.0f), c + glm::vec3(0.0f, 0.0f, -0.112f),
-             glm::vec3(0.66f, 0.38f, 0.008f), 0.70f);   // raised bevel rim
-    // engraved lettering: a wide title line + three text rows with a number block
-    m.kind = surface_kind::kSteel;
-    geo::box(m, uprightFrame(glm::vec3(0.0f), 0.0f), c + glm::vec3(-0.04f, 0.235f, -0.125f),
-             glm::vec3(0.42f, 0.030f, 0.006f), 0.10f);
-    for (int i = 0; i < 3; ++i) {
-        geo::box(m, uprightFrame(glm::vec3(0.0f), 0.0f),
-                 c + glm::vec3(-0.13f, 0.105f - 0.085f * (float)i, -0.125f), glm::vec3(0.30f, 0.017f, 0.006f), 0.10f);
-        geo::box(m, uprightFrame(glm::vec3(0.0f), 0.0f),
-                 c + glm::vec3(0.32f, 0.105f - 0.085f * (float)i, -0.125f), glm::vec3(0.09f, 0.017f, 0.006f), 0.10f);
-    }
-    // founder's crest: a small hexagon-ish boss
-    geo::blob(m, c + glm::vec3(-0.42f, -0.20f, -0.115f), glm::vec3(0.045f, 0.045f, 0.012f), 0.1f, 3u, 4, 8, 0.6f);
     // corner bolts through the plate
     m.kind = surface_kind::kSteel;
     for (int sx = -1; sx <= 1; sx += 2) {
@@ -153,12 +192,13 @@ void buildBoilerPlate(MeshData& m) {
 // ===========================================================================
 void buildMarconiCoil(MeshData& m) {
     const geo::Frame f = tiltedFrame(glm::vec3(0.0f), 24.0f, 3.0f, 0.0f);
-    m.kind = surface_kind::kSteel;
+    m.kind = surface_kind::kTimber;
     // wooden base board + feet
     localBox(m, f, glm::vec3(0.0f, -0.185f, 0.0f), glm::vec3(0.31f, 0.022f, 0.20f), 0.55f);
     for (int sx = -1; sx <= 1; sx += 2) {
         localBox(m, f, glm::vec3(0.26f * (float)sx, -0.205f, 0.0f), glm::vec3(0.035f, 0.018f, 0.19f), 0.5f);
     }
+    m.kind = surface_kind::kBronze;
     // brass end plates carrying the coil rod
     for (int sx = -1; sx <= 1; sx += 2) {
         localBox(m, f, glm::vec3(0.265f * (float)sx, -0.02f, 0.0f), glm::vec3(0.018f, 0.135f, 0.155f), 0.62f);
@@ -167,9 +207,19 @@ void buildMarconiCoil(MeshData& m) {
                           f.point(glm::vec3(0.265f * (float)sx, 0.125f, 0.125f * (float)sz)), 0.016f, 0.014f, 6, 0.3f, true);
         }
     }
+    // The hard-rubber former, collars and copper winding move with the
+    // artifact. Keep both desk clamps in the wireless room mesh.
+    m.kind=surface_kind::kShackle;
+    geo::cylinder(m,f.point({-.25f,.045f,0}),f.point({.25f,.045f,0}),.091f,.091f,24,.57f);
+    for(float s:{-1.f,1.f}) {
+        auto p=f.point({.232f*s,.045f,0});
+        geo::cylinder(m,p,p+.012f*s*f.x,.124f,.125f,24,.69f);
+        geo::cylinder(m,f.point({s*.265f,-.164f,0}),f.point({s*.265f,-.149f,0}),.02f,.018f,10,.69f);
+    }
+    m.kind=surface_kind::kBronze;
     // helical winding around the horizontal rod (axis = local X)
     std::vector<glm::vec3> helix;
-    const int turns = 9, perTurn = 10;
+    const int turns = 27, perTurn = 24;
     const float radius = 0.105f, x0 = -0.235f, x1 = 0.235f;
     for (int i = 0; i <= turns * perTurn; ++i) {
         const float t = (float)i / (float)(turns * perTurn);
@@ -177,7 +227,20 @@ void buildMarconiCoil(MeshData& m) {
         helix.push_back(f.point(glm::vec3(x0 + (x1 - x0) * t, 0.045f + std::cos(a) * radius,
                                           std::sin(a) * radius)));
     }
-    geo::tube(m, helix, 0.0115f, 5, 0.55f, false);
+    geo::tube(m,helix,.0067f,6,.29f,false);
+    for(float side:{-1.f,1.f}) {
+        auto axis=f.x*side;
+        auto p=f.point({.266f*side,.045f,0});
+        auto frame=geo::frameFromY(p,axis,f.y);
+        geo::lathe(m,frame,{{.094f,-.028f},{.117f,-.017f},{.117f,.016f},{.103f,.023f},
+                            {.049f,.024f},{.044f,.043f},{.023f,.058f}},26,.42f);
+        for(int j=0;j<6;++j) {
+            float a=j*geo::kTwoPi/6.f;
+            auto pin=frame.point({.072f*std::sin(a),.021f,.072f*std::cos(a)});
+            geo::cylinder(m,pin,pin+.011f*axis,.008f,.007f,6,.53f);
+        }
+    }
+    m.kind=surface_kind::kSteel;
     // the rod through the coil + slider knob
     geo::cylinder(m, f.point(glm::vec3(-0.30f, 0.045f, 0.0f)), f.point(glm::vec3(0.30f, 0.045f, 0.0f)), 0.013f,
                   0.013f, 6, 0.4f, true);
@@ -199,6 +262,7 @@ void buildMarconiCoil(MeshData& m) {
 void buildBinnacle(MeshData& m) {
     const geo::Frame f = tiltedFrame(glm::vec3(0.0f), -20.0f, 6.0f, 0.0f);
     m.kind = surface_kind::kSteel;
+    m.kind=surface_kind::kBronze;
     // brass base plate and its bolts
     localBox(m, f, glm::vec3(0.0f, -0.305f, 0.0f), glm::vec3(0.215f, 0.018f, 0.215f), 0.62f);
     for (int sx = -1; sx <= 1; sx += 2)
@@ -217,7 +281,7 @@ void buildBinnacle(MeshData& m) {
     // domed brass hood + finial
     const std::vector<glm::vec2> hood = {{0.235f, 0.095f}, {0.230f, 0.155f}, {0.185f, 0.215f},
                                          {0.115f, 0.265f}, {0.045f, 0.292f}, {0.0f, 0.298f}};
-    geo::lathe(m, f, hood, 16, 0.5f, true);
+    geo::lathe(m, f, hood, 40, 0.5f, true);
     geo::blob(m, f.point(glm::vec3(0.0f, 0.315f, 0.0f)), glm::vec3(0.032f, 0.035f, 0.032f), 0.1f, 3u, 4, 7, 0.4f);
     // the compass window: dark glass in a brass rim on the forward face
     m.kind = surface_kind::kVoid;
@@ -232,6 +296,7 @@ void buildBinnacle(MeshData& m) {
         rf.z = glm::cross(rf.x, rf.y);
         geo::ring(m, rf, 0.118f, 0.100f, 0.018f, 14, 4, 0.45f);
     }
+    m.kind=surface_kind::kBrass;
     // gimbal rings (vertical, fore-aft and athwartships)
     {
         geo::Frame g1;
@@ -258,88 +323,16 @@ void buildBinnacle(MeshData& m) {
     geo::ring(m, f, 0.06f, 0.06f, 0.012f, 8, 4, 0.5f);
 }
 
-// ===========================================================================
-// 5. the safe from the forward cargo hold (side quest)
-// ===========================================================================
-void buildSafe(MeshData& m) {
-    // same orientation as the wreck of the cargo hold: door faces forward-inboard
-    const geo::Frame f = tiltedFrame(glm::vec3(0.0f), -152.0f, 5.0f, 2.0f);
-    m.kind = surface_kind::kSteel;
-    const glm::vec3 half(0.44f, 0.44f, 0.38f);
-    // body: five panels, the door is the local +z face
-    for (int axis = 0; axis < 3; ++axis) {
-        for (int sgn = -1; sgn <= 1; sgn += 2) {
-            if (axis == 2 && sgn > 0) continue;
-            const float th = 0.035f;
-            glm::vec3 h(0.0f), off(0.0f);
-            if (axis == 0) {
-                h = glm::vec3(th, half.y - th, half.z - th);
-                off = glm::vec3((float)sgn * (half.x - th), 0.0f, 0.0f);
-            } else if (axis == 1) {
-                h = glm::vec3(half.x - th, th, half.z - th);
-                off = glm::vec3(0.0f, (float)sgn * (half.y - th), 0.0f);
-            } else {
-                h = glm::vec3(half.x - th, half.y - th, th);
-                off = glm::vec3(0.0f, 0.0f, (float)sgn * (half.z - th));
-            }
-            geo::box(m, f, off, h, 0.40f + 0.2f * (float)(sgn + 1));
-        }
-    }
-    // door plate, slightly ajar (bent in at the top)
-    {
-        const geo::Frame df = tiltedFrame(f.point(glm::vec3(0.0f, 0.0f, half.z)), -152.0f, 5.0f, 6.0f);
-        geo::box(m, df, glm::vec3(0.0f), glm::vec3(half.x - 0.06f, half.y - 0.06f, 0.030f), 0.35f);
-        geo::box(m, df, glm::vec3(0.0f, 0.0f, -0.035f), glm::vec3(half.x - 0.03f, half.y - 0.03f, 0.020f), 0.5f);
-        for (int hh = -1; hh <= 1; hh += 2) {
-            geo::cylinder(m, df.point(glm::vec3(-half.x + 0.07f, 0.28f * (float)hh, 0.03f)),
-                          df.point(glm::vec3(-half.x + 0.07f, 0.40f * (float)hh, 0.03f)), 0.035f, 0.035f, 6, 0.6f, true);
-        }
-        // combination dial
-        geo::Frame dial;
-        dial.o = df.point(glm::vec3(0.10f, 0.02f, 0.07f));
-        dial.z = glm::normalize(df.z);
-        dial.x = glm::normalize(glm::cross(dial.z, df.y));
-        dial.y = glm::cross(dial.z, dial.x);
-        geo::ring(m, dial, 0.105f, 0.105f, 0.018f, 12, 4, 0.7f);
-        geo::cylinder(m, dial.o, dial.o + dial.z * 0.035f, 0.055f, 0.048f, 8, 0.65f, true);
-        for (int sp = 0; sp < 3; ++sp) {
-            const float ang = geo::kTwoPi * (float)sp / 3.0f;
-            geo::cylinder(m, dial.o, dial.o + dial.x * (std::cos(ang) * 0.10f) + dial.y * (std::sin(ang) * 0.10f),
-                          0.010f, 0.008f, 4, 0.7f, true);
-        }
-        // handle + keyhole plate
-        geo::tube(m, {df.point(glm::vec3(0.26f, -0.14f, 0.05f)), df.point(glm::vec3(0.26f, -0.14f, 0.16f)),
-                      df.point(glm::vec3(0.26f, -0.26f, 0.16f))}, 0.022f, 5, 0.6f, true);
-        geo::box(m, df, glm::vec3(-0.20f, -0.14f, 0.05f), glm::vec3(0.05f, 0.07f, 0.012f), 0.6f);
-    }
-    // feet
-    for (int fx = -1; fx <= 1; fx += 2)
-        for (int fz = -1; fz <= 1; fz += 2) {
-            geo::box(m, f, glm::vec3(0.33f * (float)fx, -half.y - 0.06f, 0.28f * (float)fz),
-                     glm::vec3(0.07f, 0.07f, 0.07f), 0.5f);
-        }
-    // side handles
-    for (int sgn = -1; sgn <= 1; sgn += 2) {
-        geo::Frame rf;
-        rf.o = f.point(glm::vec3((float)sgn * (half.x + 0.03f), 0.18f, 0.0f));
-        rf.z = glm::normalize(f.x * (float)sgn);
-        rf.x = glm::normalize(glm::cross(rf.z, f.y));
-        rf.y = glm::cross(rf.z, rf.x);
-        geo::ring(m, rf, 0.12f, 0.10f, 0.020f, 10, 4, 0.6f);
-    }
-}
-
 // The Marconi room models only the bench mount + clamp; the induction coil itself is this
 // pickup, at the anchor exported by scene/interior_marconi.cpp.
 // Compass platform: s = 144, base x = -3.6, platform top y = deckSurfaceY - 0.06 + 1.34.
 const glm::vec3 kCompassBinnaclePos(-3.15f, 22.79f, 138.15f);
-const glm::vec3 kSafePos(4.05f, -1.47f, 52.60f);
 
 }  // namespace
 
 std::vector<Pickup> pickups() {
     std::vector<Pickup> out;
-    out.reserve(5);
+    out.reserve(4);
     auto add = [&](const char* id, const char* name, const glm::vec3& pos, float radius, auto builder) {
         Pickup p;
         p.id = id;
@@ -360,7 +353,6 @@ std::vector<Pickup> pickups() {
     add("boiler_nameplate", "Boiler Nameplate", interior_boiler::nameplatePos(), 0.95f, buildBoilerPlate);
     add("marconi_coil", "Marconi Coil", interior_marconi::keyItemPosition(), 1.00f, buildMarconiCoil);
     add("compass_binnacle", "Compass Binnacle", kCompassBinnaclePos, 1.10f, buildBinnacle);
-    add("safe", "Safe", kSafePos, 1.25f, buildSafe);
     size_t total = 0;
     for (const Pickup& p : out) total += p.mesh.triangles();
     logger::info("artifacts: %zu pickups, %zu tris total", out.size(), total);

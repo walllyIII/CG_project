@@ -1,5 +1,6 @@
 #pragma once
 #include "engine/math.hpp"
+#include "app/manifest.hpp"
 #include "scene/scene.hpp"
 
 #include <functional>
@@ -27,6 +28,12 @@ public:
     void init(const Scene& scene);
     void update(float dt, const Camera& camera, bool interact, bool scan, bool atArgus);
 
+    manifest::Trail& trail() { return m_trail; }
+    const manifest::Trail& trail() const { return m_trail; }
+    bool awaitingPickup() const { return (collected()>=4 && !complete()) || trail().returning(); }
+    int focusedItem() const { return m_focus; }
+    int lastPickup() const { return m_lastPickup; }
+    const char* prompt() const;
     int total() const { return m_count; }
     int collected() const;
     bool complete() const { return m_basketHooked; }
@@ -45,6 +52,8 @@ public:
     }
 
 private:
+    manifest::Trail m_trail;
+    int m_focus=-1,m_lastPickup=-1;
     Item m_items[16];
     int m_count = 0;
     bool m_basketHooked = false;

@@ -471,7 +471,7 @@ MeshData build() {
     // looks forward from astern, the near seabed is below the frame - but this sheet
     // stands up into it, so the break shot gets a foreground piece of steel.
     BigPlate p7;
-    p7.x = -2.0f;
+    p7.x = -7.9f;
     p7.z = 150.5f;
     p7.yawDeg = 98.0f;
     p7.tiltDeg = 0.0f;
@@ -486,7 +486,7 @@ MeshData build() {
     p7.curl = 1.0f;
     p7.buried = 0.75f;
     p7.standing = true;
-    p7.leanDeg = 38.0f;
+    p7.leanDeg = 51.0f;
     p7.ribs = true;
     addBigPlate(m, rng, p7);
 

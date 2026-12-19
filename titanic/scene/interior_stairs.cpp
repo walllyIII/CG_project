@@ -1,5 +1,6 @@
 #include "scene/interior_stairs.hpp"
 #include "scene/geo.hpp"
+#include "scene/landing.hpp"
 #include "scene/hull.hpp"
 #include "engine/log.hpp"
 
@@ -87,7 +88,13 @@ void boxAB(MeshData& m, const glm::vec3& lo, const glm::vec3& hi, float wear) {
 // Box from one corner and three edge vectors (any orientation).
 void boxEdges(MeshData& m, const glm::vec3& o, const glm::vec3& ex, const glm::vec3& ey,
               const glm::vec3& ez, float wear) {
-    const glm::vec3 nx = glm::normalize(ex), ny = glm::normalize(ey), nz = glm::normalize(ez);
+    // The torn plates use oblique axes. A face normal is perpendicular
+    // to its two edges, even if the third edge is skewed.
+    auto normal=[](glm::vec3 a,glm::vec3 b,glm::vec3 outward) {
+        glm::vec3 n=glm::normalize(glm::cross(a,b));
+        return glm::dot(n,outward)<0.f ? -n : n;
+    };
+    const glm::vec3 nx=normal(ey,ez,ex),ny=normal(ez,ex,ey),nz=normal(ex,ey,ez);
     auto v = [&](int i, int j, int k, const glm::vec3& n) {
         return geo::vertex(o + ex * (float)i + ey * (float)j + ez * (float)k, n,
                            glm::vec2((float)i + (float)k, (float)j), wear);
@@ -340,8 +347,7 @@ void skylightDrum(MeshData& m) {
     const int seg = 6;
     m.kind = surface_kind::kSteel;
     // four sides facing into the opening
-    for (int side = 0; side < 4; ++side) {
-        const bool alongX = side < 2;
+    for (int side = 0; side < 2; ++side) {
         const float fixed = (side % 2 == 0) ? -kBreachX : kBreachX;
         const glm::vec3 n = (side % 2 == 0) ? V(1.0f, 0.0f, 0.0f) : V(-1.0f, 0.0f, 0.0f);
         for (int i = 0; i < seg; ++i) {
@@ -352,7 +358,6 @@ void skylightDrum(MeshData& m) {
             flatQuad(m, V(fixed, yLo, a), V(fixed, yLo, b), V(fixed, yo1, b), V(fixed, yo0, a), n,
                      wearAt(fixed, yHi, 0.5f * (a + b)));
         }
-        (void)alongX;
     }
     for (int side = 0; side < 2; ++side) {
         const float fixed = side == 0 ? kBreachZ0 : kBreachZ1;
@@ -399,6 +404,66 @@ glm::vec2 breachRim(float a) {
     const float tz = std::abs(sn) > 1e-4f ? (0.5f * (kBreachZ1 - kBreachZ0)) / std::abs(sn) : 1e9f;
     const float t = std::min(tx, tz);
     return glm::vec2(c * t, kZCentre + sn * t);
+}
+
+
+// The iron fretwork under the torn skylight survives in sections. The
+// same vertical axis and lip as the actual shaft keep it out of the hole.
+void skylightTrim(MeshData& m) {
+    geo::Rng rng(13034u);
+    const auto up=V(0,1,0);
+    const float bottom=kA-.30f;
+    for(int side=0;side<4;++side) {
+        const bool longWall=side<2;
+        const float sign=(side&1)?1.f:-1.f;
+        const float half=longWall ? (kBreachZ1-kBreachZ0)*.5f : kBreachX;
+        const auto tangent=longWall?V(0,0,1):V(1,0,0);
+        const auto inward=longWall?V(-sign,0,0):V(0,0,-sign);
+        const auto p=V(0,bottom,kZCentre)-inward*(longWall?kBreachX:(kBreachZ1-kBreachZ0)*.5f);
+        auto at=[&](float u,float h,float z){return p+tangent*u+up*h+inward*z;};
+        m.kind=surface_kind::kShackle;
+        for(float h:{.04f,.165f,.84f,1.42f}) {
+            auto a=at(-half,h,.061f);
+            auto b=at(half,h,.061f);
+            geo::cylinder(m,a,b,h<.075f?.066f:.032f,h<.075f?.066f:.032f,8,.54f);
+        }
+        const int count=longWall ? 15 : 13;
+        const float span=2.f*half/count;
+        for(int i=0;i<count;++i) {
+            const float u=-half+i*span;
+            const auto start=at(u,.154f,.07f);
+            m.kind=surface_kind::kAnchor;
+            boxEdges(m,start-.034f*tangent-.068f*inward,tangent*.068f,up*1.27f,inward*.136f,.47f);
+            for(float h:{.25f,.72f,1.23f}) {
+                auto a=at(u,h,.113f);
+                geo::cylinder(m,a,a+inward*.049f,.027f,.025f,7,.53f);
+            }
+            // Thin arches, with unmatched ends where a strip broke away.
+            if (rng.next()>.19f) {
+                m.kind=surface_kind::kShackle;
+                std::vector<glm::vec3> curve;
+                int stop=rng.next()<.18f ? 6:12;
+                for(int j=0;j<=stop;++j) {
+                    float t=geo::kTwoPi*.5f*j/12.f;
+                    float sag=stop==6 ? .01f*j*j : 0.f;
+                    curve.push_back(at(u+span*(.5f-.47f*std::cos(t)),.29f+.45f*std::sin(t)-sag,.112f+.31f*sag));
+                }
+                geo::tube(m,curve,.019f,5,.42f);
+            }
+            if(rng.next()>.62f) continue;
+            m.kind=surface_kind::kRusticle;
+            float uStart=u+span*rng.range(.05f,.56f);
+            const float mean=rng.range(.07f,.37f);
+            for(int j=0;j<6;++j) {
+                auto root=at(uStart+.038f*j,.052f,.081f);
+                float h=mean*rng.range(.38f,1.56f);
+                float r=.012f+h*.052f;
+                geo::tube(m,{root,root-up*(.38f*h)+.017f*inward,
+                              root-up*(.8f*h)+.009f*inward,root-up*h+tangent*(rng.signedUnit()*.027f)},
+                              {r*1.44f,r,r*.63f,.002f},5,.54f,false,true,true);
+            }
+        }
+    }
 }
 
 void dome(MeshData& m) {
@@ -488,7 +553,10 @@ void stairFlight(MeshData& m, float yTop, float yBot, float xTop, float xBot, fl
     const int steps = 16;
     const float run = (xBot - xTop) / (float)steps;
     const float rise = (yTop - yBot) / (float)steps;
-    m.kind = surface_kind::kSteel;
+    m.kind = surface_kind::kTimber;
+    if(yTop>kBl) {
+        boxAB(m,V(-4.35f,yTop-.186f,z0-.09f),V(xTop+.13f,yTop,z1+.13f),.56f);
+    }
     for (int i = 0; i < intact; ++i) {
         const float xa = xTop + run * (float)i;
         const float xb = xa + run;
@@ -499,6 +567,7 @@ void stairFlight(MeshData& m, float yTop, float yBot, float xTop, float xBot, fl
         boxAB(m, V(xb - 0.04f, yt - rise, z0 + 0.04f), V(xb + 0.04f, yt - 0.06f, z1 - 0.04f),
               wearAt(xb, yt - rise, z0));
     }
+    m.kind = surface_kind::kShackle;
     // two stringers along the flight, ending (and drooping) wherever the steps stop
     for (int k = -1; k <= 1; k += 2) {
         const float z = 0.5f * (z0 + z1) + (float)k * (0.5f * (z1 - z0) - 0.12f);
@@ -524,8 +593,8 @@ void stairFlight(MeshData& m, float yTop, float yBot, float xTop, float xBot, fl
             const float y = yTop - rise * (float)i + 0.95f;
             rail.push_back(V(x, y, z));
         }
-        m.kind = surface_kind::kVoid;
-        geo::tube(m, rail, 0.045f, 4, 0.4f);
+        m.kind = surface_kind::kTimber;
+        geo::tube(m, rail, 0.051f, 8, 0.4f);
         m.kind = surface_kind::kSteel;
         for (int i = 0; i <= std::min(intact, 12); i += 4) {
             const float x = xTop + run * (float)i;
@@ -535,6 +604,7 @@ void stairFlight(MeshData& m, float yTop, float yBot, float xTop, float xBot, fl
     }
     // detached fragment of the flight hanging from the broken end
     if (hangFragment) {
+        m.kind = surface_kind::kTimber;
         const float xEnd = xTop + run * (float)intact;
         const float yEnd = yTop - rise * (float)intact;
         const float dir = run > 0.0f ? 1.0f : -1.0f;
@@ -545,7 +615,17 @@ void stairFlight(MeshData& m, float yTop, float yBot, float xTop, float xBot, fl
             boxEdges(m, o, V(dir * 0.46f, -tilt, 0.0f), V(0.0f, 0.07f, 0.0f), V(0.0f, 0.0f, 1.6f), 0.55f);
         }
     }
-    (void)seed;
+    if (yTop>kBl+.1f)
+        landing::rails(m, V(xTop,yTop,z0+.1f),run,rise,intact,seed);
+    else if(hangFragment) {
+        float d=run>0.f?1.f:-1.f;
+        m.kind=surface_kind::kShackle;
+        for(float z:{z0+.29f,z1-.29f}) {
+            const auto p=V(xTop+run*intact,yTop-rise*intact,z);
+            geo::tube(m,{p,p+V(.33f*d,-.32f,0),p+V(1.1f*d,-1.19f,0),
+                         p+V(1.78f*d,-1.93f,.03f)},.042f,5,.58f);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -558,6 +638,7 @@ void balustradeRun(MeshData& m, const glm::vec3& a, const glm::vec3& b, float fl
     const glm::vec3 dir = d / len;
     const int count = std::max(2, (int)std::round(len / 0.85f));
     const float h = 1.06f;
+    m.kind=surface_kind::kShackle;
     // posts (corroded iron) - some missing
     std::vector<float> present;
     for (int i = 0; i <= count; ++i) {
@@ -575,7 +656,26 @@ void balustradeRun(MeshData& m, const glm::vec3& a, const glm::vec3& b, float fl
         if (geo::hash1((float)s * 5.1f + (float)seed * 1.7f) < 0.28f) continue;
         const glm::vec3 p0 = a + dir * (len * u0), p1 = a + dir * (len * u1);
         const float sag = 0.05f * (geo::hash1((float)s + (float)seed) - 0.3f);
-        m.kind = surface_kind::kVoid;
+        // Fragments of curved wrought iron still attached below the rail.
+        m.kind=surface_kind::kShackle;
+        float span=glm::length(p1-p0);
+        if(span<1.3f) {
+            for(int k=0;k<3;++k) {
+                if(geo::hash1(k*9.89f+float(s)+seed)<.23f) continue;
+                const auto root=p0+dir*((k+.5f)*span/3.f)+V(0,floorY,0);
+                geo::tube(m,{root,root+V(0,.37f,0)+.016f*dir,root+V(0,.58f,0)},.015f,5,.5f);
+                for(float hand:{-1.f,1.f}) {
+                    std::vector<glm::vec3> curl;
+                    for(int j=0;j<=11;++j) {
+                        float a=j*.39f;
+                        float off=(.097f-.002f*j)*std::sin(a);
+                        curl.push_back(root+dir*(hand*off)+V(0,.735f-.172f*std::cos(a),0));
+                    }
+                    geo::tube(m,curl,.011f,5,.48f);
+                }
+            }
+        }
+        m.kind = surface_kind::kTimber;
         geo::tube(m, {V(p0.x, floorY + h + sag, p0.z), V(0.5f * (p0.x + p1.x), floorY + h + sag * 1.5f, 0.5f * (p0.z + p1.z)),
                       V(p1.x, floorY + h + sag, p1.z)},
                   0.055f, 4, 0.2f, false);
@@ -607,36 +707,85 @@ void bell(MeshData& m) {
 // collapsed chandelier hanging into the well
 // ---------------------------------------------------------------------------
 void chandelier(MeshData& m) {
-    m.kind = surface_kind::kSteel;
-    const glm::vec3 top(0.0f, kBoatDeckY + 1.30f, kZCentre - 0.4f);
-    const glm::vec3 hang(0.35f, 17.35f, kZCentre + 0.6f);
-    // chain, hanging in a lazy curve
-    std::vector<glm::vec3> chain;
-    for (int i = 0; i <= 9; ++i) {
-        const float t = (float)i / 9.0f;
-        glm::vec3 p = glm::mix(top, hang, t);
-        p.x += 0.35f * std::sin(t * 3.1f);
-        p.z += 0.30f * std::sin(t * 2.2f + 1.0f);
-        chain.push_back(p);
+    // The frame hangs to one side of the opening so a submersible can
+    // descend through the centre. The links terminate at the hub.
+    const auto top=V(.56f,kBoatDeckY+1.96f,kZCentre+.30f);
+    const auto hub=V(.91f,17.97f,kZCentre+1.21f);
+    const auto up=V(0,1,0);
+    auto point=[&](float t) {
+        return glm::mix(top,hub,t)+V(.16f,0,.07f)*std::sin(t*3.141593f);
+    };
+    m.kind=surface_kind::kShackle;
+    geo::cylinder(m,top+.085f*up,top-.074f*up,.086f,.068f,10,.53f);
+    for(int k=0;k<44;++k) {
+        auto a=point(k/44.f),b=point((k+1)/44.f);
+        geo::chainLink(m,.5f*(a+b),b-a,k%2 ? V(1,0,0) : V(0,0,1),
+                       glm::length(b-a)+.044f,.090f,.013f,.52f);
     }
-    geo::tube(m, chain, 0.032f, 4, 0.5f);
-    // bent bronze frame: two tilted rings plus broken arms
-    geo::Frame rf = geo::frameFromY(hang, glm::normalize(V(0.25f, 1.0f, 0.12f)), V(1.0f, 0.0f, 0.0f));
-    geo::ring(m, rf, 0.85f, 0.85f, 0.045f, 16, 4, 0.4f);
-    geo::Frame rf2 = geo::frameFromY(hang + V(0.1f, -0.35f, -0.05f), glm::normalize(V(-0.4f, 1.0f, 0.3f)),
-                                     V(1.0f, 0.0f, 0.0f));
-    geo::ring(m, rf2, 0.58f, 0.58f, 0.040f, 12, 4, 0.45f);
-    for (int i = 0; i < 8; ++i) {
-        const float a = 6.2831853f * (float)i / 8.0f;
-        const glm::vec3 dir(std::cos(a), 0.0f, std::sin(a));
-        const glm::vec3 s = hang + dir * 0.58f;
-        const glm::vec3 e = s + dir * 0.22f + V(0.0f, (geo::hash1((float)i) - 0.5f) * 0.5f, 0.0f);
-        geo::tube(m, {s, e}, 0.026f, 4, 0.5f);
-        // glass drops (a few survive as dark shards)
-        if (geo::hash1((float)i * 2.7f) > 0.4f) {
-            m.kind = surface_kind::kVoid;
-            boxEdges(m, e, dir * 0.06f + V(0.0f, 0.0f, 0.0f), V(0.0f, 0.16f, 0.0f), V(0.04f, 0.0f, 0.04f), 0.1f);
-            m.kind = surface_kind::kSteel;
+    geo::cylinder(m,hub+.045f*up,hub-1.15f*up,.041f,.025f,10,.67f);
+    for(float h:{0.f,.36f,.69f,1.12f}) {
+        glm::vec3 p=hub-up*h;
+        geo::cylinder(m,p+up*.058f,p-up*.048f,.09f,.064f,12,.48f);
+    }
+    auto centre=hub-up*.63f;
+    auto lower=centre+V(.018f,-.32f,-.05f);
+    auto frame=[&](glm::vec3 o,glm::vec3 n) {
+        auto q=geo::frameFromY(o,glm::normalize(n),V(1,0,0));
+        std::swap(q.y,q.z); q.z=-q.z;
+        return q;
+    };
+    auto large=frame(centre,V(.24f,1,.17f)),small=frame(lower,V(.20f,1,.22f));
+    m.kind=surface_kind::kBronze;
+    geo::ring(m,large,.76f,.79f,.027f,40,7,.63f);
+    geo::ring(m,small,.441f,.486f,.020f,32,6,.59f);
+    geo::lathe(m,geo::frameFromY(hub-up*1.32f,up,V(1,0,0)),
+               {{.008f,.0f},{.061f,.065f},{.089f,.105f},{.036f,.171f},{.125f,.208f},
+                {.143f,.232f},{.11f,.257f},{.081f,.305f}},16,.49f);
+    auto rim=large;
+    rim.o+=up*.058f;
+    geo::ring(m,rim,.751f,.78f,.014f,40,6,.42f);
+    for(int i=0;i<18;++i) {
+        const float t=geo::kTwoPi*i/18.f;
+        if(i==5 || i==13 || i==14) continue;
+        const float h=.08f+.08f*geo::hash1(i+1.5f);
+        std::vector<glm::vec3> curve;
+        for(int j=0;j<=9;++j) {
+            float u=j/9.f;
+            float a=t+u*geo::kTwoPi/18.f;
+            auto v=large.point(V(.76f*std::cos(a),.79f*std::sin(a),0))-up*(h*std::sin(3.141593f*u));
+            curve.push_back(v);
+            if(j==4 && i%3!=1) {
+                landing::pendant(m,v,.027f+.149f*geo::hash1(i*1.22f));
+            }
+        }
+        m.kind=surface_kind::kShackle;
+        geo::tube(m,curve,.009f,5,.53f);
+    }
+    geo::Rng rng(427u);
+    for(int i=0;i<12;++i) {
+        float t=geo::kTwoPi*i/12.f;
+        auto a=large.point(V(.76f*std::cos(t),.79f*std::sin(t),0));
+        auto b=small.point(V(.441f*std::cos(t),.486f*std::sin(t),0));
+        auto out=glm::normalize(a-centre);
+        m.kind=surface_kind::kBronze;
+        if(i%3==0) {
+            geo::tube(m,{hub,hub+out*.25f-up*.23f,a},.018f,6,.64f);
+            geo::tube(m,{centre,a,b,lower},.018f,6,.53f);
+        } else geo::tube(m,{a,b},.009f,5,.76f);
+        if(i==2 || i==5 || i==6 || i==10) continue;
+        // Collapsed lamp holders and short strings of encrusted pendants.
+        auto end=a+out*.124f+up*(.083f+rng.signedUnit()*.094f);
+        m.kind=surface_kind::kSteel;
+        geo::tube(m,{a,a+out*.091f-up*.024f,end},.018f,6,.44f);
+        m.kind=surface_kind::kBronze;
+        geo::cylinder(m,end,end+up*.074f,.046f,.059f,9,.58f);
+        geo::cylinder(m,end+up*.074f,end+up*.098f,.061f,.036f,9,.52f);
+        m.kind=surface_kind::kShackle;
+        for(auto p:{a,b}) {
+            float length=rng.range(.083f,.34f);
+            geo::tube(m,{p,p-up*length},.007f,4,.64f);
+            for(float h=.038f;h<length;h+=.047f)
+                geo::blob(m,p-h*up,{.019f,.025f,.019f},.16f,rng.nextU32(),4,5,.5f);
         }
     }
 }
@@ -672,15 +821,15 @@ void debris(MeshData& m) {
         const glm::vec3 o = V(p.x - 0.5f * p.sx * std::cos(p.yaw), p.y, p.z - 0.5f * p.sx * std::sin(p.yaw));
         const glm::vec3 ex(std::cos(p.yaw) * p.sx, 0.0f, std::sin(p.yaw) * p.sx);
         const glm::vec3 ez = V(-std::sin(p.yaw) * p.sz, 0.0f, std::cos(p.yaw) * p.sz);
-        boxEdges(m, o, ex, V(0.0f, p.tilt * p.sz, 0.0f), ez, 0.45f);
+        boxEdges(m, o, ex, V(0.0f,.047f,0.0f), ez+V(0,p.tilt*p.sz,0),.45f);
     }
     m.kind = surface_kind::kSteel;
     // fallen beams and bent stringers through the well
     const glm::vec3 beams[][2] = {
-        {V(-3.2f, 13.3f, 80.5f), V(3.0f, 12.4f, 87.0f)},
-        {V(2.8f, 16.4f, 79.8f), V(-2.6f, 15.2f, 84.0f)},
-        {V(-5.9f, 15.4f, 90.0f), V(-1.0f, 14.2f, 92.5f)},
-        {V(4.5f, 11.3f, 78.5f), V(-1.8f, 11.2f, 82.5f)},
+        {V(-3.86f, 13.93f, 80.5f), V(3.1f, 11.06f, 87.0f)},
+        {V(2.8f, 16.93f, 79.42f), V(-3.88f, 14.03f, 84.8f)},
+        {V(-6.98f, 15.4f, 90.0f), V(-1.0f, 14.04f, 92.16f)},
+        {V(4.5f, 11.08f, 78.5f), V(-1.8f, 11.08f, 82.5f)},
     };
     for (const auto& b : beams) {
         std::vector<glm::vec3> path = {b[0], glm::mix(b[0], b[1], 0.5f) + V(0.0f, -0.18f, 0.0f), b[1]};
@@ -697,27 +846,25 @@ void debris(MeshData& m) {
         std::vector<glm::vec3> path;
         for (int k = 0; k <= 4; ++k) {
             const float t = (float)k / 4.0f;
-            path.push_back(V(x + 0.20f * std::sin(t * 4.0f + (float)i), kA - 0.24f - len * t, z + 0.15f * t));
+            path.push_back(V(x + 0.20f * std::sin(t * 4.0f + (float)i), kA - 0.18f - len * t, z + 0.15f * t));
         }
         geo::tube(m, path, 0.022f, 3, 0.5f);
     }
     // dark wrecked wood / panelling leaning against the walls
-    m.kind = surface_kind::kVoid;
-    boxEdges(m, V(-6.9f, 11.3f, 76.0f), V(0.0f, 3.6f, 0.0f), V(0.0f, 0.0f, 1.5f), V(0.55f, 0.0f, 0.0f), 0.1f);
-    boxEdges(m, V(6.9f, 14.2f, 84.0f), V(0.0f, -2.8f, 0.0f), V(-0.55f, 0.0f, 0.0f), V(0.0f, 0.0f, 3.2f), 0.1f);
-    boxEdges(m, V(-2.0f, 14.3f, 92.0f), V(3.4f, 0.0f, 0.0f), V(0.0f, 0.0f, 1.1f), V(0.0f, 0.42f, 0.0f), 0.1f);
-    m.kind = surface_kind::kSteel;
+    m.kind = surface_kind::kTimber;
+    boxEdges(m, V(-6.9f, 10.976f, 76.0f), V(0.0f, 3.6f, 0.0f), V(0.0f, 0.0f, 1.5f), V(0.55f, 0.0f, 0.0f), 0.1f);
+    boxEdges(m, V(6.9f, 14.07f, 84.0f), V(0.0f, -3.13f, 0.0f), V(-0.55f, 0.0f, 0.0f), V(0.0f, 0.0f, 3.2f), 0.1f);
+    boxEdges(m, V(-2.0f, 13.97f, 92.0f), V(3.4f, 0.0f, 0.0f), V(0.0f, 0.0f, 1.1f), V(0.0f, 0.42f, 0.0f), 0.1f);
+    m.kind = surface_kind::kEnamel;
     // scattered glass shards on the floors and stair
     for (int i = 0; i < 46; ++i) {
-        const int level = (int)rng.range(0.0f, 3.0f);
-        const float y = level == 0 ? kDl + 0.03f : (level == 1 ? kCl + 0.03f : (level == 2 ? kBl + 0.03f : kA - 0.20f));
+        const int level = int(rng.range(0.f, 3.f));
         const float x = rng.range(-6.4f, 6.4f);
         const float z = rng.range(kZFore + 0.6f, kZAft - 0.6f);
-        if (y < kBl && std::abs(x) < kWellX - 0.2f && z > kWellZ0 && z < kWellZ1) continue;
-        if (y > kBl && y < kA && std::abs(x) < kBreachX && z > kBreachZ0 && z < kBreachZ1) continue;
-        m.kind = (i % 3 == 0) ? surface_kind::kVoid : surface_kind::kSteel;
-        glassShard(m, V(x, y, z), rng.range(0.08f, 0.30f), rng.range(0.0f, 6.28f), rng.range(-0.5f, 0.5f),
-                   0.2f + 0.4f * rng.next());
+        if(level>0 && std::abs(x)<kWellX+.15f && z>kWellZ0-.15f && z<kWellZ1+.15f)continue;
+        const float y=(level==0?kDl:(level==1?kCl:kBl))+sagY(x,z)+.007f;
+        const float size=rng.range(.064f,.221f), angle=rng.range(0.f,6.28f);
+        glassShard(m,V(x,y,z),size,angle,rng.range(-.15f,.15f),.93f);
     }
     m.kind = surface_kind::kSediment;
     // silt drifts: flattened lumps in the corners and against the walls
@@ -760,7 +907,7 @@ Room build() {
     room.roomId = 2;
     MeshData& m = room.mesh;
     m.vertices.reserve(90000);
-    m.indices.reserve(140000);
+    m.indices.reserve(280000);
     m.kind = surface_kind::kSteel;
 
     // ---- deck slabs -------------------------------------------------------
@@ -864,7 +1011,12 @@ Room build() {
     balustradeRun(m, V(kWellX, 0.0f, kWellZ0 + 1.9f), V(kWellX, 0.0f, kWellZ1 - 1.0f), kBl, 5u);
     balustradeRun(m, V(-kWellX, 0.0f, kWellZ0 + 1.0f), V(-kWellX, 0.0f, kWellZ1 - 1.9f), kBl, 7u);
     balustradeRun(m, V(-kWellX, 0.0f, kWellZ0), V(kWellX - 1.0f, 0.0f, kWellZ0), kBl, 9u);
-    balustradeRun(m, V(-kWellX + 0.6f, 0.0f, kWellZ1), V(kWellX, 0.0f, kWellZ1), kBl, 11u);
+    // A fallen section of the aft balustrade leaves the bell within
+    // reach. Keep both broken ends past the manipulator's sweep.
+    balustradeRun(m,V(-kWellX+.6f,0,kWellZ1),V(-.24f,0,kWellZ1),kBl,11u);
+    balustradeRun(m,V(1.92f,0,kWellZ1),V(kWellX,0,kWellZ1),kBl,17u);
+    geo::tube(m,{V(-.24f,kBl+1.06f,kWellZ1),V(.03f,kBl+.92f,kWellZ1-.12f),
+                 V(.15f,kBl+.45f,kWellZ1-.22f)},.033f,8,.68f);
     balustradeRun(m, V(-kWellX, 0.0f, kWellZ0 + 0.9f), V(-kWellX, 0.0f, kWellZ1 - 1.9f), kCl, 13u);
     balustradeRun(m, V(kWellX, 0.0f, kWellZ0 + 1.9f), V(kWellX, 0.0f, kWellZ1 - 0.9f), kCl, 15u);
     balustradeRun(m, V(-kWellX + 0.8f, 0.0f, kWellZ0), V(kWellX, 0.0f, kWellZ0), kCl, 17u);
@@ -872,6 +1024,8 @@ Room build() {
 
     // ---- skylight drum, dome and glass ----------------------------------
     skylightDrum(m);
+    skylightTrim(m);
+    landing::fascia(m,V(.68f,20.255f,kBreachZ0+.267f));
     dome(m);
 
     // ---- the bell, the chandelier, the debris ---------------------------

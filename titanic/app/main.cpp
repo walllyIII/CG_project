@@ -5,11 +5,19 @@
 
 #include <cstdio>
 #include <string>
+#include <filesystem>
+#include <vector>
 
-int main(int argc, char** argv) {
+int wmain(int argc, wchar_t** nativeArgs) {
+    // Windows' ANSI argv cannot represent every extraction or output folder.
+    std::vector<std::string> text;
+    text.reserve(argc);
+    for (int i=0;i<argc;++i) text.push_back(std::filesystem::path(nativeArgs[i]).u8string());
+    std::vector<char*> argv;
+    for (auto& arg:text) argv.push_back(arg.data());
     Options options;
     std::string error;
-    if (!parseOptions(argc, argv, options, error)) {
+    if (!parseOptions(argc, argv.data(), options, error)) {
         std::printf("argument error: %s\n\n", error.c_str());
         printUsage();
         return 2;

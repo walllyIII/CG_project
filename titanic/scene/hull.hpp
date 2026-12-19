@@ -1,5 +1,7 @@
 #pragma once
 #include "scene/mesh_data.hpp"
+#include "scene/rift.hpp"
+#include "scene/deck_remains.hpp"
 #include <cmath>
 #include <algorithm>
 
@@ -184,8 +186,13 @@ inline float solidTop(float s, float x) {
     if (s < kForecastleEndS) return fcTop(s) + 0.10f;       // forecastle deck
     const float side = wellDeckHalf(s);
     if (s < kSuperstructureS0) return ax > side - 0.5f ? wellTop(s) + 0.10f : wellFloor(s) + 0.25f;  // well deck
-    if (ax >= boatDeckHalf(s) - 0.25f) return wellTop(s) + 0.10f;
-    return kBoatDeckY + 0.15f;                              // boat deck / superstructure top
+    if (ax>superHalf(s)) return wellTop(s)+.10f;
+    const float z=s+kZ0;
+    if (ax>superHalf(s)-.15f) return rift::height(kCDeckY,x,z);
+    if (ax>boatDeckHalf(s)) return rift::height(kBDeckY,x,z);
+    const float u=ax/boatDeckHalf(s);
+    const float roof=kBoatDeckY+kDeckCamber*(1.f-u*u);
+    return std::max(rift::height(roof,x,z),deck_remains::top(x,z));
 }
 
 // Is the world-space point inside the wreck (inflated by `margin` metres)?
@@ -193,7 +200,10 @@ inline bool insideSolid(const glm::vec3& p, float margin) {
     const float s = p.z - kZ0;
     if (s < -margin || s > kLength + margin) return false;
     const float sc = std::max(0.02f, std::min(kLength, s));
-    const float top = solidTop(sc, p.x);
+    // Dilation includes the shoulder of the upper tiers, not just the keel.
+    const float probe=std::copysign(std::max(0.f,std::abs(p.x)-margin),p.x);
+    const float y=solidTop(sc,p.x);
+    const float top=margin>0.f?std::max(y,solidTop(sc,probe)):y;
     if (p.y > top + margin) return false;
     return std::abs(p.x) < halfWidthAt(sc, std::min(p.y, top)) + margin;
 }

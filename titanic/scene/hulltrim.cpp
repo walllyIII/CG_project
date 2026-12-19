@@ -1,5 +1,6 @@
 #include "scene/hulltrim.hpp"
 #include "scene/geo.hpp"
+#include "scene/bow_openings.hpp"
 #include "scene/hull.hpp"
 #include "engine/log.hpp"
 #include "engine/noise.hpp"
@@ -21,8 +22,7 @@
 //  B) PORTHOLE RIMS. Same lattice the hull shader paints (pitch 2.44 m, glass radius
 //     0.23 m, rows 2.75/5.45/8.15 m below the local sheer, per-cell hash so only the
 //     existing windows get real rims) as a lathed ring protruding 4 cm with a recessed
-//     kVoid disc for the unlit interior. The chain-locker 30 m nearest the stem stays
-//     paint-only, as specified.
+//     kVoid disc for the unlit interior. The forecastle has cut-through sockets.
 //
 // Everything is placed on the analytic shell (halfWidthAt/surfacePoint) plus the knuckle
 // bulge hull.cpp adds to the rendered mesh, so geometry and shader detail coincide.
@@ -40,7 +40,7 @@ constexpr float kSeamLip = 0.022f;        // vertical lip height (m)
 constexpr float kSeamEmbed = 0.008f;      // profile bites this far into the shell
 constexpr float kMinHalfWidth = 0.30f;    // skip the knife-edge stem
 constexpr float kMudClearance = 0.12f;    // keep trim this far above the sediment
-constexpr float kPortholeSkipS = 30.0f;   // chain locker: no real rims forward of this
+constexpr float kPortholeSkipS = 0.0f;    // bow_openings owns forward geometry, ledges still need gaps
 // A porthole sits almost exactly on the 3rd seam (row drop 5.45 m vs seam 5.49 m), so the
 // lap ledge must stop under the rim there instead of crossing the glass. The gap is
 // centred on the porthole in (station, drop) space and is a little narrower than the rim's
@@ -207,7 +207,7 @@ void addSeam(MeshData& m, float s0, float s1, float seamDrop, float phase,
     };
     for (float s : stations) {
         const float y = topAt(s) - seamDrop;
-        bool onShell = y > kShellBottomY + 0.04f && y < topAt(s) - 0.05f;
+        bool onShell = !bow_openings::inBolster(s,seamDrop) && y > kShellBottomY + 0.04f && y < topAt(s) - 0.05f;
         if (onShell) {
             const glm::vec3 p = shellPoint(s, y);
             onShell = halfWidthAt(s, y) > kMinHalfWidth &&
@@ -234,15 +234,6 @@ void addSeam(MeshData& m, float s0, float s1, float seamDrop, float phase,
 }
 
 // --- porthole rims -------------------------------------------------------------------
-// Exact CPU copy of noise.glsl hash12(); must match surface.frag's portHash.
-float hash12(float x, float y) {
-    const float fx = geo::fractf(x * 0.1031f);
-    const float fy = geo::fractf(y * 0.1031f);
-    const float d = fx * (fy + 33.33f) + fy * (fx + 33.33f) + fx * (fy + 33.33f);
-    const float px = fx + d, py = fy + d, pz = fx + d;
-    return geo::fractf((px + py) * pz);
-}
-
 void addPorthole(MeshData& m, float s, float y, float wear) {
     const glm::vec3 p = shellPoint(s, y);
     const glm::vec3 n = shellNormal(s, y);
@@ -297,7 +288,7 @@ std::vector<glm::vec2> portholePlacements(int& present) {
         for (int cell = cell0;; ++cell) {
             const float centreS = rowStart + (float)cell * kPortholePitch;
             if (centreS > rowEnd) break;
-            if (hash12((float)cell, (float)row * 19.0f + 3.0f) < 0.20f) continue;
+            if (!bow_openings::isPort(centreS,row)) continue;
             ++present;
             const float y = topAt(centreS) - rowDrop;
             if (y < kShellBottomY + 0.05f) continue;
@@ -310,9 +301,75 @@ std::vector<glm::vec2> portholePlacements(int& present) {
     return ports;
 }
 
+// Actual domed fasteners in the headlamp inspection area. The top of
+// each cap is rounded by its normals. Embed the skirt into the steel so a
+// glancing light will catch the lip without leaving a floating shadow.
+void shellFasteners(MeshData& m, const std::vector<glm::vec2>& ports) {
+    using glm::vec3;
+    auto clear = [&](float s, float drop) {
+        if (s<1.42f || s>=33.2f || bow_openings::inBolster(s, drop)) return false;
+        for(auto p:ports) {
+            if(std::abs(p.y-drop)>.36f) continue;
+            float x=s-p.x, y=drop-p.y;
+            if(x*x+y*y<.36f*.36f) return false;
+        }
+        auto q=shellPoint(s,topAt(s)-drop);
+        return q.x>.36f && q.y>noise::seabedHeight(q.x,q.z)+.035f;
+    };
+    auto pin=[&](float s,float drop, float size, float extension) {
+        if(!clear(s,drop)) return;
+        const float y=topAt(s)-drop;
+        const vec3 n=shellNormal(s,y), p=shellPoint(s,y)+n*extension;
+        const vec3 t=glm::normalize(glm::cross(n,vec3(0,1,0))), b=glm::cross(n,t);
+        const float w=geo::hash2(s,drop);
+        if(w<.063f) return; // lost or buried head
+        const float r=size*(.93f+.14f*w);
+        auto cap=geo::vertex(p+n*(r*.79f),n,{.5f,.5f},w);
+        auto foot=[&](int i) {
+            float a=i*geo::kTwoPi/7.f;
+            vec3 d=t*std::cos(a)+b*std::sin(a);
+            return geo::vertex(p+d*r-n*.0035f,glm::normalize(n*.34f+d),{.5f+.5f*std::cos(a),.5f+.5f*std::sin(a)},w);
+        };
+        for(int j=0;j<7;++j) geo::triFacing(m,cap,foot(j),foot(j+1),n);
+    };
+    // Stagger the closing butts from strake to strake using the same
+    // 9.14 m texture lattice as surveyWeather. The split line sits low
+    // between a pair of rolled edges, sometimes lost under an oxide scab.
+    auto phase=[](float p) {
+        p=geo::fractf(p*.1031f); p*=p+33.33f; p*=p+p;
+        return geo::fractf(p);
+    };
+    for(int strake=0;strake<6;++strake) {
+        const float d=strake*1.83f;
+        for(int row=0;row<2;++row)
+            for(float s=1.81f+.076f*row;s<30.2f;s+=.153f)
+                pin(s,d+.058f+.084f*row,.0235f,0.f);
+        for(int bay=1;bay<=4;++bay) {
+            float s=9.14f*(bay-phase(strake*7.31f+2.f));
+            if(s<1.62f || s>32.f) continue;
+            for(int k=0;k<12;++k) for(float sign:{-1.f,1.f})
+                pin(s+sign*.074f,d+.106f+.147f*k,.024f,.003f);
+            for(int k=0;k<20;++k) {
+                const float lo=d+.015f+.09f*k, hi=lo+.09f;
+                if(!clear(s,lo) || !clear(s,hi)) continue;
+                vec3 n=shellNormal(s,topAt(s)-lo);
+                auto edge=[&](float v,float dx,float h){
+                    const float y=topAt(s+dx)-v;
+                    return geo::vertex(shellPoint(s+dx,y)+n*h,n,{dx,v},.65f);
+                };
+                float w=.023f+.013f*geo::hash2(s,lo);
+                geo::quadFacing(m,edge(lo,-.027f,-.008f),edge(lo,.003f,w),edge(hi,.003f,w),
+                                edge(hi,-.027f,-.008f),n);
+                geo::quadFacing(m,edge(lo,.003f,w),edge(lo,.041f,-.009f),edge(hi,.041f,-.009f),
+                                edge(hi,.003f,w),n);
+            }
+        }
+    }
+}
+
 }  // namespace
 
-MeshData build() {
+MeshData build(MeshData* crust) {
     MeshData m;
     m.kind = surface_kind::kSteel;
     m.vertices.reserve(40000);
@@ -331,6 +388,7 @@ MeshData build() {
                 ledgeSegments);
     }
     for (const glm::vec2& port : ports) {
+        if (port.x < 33.65f) continue;
         const float y = topAt(port.x) - port.y;
         addPorthole(m, port.x, y, wearAt(port.x, y, 0.7f));
     }
@@ -346,12 +404,15 @@ MeshData build() {
         logger::info("hulltrim:   row %d (drop %.2f): %d rims, s %.1f..%.1f", row,
                      kPortholeRowDrop[row], count, count ? smin : 0.0f, count ? smax : 0.0f);
     }
+    m.kind=surface_kind::kSteel;
+    shellFasteners(m,ports);
     emitter.mirrorToPort();
 
     logger::info("hulltrim: %d lap seams (%d runs, %d segments, %.1f m of ledge per side), "
                  "%zu portholes/side (%zu rims total), %zu tris",
                  kSeamCount, ledgeRuns, ledgeSegments, (float)ledgeSegments,
                  ports.size(), ports.size() * 2, m.triangles());
+    rift::appendPortTrim(m,crust);
     return m;
 }
 

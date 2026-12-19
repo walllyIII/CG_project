@@ -29,6 +29,7 @@ private:
     void applyEnvOverrides();
     void applyView(int index);
     void updateArgus(float dt, bool snap);
+    bool holdStation() const;
     float probeRange(float maxRange) const;
     void renderFrame(float time, float dt, bool cameraCut, bool still, bool overlay);
     void fillOsd(OsdData& data, float time) const;
@@ -40,6 +41,14 @@ private:
     void setActivePose(const glm::vec3& position, float yawDegrees, float pitchDegrees);
     void syncControllers(bool toFreecam);
     void handleHotkeys(bool keyboard);
+    void visitObservation();
+    void initSalvage();
+    void stepDive(float dt, const AdsInput& input);
+    void appendRecovery(const glm::mat4& gear,FrameInput& frame);
+    int verifyDive(const std::string& route);
+    int verifyDemo();
+    int verifySupport(bool emergency,int hz);
+    bool saveDiveFrame(const char* file);
     void setCaptured(bool captured);
     void toast(const char* fmt, ...);
     void drawUi(float dt);
@@ -54,7 +63,21 @@ private:
     Rov m_rov;
     Ads m_ads;
     Gameplay m_gameplay;
-    std::string m_lastGameplayMessage;
+    bool m_trackCase=false;
+    bool m_logVisible=false;
+    bool m_showTape=false;
+    manifest::LockPose m_lockPose;
+    struct Lift {
+        int item=-1;
+        manifest::Target clue=manifest::Target::None;
+        static constexpr float end=2.16f;
+        float age=end;
+        glm::vec3 eye{},forward{};
+    } m_lift;
+    float m_guideSeconds=0.f;
+    float m_onStation=0.f;
+    float m_replenished=0.f;
+    bool m_refit=false;
     bool m_freecam = false;          // F8: ROV free flight (does not affect gameplay state)
     bool m_gearVisible = true;       // first-person rig; off by default in capture/record
     Osd m_osd;
@@ -66,6 +89,8 @@ private:
     float m_subjectRange = 8.0f;     // smoothed range to whatever Hercules is looking at (m)
 
     bool m_panelVisible = false;
+    bool m_hideHud = false;
+    bool m_otherHudHidden = false; // each camera remembers its own overlay preference
     bool m_helpVisible = true;
     float m_helpTimer = 16.0f;       // the start-up help card hides itself
     bool m_timeFrozen = false;
@@ -74,6 +99,10 @@ private:
     float m_lightSepTarget = 0.16f;
     float m_fps = 0.0f;
     int m_viewIndex = 1;
+    int m_pathShot = 0;   // 0 selects the original recording path
+    int m_surveyShot = 0;
+    float m_surveyElapsed = 0.f;
+    size_t m_nextRoom = 0;
     float m_renderScale = 1.0f;
     float m_pendingScale = 1.0f;
     float m_panelExposure = 1.0f;

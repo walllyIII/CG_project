@@ -13,10 +13,15 @@
 //   8 emissive (lamp lenses)   9 chunked seabed (sediment + deformation)
 // =============================================================================
 #include "common.glsl"
+#define MATERIAL_LATTICE
 #include "noise.glsl"
 #include "probe_gi.glsl"
 
 in vec3 vWorldPos;
+in vec3 vRestPos;
+uniform mat4 uModel;
+uniform int uMovingCase;
+uniform float uResidue;
 in vec3 vNormal;
 in vec2 vUv;
 in float vWear;
@@ -37,6 +42,7 @@ uniform float uFill;            // multiply-scattered fill, fraction of the dire
 uniform sampler2D uAlbedoTex;   // rgb = 0.5 * modulation, a = roughness detail
 uniform sampler2D uNormalTex;
 uniform float uTiling;          // 1 / (tile size in metres)
+uniform int uRoomId;          // static room draw only, 0 outside
 uniform float uInteriorFill;    // 1 when the camera is inside a room: interior ambient fill
 
 // Sediment deformation heightfield (must match surface.vert / scene/deformation.hpp).
@@ -59,6 +65,25 @@ uniform float uLaserExtinction;
 #define KIND_SEABED 9
 #define KIND_SUIT 10
 #define KIND_SUIT_AMBER 11
+#define KIND_SHACKLE 12
+#define KIND_DRIFT 13
+#define KIND_TIMBER 14
+#define KIND_ANCHOR 15
+#define KIND_RAIL 16
+#define KIND_BRONZE 17
+#define KIND_FURNACE 18
+#define KIND_BRASS 19
+#define KIND_ENAMEL 20
+#define KIND_GARNET 21
+#define KIND_LINEN 22
+#define KIND_MIRROR 23
+#define KIND_SUB_HULL 24
+#define KIND_SUB_FRAME 25
+#define KIND_SUB_TRIM 26
+#define KIND_SUB_LENS 27
+#define KIND_PROMENADE 28
+#define KIND_SCALE 29
+#define KIND_KEY_METAL 30
 
 // Must match scene/hull.hpp (hull::shape).
 const float kHullZ0 = -6.0;
@@ -86,26 +111,34 @@ struct Detail {
 
 // World-space triplanar lookup of the tiling detail maps (no UV seams, no stretching
 // on the stem or on tubes). Normals use the "whiteout" blend.
-Detail triplanarDetail(vec3 P, vec3 N, float tiling, float strength) {
+Detail triplanarDetail(vec3 P, vec3 N, float tiling, float strength, vec3 dx, vec3 dy) {
     vec3 w = abs(N);
     w *= w;
     w *= w;
     w /= (w.x + w.y + w.z);
-    vec2 uvX = P.zy * tiling;
-    vec2 uvY = P.xz * tiling;
-    vec2 uvZ = P.xy * tiling;
-    vec4 a = texture(uAlbedoTex, uvX) * w.x + texture(uAlbedoTex, uvY) * w.y +
-             texture(uAlbedoTex, uvZ) * w.z;
-    vec3 nX = texture(uNormalTex, uvX).xyz * 2.0 - 1.0;
-    vec3 nY = texture(uNormalTex, uvY).xyz * 2.0 - 1.0;
-    vec3 nZ = texture(uNormalTex, uvZ).xyz * 2.0 - 1.0;
-    nX = vec3(nX.xy * strength + N.zy, abs(nX.z) * N.x);
-    nY = vec3(nY.xy * strength + N.xz, abs(nY.z) * N.y);
-    nZ = vec3(nZ.xy * strength + N.xy, abs(nZ.z) * N.z);
+    vec3 uv = P * tiling;
+    dx *= tiling;
+    dy *= tiling;
+    vec4 a = vec4(0.0);
+    // A nearly axis-aligned plate needs only one projected pair.
+    vec3 mixed = vec3(0.0);
+    for(int axis=0;axis<3;++axis) {
+        if(w[axis]<.00001)continue;
+        vec2 q = axis==0 ? uv.zy : (axis==1 ? uv.xz : uv.xy);
+        vec2 gx = axis==0 ? dx.zy : (axis==1 ? dx.xz : dx.xy);
+        vec2 gy = axis==0 ? dy.zy : (axis==1 ? dy.xz : dy.xy);
+        a += textureGrad(uAlbedoTex,q,gx,gy)*w[axis];
+        vec3 m=textureGrad(uNormalTex,q,gx,gy).xyz*2.0-1.0;
+        vec3 proj=axis==0 ? m.zyx : (axis==1 ? m.xzy : m);
+        proj[axis]=0.;
+        vec3 normal=N+proj*strength;
+        normal[axis]=abs(m.z)*N[axis];
+        mixed+=normal*w[axis];
+    }
     Detail d;
     d.tint = a.rgb * 2.0;
     d.rough = a.a;
-    d.normal = normalize(nX.zyx * w.x + nY.xzy * w.y + nZ.xyz * w.z);
+    d.normal = normalize(mixed);
     return d;
 }
 
@@ -216,6 +249,8 @@ float hullFootprintDistance(vec3 P) {
     return length(vec2(max(abs(P.x) - halfWidth, 0.0), s - sc));
 }
 
+#include "survey.glsl"
+
 void main() {
     vec3 P = vWorldPos;
     vec3 Ng = normalize(vNormal);
@@ -226,10 +261,21 @@ void main() {
     float px = viewDist * uPixelAngle;          // world size of one pixel here (m)
     int kind = int(vKind + 0.5);
 
+    // Keep scratches on the turning lock and door attached to the steel.
+    // Only rigid components use this frame. Lighting stays in world space.
+    if(uMovingCase!=0) {
+        P=vRestPos;
+        Ng=transpose(mat3(uModel))*Ng;
+    }
+
     // Two octaves of tiling detail: ~4 m tiles for the mid range, ~0.7 m for close-ups.
-    Detail coarse = triplanarDetail(P, Ng, uTiling, 0.55);
-    Detail fine = triplanarDetail(P + 3.7, Ng, uTiling * 5.7, 0.8);
+    // Work out the gradients before divergent sampling. At nine metres
+    // the second octave has zero weight, including its normal map.
+    vec3 dpdx=dFdx(P), dpdy=dFdy(P);
+    Detail coarse = triplanarDetail(P, Ng, uTiling, 0.55, dpdx, dpdy);
     float nearFade = fadeOut(2.0, 9.0, viewDist);
+    Detail fine = coarse;
+    if(nearFade>0.) fine = triplanarDetail(P + 3.7, Ng, uTiling * 5.7, 0.8, dpdx, dpdy);
     vec3 detailTint = coarse.tint * mix(vec3(1.0), fine.tint, 0.65 * nearFade);
     vec3 N = normalize(mix(coarse.normal, normalize(coarse.normal + (fine.normal - Ng) * 0.9), nearFade));
     float detailRough = mix(coarse.rough, fine.rough, 0.5 * nearFade);
@@ -238,6 +284,7 @@ void main() {
     float rough = 0.85;
     float f0 = 0.03;
     float height = 0.0;       // procedural relief (m) -> bump
+    float aperture = 0.0;
     float siltBias = 0.0;     // how readily silt settles on this material
     float siltMax = 0.88;
     vec3 emission = vec3(0.0);   // light-source surfaces add their own radiance
@@ -280,7 +327,7 @@ void main() {
         vec4 dB = drip(s + 0.05, fs, 0.085, k * 5.7 + 9.5, 0.85, min(1.0, density + 0.2), px);
         vec4 dr = dA.x * dA.z >= dB.x * dB.z ? dA : dB;
         float grain = 0.75 + 0.5 * vnoise2(vec2(s * 90.0, drop * 22.0));
-        albedo = mix(albedo, rusticleColour(dr.y, dr.w) * grain, dr.x * (0.55 + 0.45 * dr.z));
+        albedo = mix(albedo, rusticleColour(dr.y, dr.w) * grain, dr.x * (0.55 + 0.45 * dr.z) * (uSurveyReady==0?1.:.36));
         float bumpFade = clamp(0.035 / max(px, 1e-4), 0.0, 1.0);
         height += 0.022 * dr.x * dr.z * (1.0 - 0.75 * dr.y) * bumpFade;
 
@@ -328,7 +375,7 @@ void main() {
         float cell = floor((s - rowStart) / kPortPitch + 0.5);
         float centreS = rowStart + cell * kPortPitch;
         float portHash = hash12(vec2(cell, row * 19.0 + 3.0));
-        float present = step(-0.5, cell) * step(centreS, rowEnd) * step(0.20, portHash);
+        float present = step(33.65,centreS) * step(-0.5, cell) * step(centreS, rowEnd) * step(0.20, portHash);
         vec2 q = vec2(s - centreS, drop - rowDrop);
         float dq = length(q);
         float edge = max(0.012, 1.5 * px);
@@ -348,8 +395,9 @@ void main() {
 
         albedo *= mix(vec3(1.0), detailTint, 1.0 - glass);
         rough = clamp(rough * (0.85 + 0.3 * detailRough), 0.05, 1.0);
+        aperture = glass;
         N = normalize(mix(N, Ng, glass));
-    } else if (kind == KIND_SEDIMENT || kind == KIND_SEABED) {
+    } else if (kind == KIND_SEDIMENT || kind == KIND_SEABED || kind == KIND_DRIFT) {
         // ---------------- abyssal ooze ----------------
         float macro = fbm2(P.xz * 0.05, 3);
         float mid = fbm2(P.xz * 0.7 + 9.0, 3);
@@ -403,6 +451,29 @@ void main() {
                  0.004 * grainS * nearS + (0.030 * mound - 0.050 * hole) * burrowFade + 0.015 * pebble;
         rough = 0.97;
         f0 = 0.004;
+    } else if (kind == KIND_SCALE) {
+        // A dark porous core, fresh iron oxide on the lobes, and irregular
+        // transverse growth rings. vUv.y is the distance from the root.
+        float drip=clamp(vUv.y,0.,1.);
+        float band=fbm3(P*vec3(7.8,21.,7.8),3);
+        float cells=vnoise3(P*vec3(44.,17.,44.)+.63*band);
+        float pores=vnoise3(P*123.+.63*band);
+        float activity=smoothstep(.32,.82,.46*band+.41*vWear+.28*drip+.20*cells-.19);
+        float pits=smoothstep(.58,.86,.6*pores+.4*cells);
+        vec3 core=mix(vec3(.004,.003,.002),vec3(.028,.011,.006),band);
+        vec3 hydrated=mix(vec3(.077,.018,.005),vec3(.233,.061,.012),cells);
+        albedo=mix(core,hydrated,activity)*(.41+.77*band+.28*pores)*detailTint;
+        albedo*=mix(.45,.97,smoothstep(.12,.87,drip))*(1.-.73*pits*nearFade);
+        if(uSurveyReady!=0) {
+            SamplePBR grit=readSurvey(P,Ng,0.,2.23,dpdx,dpdy);
+            float tooth=dot(grit.base,vec3(.36,.47,.17));
+            albedo*=clamp(.27+6.32*tooth,.12,1.9)*clamp(grit.cavity*grit.cavity,.2,1.);
+            N=normalize(N+grit.slope*(2.7+2.1*nearFade));
+        }
+        height=(.006*band+.004*cells-.0025*pits)*fadeOut(3.,14.,viewDist);
+        rough=.91+.06*pits;
+        f0=.008;
+        siltMax=0.;
     } else if (kind == KIND_RUSTICLE) {
         // ---------------- rusticles: icicles of iron oxide ----------------
         float along = vUv.y;                    // 0 at the root, 1 at the tip
@@ -412,7 +483,7 @@ void main() {
         rough = 0.93;
         f0 = 0.02;
         siltBias = -0.35;
-    } else if (kind == KIND_DECK) {
+    } else if (kind == KIND_DECK || kind == KIND_TIMBER) {
         // ---------------- forecastle / well deck: steel under what is left of the pine planking ----------------
         albedo = corrodedSteel(P, 0.4 * vWear) * detailTint;
         const float plankWidth = 0.127;
@@ -439,6 +510,296 @@ void main() {
         rough = mix(0.9, 0.55, coal);
         f0 = mix(0.03, 0.045, coal);
         siltBias = mix(0.18, -0.10, coal);
+    } else if(kind==KIND_BIO) {
+        float back=smoothstep(-.6,.65,Ng.y);
+        albedo=mix(vec3(.052,.059,.047),vec3(.006,.013,.015),back);
+        albedo*=mix(.63,1.14,smoothstep(.28,.87,vUv.x));
+        rough=.53;
+        f0=.009;
+        N=Ng;
+        siltMax=0.;
+        if(vWear>.89) {
+            albedo=vWear>.99?vec3(.0017):vec3(.052,.045,.033);
+            rough=.24;
+        }
+    } else if ((kind>=KIND_BRASS && kind<=KIND_MIRROR) || kind==KIND_KEY_METAL) {
+        // Small salvage details stay legible through roughness and hue.
+        // They participate in shadows and extinction, never in emission.
+        float scuff=fbm3(P*vec3(15.,9.,18.)+vWear*4.1,3);
+        float pore=vnoise3(P*94.);
+        float damage=smoothstep(.49,.77,.62*scuff+.21*pore+.32*vWear);
+        float dust=smoothstep(.4,.98,Ng.y)*smoothstep(.26,.68,scuff)*vWear;
+        albedo=mix(vec3(.275,.146,.043),vec3(.034,.088,.075),damage);
+        f0=mix(.28,.033,damage);
+        rough=mix(.31,.79,damage);
+        height=.00032*(pore+.5*scuff)*nearFade;
+        if(kind==KIND_ENAMEL) {
+            albedo=mix(vec3(.265,.234,.182),vec3(.066,.048,.036),damage);
+            rough=mix(.36,.81,damage);
+            f0=.046;
+            if(uRoomId==1 && vWear>.7) {
+                // Opaque mineral residue on the remaining glass fragments.
+                float crust=smoothstep(.32,.68,.6*scuff+.21*pore+.31*damage);
+                albedo=mix(vWear>.9?vec3(.071,.094,.076):vec3(.186,.146,.075),vec3(.012,.018,.016),crust);
+                rough=.31+.51*crust;
+                f0=.071-.043*crust;
+                dust*=.23;
+                height*=.22;
+            }
+            if(uRoomId==2) {
+                // The remaining prisms are cloudy and the old dial has
+                // picked up water stains under its missing crystal.
+                float warp=fbm3(vec3(P.xy*6.4,P.z*15.),3);
+                float salt=smoothstep(.35,.75,.35*warp+.37*scuff+.24*pore+.12*damage);
+                if(vWear>.86) {
+                    albedo=mix(vec3(.066,.095,.088),vec3(.023,.039,.034),salt);
+                    rough=.28+.41*salt;
+                    f0=.074;
+                } else {
+                    float line=length(P.xy-vec2(.68,20.255));
+                    float rim=smoothstep(.25,.496,line+.12*(pore-.52));
+                    albedo=mix(vec3(.166,.132,.081),vec3(.032,.017,.007),.61*salt+.35*rim);
+                    float drip=fbm2(vec2(P.x*24.,P.y*2.65)+warp*.54,3);
+                    albedo*=1.-.47*smoothstep(.52,.81,.62*drip+.27*salt+.22*rim);
+                    rough=.58+.25*salt;
+                    f0=.023;
+                }
+                dust*=.3;
+                height*=.31;
+            }
+            if(uRoomId==5 && vWear<.21) {
+                // The tape message is skewed in world space. Local metric
+                // coordinates keep bloom from the metal clips at the margins.
+                vec2 uv=abs(vUv)/vec2(.259,.115);
+                float edge=max(uv.x,uv.y);
+                float pulp=fbm3(P*vec3(11.,37.,18.),3);
+                float rot=smoothstep(.36,.78,.39*pore+.53*pulp+.2*scuff+.22*edge);
+                float tide=smoothstep(.66,1.15,edge+.53*(pulp-.46));
+                albedo=mix(vec3(.133,.102,.06),vec3(.058,.041,.021),.68*rot);
+                albedo*=1.-.65*tide;
+                height=.00014*pulp;
+                rough=.89;
+                f0=.012;
+                dust*=.5;
+            }
+            if(uRoomId==5 && vWear>.57) {
+                float leak=fbm3(P*vec3(28.,12.,19.),3);
+                float dirt=smoothstep(.24,.75,.49*leak+.28*scuff+.17*pore+.15*vWear);
+                albedo=mix(vec3(.164,.137,.084),vec3(.018,.017,.012),dirt);
+                rough=.62+.22*dirt;
+                f0=.019;
+                height*=.31;
+                dust*=.45;
+            }
+            if(uRoomId==4 && vWear>.90 && P.y>15.11 && P.y<15.70 && P.x<7.72) {
+                vec2 uv=vec2(115.30-P.z,P.x-6.42);
+                float grime=fbm3(P*vec3(3.8,4.7,3.1)+5.2,3);
+                float stain=smoothstep(.44,.70,.59*grime+.29*scuff+.16*pore);
+                if(vWear<.935) {
+                    // Veined stone, with darkening around the dish, foot of
+                    // the basin, watch and columns. All dimensions in metres.
+                    float veins=fbm2(vec2(uv.x*4.+uv.y*2.7,uv.y*1.9)+1.9*grime,3);
+                    float streak=1.-smoothstep(.012,.073,abs(veins+.055*(scuff-.5)-.424));
+                    float lap=smoothstep(.27,.64,.68*grime+.32*scuff);
+                    float bowl=length(uv-vec2(1.35,.745))-.11;
+                    float dish=length(uv-vec2(.48,.855))-.228;
+                    float jug=length(uv-vec2(-.012,.428))-.082;
+                    float col=length(vec2(abs(uv.x-.84)-.526,uv.y-.37))-.072;
+                    float watch=length(uv-vec2(.112,.715))-.082;
+                    float base=min(min(bowl,dish),min(min(col,jug),watch));
+                    float water=exp(-max(0.,base)*12.)*(.39+.61*scuff);
+                    float rim=exp(-max(0.,base)*63.);
+                    albedo=mix(vec3(.163,.134,.095),vec3(.053,.043,.031),.64*lap+.26*streak);
+                    albedo=mix(albedo,vec3(.039,.018,.006),.63*water+.16*stain);
+                    albedo*=1.-.48*rim-.16*streak;
+                    rough=.52+.41*water;
+                    f0=.013+.015*(1.-lap);
+                    height+=.0008*streak+.0011*water;
+                    dust*=.26;
+                } else {
+                    bool blue=vWear<.975;
+                    vec3 glaze=blue?vec3(.009,.021,.045):vec3(.228,.196,.139);
+                    float craze=1.-smoothstep(.0,.038,abs(fbm3(P*51.,2)-.467));
+                    albedo=mix(glaze,vec3(.048,.025,.012),stain*(blue?.49:.68));
+                    albedo*=1.-.22*craze*nearFade;
+                    f0=.018+.017*(1.-stain);
+                    rough=.41+.38*stain;
+                    dust*=.46;
+                    height*=.36;
+                }
+            }
+        } else if(kind==KIND_LINEN) {
+            float weave=.5+.5*sin(dot(P,vec3(461.,320.,207.)));
+            albedo=mix(vec3(.19,.158,.108),vec3(.053,.058,.048),clamp(.48*vWear+.52*damage,0.,1.));
+            albedo*=.86+.14*weave*nearFade;
+            if(uRoomId==1) {
+                float stain=fbm3(P*vec3(5.61,8.32,6.26),3);
+                float water=smoothstep(.29,.71,.55*stain+.29*scuff+.22*pore);
+                if(vWear>.70) {
+                    // Sacking, with a pair of broken woven selvage stripes
+                    // going around each bag. UV follows every gathered neck.
+                    float band=abs(vUv.y-.312);
+                    float dye=1.-smoothstep(.006,.017,min(band,abs(band-.044)));
+                    float fold=sin(56.5487*vUv.x+.84*sin(23.*vUv.y)+.71*scuff);
+                    float furrow=smoothstep(.46,.94,fold)*smoothstep(.19,.74,vUv.y);
+                    float grain=.5+.5*cos(802.*vUv.x)*cos(423.*vUv.y);
+                    float fibres=fadeOut(.0012,.0047,px);
+                    float cuff=smoothstep(.51,.78,vUv.y);
+                    albedo=mix(vec3(.135,.092,.045),vec3(.018,.022,.016),water);
+                    albedo=mix(albedo,vec3(.014,.021,.018),dye*.66);
+                    albedo*=(.74+.39*scuff+.24*(grain-.5)*fibres)*(1.-.27*furrow-.12*cuff);
+                    height+=.008*furrow+.0011*grain*fibres;
+                } else if(vWear<.32) {
+                    // Soft, nearly black leather over the surviving springs.
+                    float seam=1.-smoothstep(.002,.022,abs(vUv.x-.25));
+                    albedo=mix(vec3(.068,.018,.006),vec3(.016,.009,.006),water);
+                    albedo*=.63+.53*pore+.27*seam;
+                    height+=.001*seam+.00048*pore;
+                } else albedo*=.26;
+                dust*=.64;
+            }
+            if(uRoomId==5) {
+                float blot=fbm3(P*vec3(8.3,6.78,8.1),3);
+                albedo=mix(vec3(.094,.076,.038),vec3(.015,.015,.011),smoothstep(.21,.78,.29*scuff+.69*blot));
+                height+=.00045*blot;
+            }
+            if(uRoomId==4) {
+                float damp=fbm3(P*vec3(2.9,3.8,2.4)+vec3(16.,48.,2.7),3);
+                float rot=smoothstep(.35,.68,.4*scuff+.65*damp+.15*(pore-.5));
+                albedo=mix(vec3(.069,.055,.038),vec3(.011,.015,.012),rot)*(.81+.25*weave);
+                height=.0014*scuff+.00031*weave*nearFade;
+                if(vWear>.201 && vWear<.26) {
+                    float folds=smoothstep(.15,.9,damp);
+                    float stripe=1.-smoothstep(.008,.032,abs(vUv.y-.77));
+                    float petals=.5+.5*cos(117.*vUv.x+1.3*cos(28.*vUv.y));
+                    float flowers=smoothstep(.53,.86,petals*(.6+.4*cos(34.*vUv.y)));
+                    albedo=mix(vec3(.025,.013,.008),vec3(.099,.034,.016),folds);
+                    albedo*=.94+.21*flowers;
+                    albedo=mix(albedo,vec3(.14,.09,.042),.71*stripe);
+                    albedo*=1.-.57*rot;
+                }
+                if(vWear<.2) {
+                    // Embroidered selvage in cloth coordinates. Dampen
+                    // individual threads when they no longer span a pixel.
+                    float edging=min(vUv.x,1.-vUv.x);
+                    float lines=1.-smoothstep(.003,.015,abs(edging-.103));
+                    float braid=1.-smoothstep(.01,.046,abs(edging-.19-.043*sin(63.*vUv.y)));
+                    float hem=max(lines,braid*.78);
+                    float warp=.5+.5*cos(vUv.x*460.)*sin(vUv.y*800.);
+                    albedo=mix(vec3(.127,.092,.055),vec3(.024,.018,.011),rot);
+                    albedo=mix(albedo,vec3(.036,.011,.004),hem*.85);
+                    albedo*=.87+.26*warp*fadeOut(.001,.004,px);
+                    height=.0015*hem+.0007*scuff;
+                    dust=.1*damage;
+                }
+            }
+            bool leather=uRoomId==1 && vWear<.32;
+            f0=leather?.036:.019;
+            rough=leather?.67:.91;
+        } else if(kind==KIND_GARNET) {
+            // Facet-dependent absorption. Keep the polished crown free of patina.
+            albedo=mix(vec3(.241,.003,.012),vec3(.030,.001,.005),clamp(vWear+.14*scuff,0.,1.));
+            N=Ng; f0=.041; rough=.215+.043*damage; height=0.; dust=0.;
+        } else if(kind==KIND_MIRROR) {
+            float silver=smoothstep(.315,.62,scuff+.21*pore-.33*vWear);
+            float flake=smoothstep(.36,.67,fbm3(P*4.51,4)+.17*(pore-.51));
+            albedo=mix(vec3(.022,.016,.009),vec3(.060,.078,.077),silver*flake);
+            vec2 oval=vec2(.84+P.z-115.30,P.y-15.915)/vec2(.43,.596);
+            float eroded=smoothstep(.52,1.12,length(oval)+.21*(scuff-.45));
+            float stain=fbm2(vec2(37.*P.z,3.8*P.y)+.35*pore,3);
+            float patina=smoothstep(.48,.88,.44*stain+.32*eroded+.27*scuff+.23*flake);
+            albedo=mix(albedo*vec3(.72,.77,.78),vec3(.039,.021,.009),patina);
+            albedo*=.61+.23*silver;
+            f0=.009+.019*silver*(1.-patina);
+            rough=mix(.50,.90,clamp(.46*eroded+.63*patina,0.,1.));
+            dust=.04*patina;
+            height*=.29;
+        }
+        if(kind==KIND_BRASS && uRoomId==1 && vWear>.37) {
+            float dirt=smoothstep(.24,.72,.68*scuff+.24*pore+.16*damage);
+            albedo=mix(albedo*.51,vec3(.022,.034,.025),.74*dirt);
+            f0=min(f0,.069)*(1.-.56*dirt);
+            rough=max(.55,rough+.09*dirt);
+        }
+        if(kind==KIND_BRASS && uRoomId==4 && vWear>=.31) {
+            float stain=fbm3(P*vec3(6.,2.,6.)+vWear,2);
+            float patina=smoothstep(.31,.76,.57*stain+.24*scuff+.29*pore);
+            albedo=mix(albedo*vec3(.76,.65,.48),vec3(.018,.041,.032),.70*patina);
+            f0*=.61-.35*patina;
+            rough=clamp(rough+.22*patina,.48,.93);
+        }
+        if(kind==KIND_BRASS && uRoomId==4 && vWear<.31) {
+            albedo=mix(vec3(.48,.276,.061),vec3(.15,.081,.022),.6*damage);
+            rough=.39+.16*damage;
+            f0=.18;
+        }
+        if(kind==KIND_KEY_METAL) {
+            float exposed=smoothstep(.30,.80,.43*scuff+.47*pore+.29*vWear);
+            float tarnish=smoothstep(.39,.72,.49*damage+.52*exposed+.13*vWear);
+            float contact=1.-smoothstep(.05,.62,Ng.y);
+            albedo=mix(vec3(0.155,0.078,0.019),vec3(.039,.045,.022),0.69*tarnish);
+            albedo*=1.-.21*contact;
+            rough=0.51+.22*tarnish;
+            f0=mix(0.055,.025,tarnish);
+        }
+        albedo=mix(albedo,vec3(.093,.087,.07),.54*dust);
+        albedo*=.77+.37*scuff+.11*pore;
+        siltMax=kind==KIND_GARNET?0.:.16;
+    } else if (kind==KIND_BRONZE) {
+        // Fine copper windings, gauge rims and ornate fittings. Non-metallic
+        // turquoise deposits interrupt the more reflective copper surface.
+        float roughCast=fbm3(P*vec3(5.2,4.9,6.8)+vWear*1.12,3);
+        float bloom=smoothstep(.53,.795,.77*roughCast+.20*vnoise3(P*32.)+.17*vWear);
+        albedo=mix(vec3(.097,.044,.012),vec3(.028,.074,.055),bloom);
+        albedo*=mix(vec3(1.),detailTint,.79)*(.61+.75*roughCast);
+        f0=mix(.113,.021,bloom);
+        rough=mix(.46,.86,bloom);
+        height=.00065*vnoise3(P*55.)*nearFade;
+        if(uRoomId==1 && vWear>.47) {
+            float run=fbm3(P*vec3(17.41,5.34,12.8),3);
+            float tarnish=smoothstep(.41,.75,.59*run+.23*roughCast+.2*bloom);
+            albedo=mix(albedo*.76,vec3(.016,.023,.017),.67*tarnish);
+            f0*=.61-.33*tarnish;
+            rough=mix(rough,.84,.24+.53*tarnish);
+        }
+        if(uRoomId==4) {
+            float scale=smoothstep(.31,.72,.55*roughCast+.37*vnoise3(P*67.)+.23*bloom);
+            albedo=mix(albedo,vec3(.016,.031,.021),.66*scale);
+            rough=mix(rough,.83,.56*scale);
+            f0*=.83-.45*scale;
+        }
+        siltMax=.26;
+        suitDamping=.8;
+    } else if(kind>=KIND_SUB_HULL && kind<=KIND_SUB_LENS) {
+        // Active vehicle coatings: fine, local scuffs on maintained paint,
+        // with high-visibility bands on the shoulders of the pressure hull.
+        vec3 q=vRestPos;
+        float grains=vnoise3(q*97.);
+        float wear=fbm3(q*vec3(6.,21.,8.)+vWear*5.7,3);
+        float flake=smoothstep(.76,.88,.53*grains+.47*wear);
+        vec3 yellow=vec3(.61,.267,.016);
+        vec3 rubber=vec3(.014,.022,.026);
+        vec3 steel=vec3(.086,.102,.111);
+        albedo=mix(steel,rubber,smoothstep(.13,.26,vWear));
+        rough=.44+.15*wear;
+        f0=.056;
+        if(kind==KIND_SUB_HULL) {
+            float band=1.-smoothstep(.120,.127,abs(q.y-.51));
+            band+=1.-smoothstep(.016,.023,abs(q.y-.297));
+            albedo=mix(vec3(.362,.395,.36),yellow,band);
+            if(q.y<-.67) albedo=mix(steel,rubber,.36);
+            if(abs(q.y+.63)<.027)albedo=yellow;
+            rough=.32+.16*wear;
+            f0=.036;
+        }
+        if(kind==KIND_SUB_TRIM)albedo=yellow;
+        if(kind==KIND_SUB_LENS) {
+            albedo=rubber;
+            emission=(q.x>0.?vec3(.15,2.1,1.35):vec3(2.8,.31,.043))*.84;
+        }
+        albedo=mix(albedo,steel,.82*flake)*(.81+.26*wear+.10*grains);
+        N=Ng;
+        siltMax=0.;
     } else if (kind == KIND_EMISSIVE) {
         // ---------------- lamp lenses / glowing heads ----------------
         // These are the light sources themselves. The colour is warm-white LED / HMI,
@@ -466,14 +827,14 @@ void main() {
         f0 = 0.030;
         siltMax = 0.10;
         height = 0.0;
-        suitDamping = 0.30;
+        suitDamping = 0.104;
     } else if (kind == KIND_SUIT_AMBER) {
         // Warm painted accents on the rig (tool housings, lamp bezels).
         albedo = vec3(0.30, 0.19, 0.055) * detailTint;
         rough = 0.6;
         f0 = 0.04;
         siltMax = 0.05;
-        suitDamping = 0.35;
+        suitDamping = 0.157;
     } else {
         // ---------------- generic corroded steel: fittings, rails, anchors, stem ----------------
         albedo = corrodedSteel(P, vWear) * detailTint;
@@ -485,7 +846,8 @@ void main() {
         rough = clamp(0.82 * (0.85 + 0.3 * detailRough), 0.05, 1.0);
     }
 
-    if (kind != KIND_SEDIMENT && siltMax > 0.0 && Ng.y > 0.25) {
+    surveyWeather(P, Ng, kind, viewDist, vWear, aperture, albedo, N, rough, f0, height);
+    if (uSurveyReady == 0 && kind != KIND_SEDIMENT && siltMax > 0.0 && Ng.y > 0.25) {
         // Marine snow settles on everything that faces up.
         float up = smoothstep(0.25, 0.85, Ng.y);
         float siltNoise = fbm3(P * 1.3 + 40.0, 3);
@@ -498,7 +860,29 @@ void main() {
         f0 = mix(f0, 0.004, silt);
         height *= 1.0 - 0.6 * silt;
     }
+    // Material attached to the three mounted finds. Abrasion opens
+    // connected gaps through the sediment crust as the jet sweeps it.
+    if(uResidue>.0001) {
+        float grain=vnoise3(P*115.);
+        float crust=.53*fbm3(P*11.,3)+.29*grain+.18*vnoise3(P*4.8);
+        // Burial concentrates in upward-facing pockets. Upright and
+        // underslung parts retain patches of exposed metal before any jet.
+        float shelter=smoothstep(-.44,.84,Ng.y);
+        float stay=smoothstep(.77,1.04,crust+uResidue*(.24+.23*shelter)+.04*Ng.y);
+        stay*=smoothstep(.0,.21,uResidue);
+        vec3 sand=mix(vec3(.061,.049,.034),vec3(.223,.199,.147),grain)*(.57+.70*crust);
+        sand*=vec3(.61,.59,.49);
+        albedo=mix(albedo,sand,stay);
+        height=mix(height,.0021*crust,stay);
+        f0=mix(f0,.014,stay);
+        rough=mix(rough,.94,stay);
+    }
     N = bumpNormal(P, N, height);
+    if(uMovingCase!=0) {
+        P=vWorldPos;
+        Ng=mat3(uModel)*Ng;
+        N=mat3(uModel)*N;
+    }
     // Never let a detail normal face away from the viewer (avoids black speckle).
     float NdotV = dot(N, V);
     if (NdotV < 0.02) {
@@ -518,12 +902,22 @@ void main() {
     vec3 specularSum = vec3(0.0);
     vec3 fillSum = vec3(0.0);
     for (int i = 0; i < MAX_LIGHTS; ++i) {
-        if (uLightColor[i].w < 0.5) continue;
+        // The two unshadowed fills never reach the sealed rooms.
+        if (uLightColor[i].w < 0.5 || (uRoomId>0 && (i==2 || i==3))) continue;
         vec3 L;
         float lightDist;
         vec3 E = lightIrradiance(i, P, L, lightDist);
         if (max(E.r, max(E.g, E.b)) < 1e-7) continue;
         E *= waterTransmittance(lightDist + viewDist);
+        if (uRoomId>0) {
+            if(i<2) E*=.53;
+            // The pair of work lights is offset from the lens. Keep a
+            // stronger key on one side so the shadows model the subject.
+            else {
+                float reach=mix(1.,uRoomId==3?3.4:2.25,smoothstep(1.5,6.5,lightDist));
+                E*=reach*(i==4?1.28:.58);
+            }
+        }
         fillSum += E;
         float NdotL = dot(N, L);
         if (NdotL <= 0.0 || dot(Ng, L) <= 0.0) continue;
@@ -543,12 +937,59 @@ void main() {
         float F = f0 + (1.0 - f0) * pow(1.0 - VdotH, 5.0);
 
         diffuseSum += E * (shadow * diffuse);
-        specularSum += E * (shadow * min(D * vis * F * NdotL, 4.0));
+        // The broad lamp reflector subtends a large solid angle at
+        // arm's length. Avoid turning a whole polished facet white.
+        float peak=kind==KIND_GARNET?.029:4.;
+        specularSum += E * (shadow * min(D * vis * F * NdotL, peak));
     }
     // Interior fill: flooded wreck rooms still scatter light around (suspended silt,
     // painted bulkheads); this keeps the inside readable without touching the exterior.
-    vec3 interiorAmbient = vec3(0.55, 0.58, 0.63) * uInteriorFill * (0.30 + 0.70 * max(Ng.y, 0.0));
-    vec3 radiance = (albedo * (diffuseSum + fillSum * (uFill / kPi) + probeAmbient(P, Ng) + interiorAmbient) + specularSum) * suitDamping + emission;
+    vec3 interiorAmbient=vec3(0.);
+    if (uRoomId>0) {
+        // Cold scattered light under each breach, fading away from its
+        // projected footprint. Primary highlights still use PCSS.
+        vec3 mouth = uRoomId==1 ? vec3(0,8.98,42.9) : uRoomId==2 ? vec3(0,21.19,84.) :
+                     uRoomId==3 ? vec3(0,18.98,95.) : (uRoomId==4 ? vec3(12.56,15.64,115.3) : vec3(0,23.1,130.8));
+        vec3 d = mouth - P;
+        vec2 radius = uRoomId==2 ? vec2(4.8,5.1) : (uRoomId==5 ? vec2(1.97,1.84) : vec2(2.97,2.5));
+        float key=exp(-length(d.xz/(radius+.20*abs(d.y))))*exp(-.073*abs(d.y));
+        if (uRoomId==4) {
+            key=exp(-length(d.yz/(vec2(1.30,1.74)+.18*abs(d.x))))*exp(-.23*abs(d.x));
+        }
+        float facing=clamp(dot(Ng,d/max(.05,length(d))),0.,1.);
+        float bounce=.22+.78*facing;
+        interiorAmbient=vec3(.008,.017,.021)*(.38+.62*max(Ng.y,0.)) +
+            vec3(.032,.115,.17)*key*bounce;
+        interiorAmbient*=waterTransmittance(viewDist);
+    } else if (kind==KIND_STEEL || kind==KIND_DECK || kind==KIND_SUIT_AMBER) {
+        interiorAmbient=vec3(.012,.022,.024)*uInteriorFill;
+    }
+    vec3 ambient=probeAmbient(P,Ng);
+    if(uRoomId>0) {
+        // The probe lattice spans decks. Reject the strong unoccluded light
+        // leaking through the ceiling at the edge of a room.
+        float occ=uRoomId==3 ? .71 : (uRoomId==1?.78:.56);
+        if (uRoomId==4) {
+            // Contact under the frame, vanity and trunks. Match the
+            // asymmetric drifts rather than darkening the whole room.
+            vec2 uv=vec2(115.30-P.z,P.x-6.42);
+            vec2 bedD=abs(uv-vec2(-1.70,1.58))-vec2(.78,1.11);
+            vec2 washD=abs(uv-vec2(.84,.64))-vec2(.98,.47);
+            vec2 trunkD=abs(uv-vec2(2.58,1.145))-vec2(.67,.475);
+            float contact=min(length(max(bedD,0.)),min(length(max(washD,0.)),length(max(trunkD,0.))));
+            float rim=exp(-max(0.,3.78-abs(uv.x))*4.)+exp(-max(0.,uv.y)*4.);
+            float low=1.-smoothstep(14.35,14.86,P.y);
+            float ao=1.-low*clamp(.65*exp(-contact*6.1)+.44*rim,0.,.78);
+            ambient*=ao*.76;
+            interiorAmbient*=ao;
+            fillSum*=ao;
+            if(kind==KIND_DRIFT) diffuseSum*=.60+.40*ao;
+        }
+        ambient*=occ;
+        fillSum*=.78;
+        interiorAmbient*=uRoomId==3 ? 1.66 : (uRoomId==5?.78:1.32);
+    }
+    vec3 radiance = (albedo * (diffuseSum + fillSum * (uFill / kPi) + ambient + interiorAmbient) + specularSum) * suitDamping + emission;
 
     // ---------------- twin scaling lasers (10 cm apart, red, 650 nm) ----------------
     if (uLaserOn != 0) {

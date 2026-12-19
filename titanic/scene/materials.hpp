@@ -3,7 +3,7 @@
 #include "engine/gl.hpp"
 #include <vector>
 
-// Tiling detail maps, generated on the CPU (no downloaded assets). The surface
+// Procedural detail maps, also used as the offline fallback. The surface
 // shader builds the actual materials procedurally from a per-vertex "kind"
 // (shell plating, sediment, rusticles, ...) and uses these maps only for
 // world-space triplanar micro detail at two scales (tile and tile / 5.7).
@@ -26,6 +26,10 @@ public:
     void destroy();
     const Material& get(int index) const { return m_materials[(size_t)index]; }
     int count() const { return (int)m_materials.size(); }
+    GLuint surveyColor() const { return m_surface; }
+    GLuint surveyRelief() const { return m_relief; }
 private:
+    void loadSurveyMaps();
+    GLuint m_surface=0, m_relief=0;
     std::vector<Material> m_materials;
 };

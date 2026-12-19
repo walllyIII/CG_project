@@ -26,6 +26,7 @@ void Input::detach() {
 }
 
 void Input::newFrame() {
+    m_presses.clear();
     m_pressed.fill(0);
     m_released.fill(0);
     m_mousePressed.fill(0);
@@ -37,6 +38,7 @@ void Input::onKey(int key, int action, int mods) {
     (void)mods;
     if (key < 0 || key > GLFW_KEY_LAST) return;
     if (action == GLFW_PRESS) {
+        m_presses.push_back(key);
         m_down[key] = 1;
         m_pressed[key] = 1;
     } else if (action == GLFW_RELEASE) {

@@ -1,37 +1,99 @@
 #include "engine/mesh.hpp"
+#include "engine/log.hpp"
+#include <array>
+#include <cstdlib>
+#include <map>
+#include <utility>
+#include <algorithm>
 
 namespace {
 // Keep contiguous index ranges so equal-depth surfaces retain their draw order.
 constexpr uint32_t kBatchIndices = 512 * 3;
 }
 
-void Mesh::upload(const std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices, GLenum mode) {
+// Most cells are rigid. Only scrolling fish tails and the sediment
+// displacement field can move beyond the CPU-side vertex bounds.
+void Mesh::Bounds::seal(const std::vector<Vertex>& vertices, const uint32_t* src, uint32_t count, uint32_t first) {
+    glm::vec3 lo(1e20f), hi(-1e20f);
+    glm::vec3 pad(.003f);
+    for(uint32_t i=0; i<count; ++i) {
+        const auto& v=vertices[src[i]];
+        lo=glm::min(lo,v.position); hi=glm::max(hi,v.position);
+        if(v.kind==surface_kind::kSeabed || v.kind>=32.f) pad.y=.48f;
+        if(v.kind==surface_kind::kBio) {
+            float t=std::max(0.f,.34f-v.position.z);
+            pad.x=std::max(pad.x,.125f*t*t+.003f);
+        }
+    }
+    cells.push_back({(lo+hi)*.5f,(hi-lo)*.5f+pad,first,count});
+}
+
+void Mesh::Bounds::finish() {
+    if(cells.empty()) {all={};return;}
+    glm::vec3 lo(1e20f),hi(-1e20f);
+    for(const auto& c:cells) {
+        lo=glm::min(lo,c.center-c.half);
+        hi=glm::max(hi,c.center+c.half);
+    }
+    all={(hi+lo)*.5f,(hi-lo)*.5f+glm::vec3(.001f),0,cells.back().first+cells.back().count};
+}
+void Mesh::Bounds::batches(const std::vector<Vertex>& vertices,const std::vector<uint32_t>& indices,GLenum mode) {
+    cells.clear();
+    const auto count=uint32_t(indices.size());
+    if(!count || vertices.empty()){all={};return;}
+    const uint32_t stride=mode==GL_TRIANGLES && count>2*kBatchIndices ? kBatchIndices : count;
+    cells.reserve((count+stride-1)/stride);
+    for(uint32_t first=0;first<count;first+=stride)
+        seal(vertices,indices.data()+first,std::min(stride,count-first),first);
+    finish();
+}
+
+Mesh::Staged Mesh::stage(std::vector<Vertex>&& vertices,std::vector<uint32_t>&& indices) {
+    Staged data;
+    data.vertices=std::move(vertices);
+    data.indices=std::move(indices);
+    data.bounds.batches(data.vertices,data.indices,GL_TRIANGLES);
+    return data;
+}
+void Mesh::upload(Staged&& data) {
     destroy();
+    m_bounds=std::move(data.bounds);
+    uploadBuffers(data.vertices,data.indices,GL_TRIANGLES);
+}
+void Mesh::upload(const std::vector<Vertex>& vertices,const std::vector<uint32_t>& indices,GLenum mode,float cellSize) {
+    destroy();
+    if(vertices.empty() || indices.empty())return;
+    if(cellSize>0 && mode==GL_TRIANGLES && indices.size()%3==0) {
+        std::map<std::array<int,3>,std::vector<uint32_t>> bins;
+        for(size_t i=0;i<indices.size();i+=3) {
+            auto centroid=(vertices[indices[i]].position+vertices[indices[i+1]].position+
+                           vertices[indices[i+2]].position)/(cellSize*3.f);
+            auto p=glm::ivec3(glm::floor(centroid));
+            auto& bin=bins[{p.z,p.x,p.y}];
+            bin.insert(bin.end(),indices.data()+i,indices.data()+i+3);
+        }
+        std::vector<uint32_t> ordered;
+        ordered.reserve(indices.size());
+        for(const auto& b:bins) {
+            const auto& bin=b.second;
+            m_bounds.seal(vertices,bin.data(),uint32_t(bin.size()),uint32_t(ordered.size()));
+            ordered.insert(ordered.end(),bin.begin(),bin.end());
+        }
+        logger::info("visibility: %zu cells, %zu triangles",m_bounds.cells.size(),ordered.size()/3);
+        m_bounds.finish();
+        uploadBuffers(vertices,ordered,mode);
+    } else {
+        m_bounds.batches(vertices,indices,mode);
+        uploadBuffers(vertices,indices,mode);
+    }
+}
+
+void Mesh::uploadBuffers(const std::vector<Vertex>& vertices,const std::vector<uint32_t>& indices,GLenum mode) {
     m_mode = mode;
     if (vertices.empty() || indices.empty()) return;
     m_indexCount = (uint32_t)indices.size();
     static uint64_t nextUploadId = 0;  // GL uploads run on the render thread
     m_uploadId = ++nextUploadId;
-
-    glm::vec3 lo = vertices.front().position, hi = lo;
-    const bool partition = mode == GL_TRIANGLES && m_indexCount > 2 * kBatchIndices;
-    const uint32_t stride = partition ? kBatchIndices : m_indexCount;
-    for (uint32_t first = 0; first < m_indexCount; first += stride) {
-        glm::vec3 a = vertices[indices[first]].position, b = a;
-        bool seabed = false;
-        const uint32_t end = std::min(m_indexCount, first + stride);
-        for (uint32_t j = first; j < end; ++j) {
-            const Vertex& v = vertices[indices[j]];
-            a = glm::min(a, v.position);
-            b = glm::max(b, v.position);
-            seabed |= v.kind == surface_kind::kSeabed;
-        }
-        if (seabed) a.y -= 0.40f;  // maximum displacement in surface.vert
-        if (partition) m_batches.push_back({(a + b) * 0.5f, (b - a) * 0.5f});
-        lo = glm::min(lo, a);
-        hi = glm::max(hi, b);
-    }
-    m_bounds = {(lo + hi) * 0.5f, (hi - lo) * 0.5f};
 
     glCreateVertexArrays(1, &m_vao);
     glCreateBuffers(1, &m_vbo);
@@ -60,42 +122,74 @@ void Mesh::upload(const std::vector<Vertex>& vertices, const std::vector<uint32_
     glVertexArrayAttribBinding(m_vao, 4, 0);
 }
 
-void Mesh::drawVisible(const glm::mat4& clipFromLocal) const {
+void Mesh::draw() const {
     if (!valid()) return;
-    // OpenGL clip inequalities -w <= x,y,z <= w, in mesh-local coordinates.
-    const glm::mat4 r = glm::transpose(clipFromLocal);
-    const glm::vec4 planes[] = {r[3]+r[0], r[3]-r[0], r[3]+r[1], r[3]-r[1], r[3]+r[2], r[3]-r[2]};
-    auto outside = [](const glm::vec4& plane, const Bounds& box) {
-        const glm::vec3 n(plane);
-        return glm::dot(n, box.center) + plane.w + glm::dot(glm::abs(n), box.extent) < -0.0001f;
-    };
-    for (const auto& plane : planes) if (outside(plane, m_bounds)) return;
     glBindVertexArray(m_vao);
-    uint32_t first = 0;
-    auto drawUntil = [&](uint32_t end) {
-        if (end > first) {
-            glDrawElements(m_mode, (GLsizei)(end - first), GL_UNSIGNED_INT,
-                           reinterpret_cast<const void*>((uintptr_t)first * sizeof(uint32_t)));
-        }
-    };
-    // Merge adjacent visible batches into one draw. Small meshes use one draw.
-    uint32_t offset = 0;
-    for (const Bounds& box : m_batches) {
-        for (const auto& plane : planes) {
-            if (!outside(plane, box)) continue;
-            drawUntil(offset);
-            first = offset + kBatchIndices;
-            break;
-        }
-        offset += kBatchIndices;
+    glDrawElements(m_mode, (GLsizei)m_indexCount, GL_UNSIGNED_INT, nullptr);
+}
+
+void Mesh::select(const glm::mat4& localToClip,Ranges& out) const {
+    out.offsets.clear();
+    out.counts.clear();
+    out.full=false;
+    if(!valid())return;
+    static const bool bypass=[] {
+        const char* e=std::getenv("TITANIC_CULL");
+        return e && e[0]=='0';
+    }();
+    if (bypass || m_bounds.cells.empty()) {out.full=true;return; }
+    // OpenGL clip half-spaces in object space, valid for lamp views too.
+    glm::mat4 rows=glm::transpose(localToClip);
+    std::array<glm::vec4,6> planes;
+    for(int axis=0;axis<3;++axis) {
+        planes[axis*2]=rows[3]+rows[axis];
+        planes[axis*2+1]=rows[3]-rows[axis];
     }
-    drawUntil(m_indexCount);
+    auto visible=[&](const Cell& cell) {
+        for(const auto& p:planes) {
+            if(glm::dot(glm::vec3(p),cell.center)+p.w+glm::dot(glm::abs(glm::vec3(p)),cell.half)<-1e-4f)
+                return false;
+        }
+        return true;
+    };
+    if(!visible(m_bounds.all))return;
+    if(m_bounds.cells.size()==1) {out.full=true;return;}
+    auto& counts=out.counts;
+    auto& offsets=out.offsets;
+    uint32_t end=0;
+    for (const auto& cell:m_bounds.cells) {
+        if(!visible(cell)) continue;
+        if (!counts.empty() && cell.first==end) counts.back()+=GLsizei(cell.count);
+        else {
+            offsets.push_back(reinterpret_cast<const void*>(uintptr_t(cell.first)*sizeof(uint32_t)));
+            counts.push_back(GLsizei(cell.count));
+        }
+        end=cell.first+cell.count;
+    }
+    if(counts.size()==1 && uint32_t(counts.front())==m_indexCount)out.full=true;
+}
+
+void Mesh::draw(const Ranges& ranges) const {
+    if(ranges.full)draw();
+    else if(!ranges.counts.empty()) {
+        glBindVertexArray(m_vao);
+        glMultiDrawElements(m_mode,ranges.counts.data(),GL_UNSIGNED_INT,
+                            ranges.offsets.data(),GLsizei(ranges.counts.size()));
+    }
+}
+
+void Mesh::drawVisible(const glm::mat4& localToClip) const {
+    thread_local Ranges scratch;
+    select(localToClip,scratch);
+    draw(scratch);
 }
 
 void Mesh::destroy() {
+    m_bounds.cells.clear();
+    m_bounds.all={};
     if (m_ebo) { glDeleteBuffers(1, &m_ebo); m_ebo = 0; }
     if (m_vbo) { glDeleteBuffers(1, &m_vbo); m_vbo = 0; }
     if (m_vao) { glDeleteVertexArrays(1, &m_vao); m_vao = 0; }
     m_indexCount = 0;
-    m_batches.clear();
+    m_uploadId = 0;
 }

@@ -60,9 +60,56 @@ MeshData build() {
         const float size = (0.12f + 0.75f * std::pow(rng.next(), 3.0f)) * (1.0f - 0.08f * out);
         if (size < 0.08f) continue;
         const glm::vec3 radii(size * rng.range(0.9f, 1.7f), size * rng.range(0.25f, 0.5f), size * rng.range(0.9f, 1.7f));
-        const glm::vec3 centre(x, ground(x, z) + radii.y * rng.range(-0.45f, 0.15f), z);
+        const glm::vec3 centre(x, ground(x, z) + radii.y * rng.range(-0.68f,-0.12f), z);
         const bool big = size > 0.45f;
-        geo::blob(m, centre, radii, 0.42f, rng.nextU32(), big ? 9 : 6, big ? 14 : 9, 0.0f);
+        size_t from=m.vertices.size();
+        geo::blob(m, centre, radii, 0.55f, rng.nextU32(), big ? 9 : 6, big ? 14 : 9, 0.0f);
+        // The crust broke and settled *on* the strike ridge. Bend these
+        // clods to its slope, without stretching solid boulders below.
+        if(s<37.f) {
+            const float g=ground(x,z);
+            for(size_t j=from;j<m.vertices.size();++j) {
+                Vertex& v=m.vertices[j];
+                float local=ground(v.position.x,v.position.z);
+                v.position.y+=.94f*(local-g)-.022f;
+                float dx=(ground(v.position.x+.08f,v.position.z)-local)/.08f;
+                float dz=(ground(v.position.x,v.position.z+.08f)-local)/.08f;
+                v.normal=glm::normalize(v.normal-.94f*v.normal.y*glm::vec3(dx,0,dz));
+            }
+        }
+    }
+
+    // Lenses of granular spoil and small fragments of plating. Clusters
+    // follow the foot of the wreck instead of covering the entire plain.
+    {
+        geo::Rng spoil(0xA851Du);
+        for(int j=0;j<64;++j) {
+            const float sign=spoil.next()<.55f?1.f:-1.f;
+            float station=spoil.range(-3.f,26.f);
+            float z0=kZ0+station;
+            float x0=sign*(halfWidthAt(std::max(0.f,station),5.4f)+spoil.range(.34f,6.2f));
+            for(int i=0;i<15;++i) {
+                float x=x0+spoil.signedUnit()*1.41f, z=z0+spoil.signedUnit()*1.17f;
+                float t=spoil.next();
+                float r=.041f+.22f*t*t*t;
+                float h=ground(x,z);
+                if(hullClearance(x,z)<.08f) continue;
+                m.kind=(i%13==0) ? surface_kind::kShackle :
+                       (i%5==0 ? surface_kind::kRock : surface_kind::kSediment);
+                const glm::vec3 rad(r*spoil.range(.6f,1.3f),r*spoil.range(.24f,.68f),r*spoil.range(.6f,1.8f));
+                const glm::vec3 centre(x,h-rad.y*.22f-.011f,z);
+                size_t first=m.vertices.size();
+                uint32_t key=spoil.nextU32();
+                geo::blob(m,centre,rad,.58f,key,4,6,spoil.next());
+                float ax=(ground(x+.15f,z)-ground(x-.15f,z))/.30f;
+                float az=(ground(x,z+.15f)-ground(x,z-.15f))/.30f;
+                for(size_t k=first;k<m.vertices.size();++k) {
+                    auto& q=m.vertices[k];
+                    q.position.y+=ax*(q.position.x-x)+az*(q.position.z-z);
+                    q.normal=glm::normalize(q.normal-q.normal.y*glm::vec3(ax,0,az));
+                }
+            }
+        }
     }
 
     // --- boulders, cobbles ---------------------------------------------------------------------
@@ -76,7 +123,7 @@ MeshData build() {
         const float h = rng.next();
         const float size = 0.05f + 0.42f * h * h * h + (rng.next() < 0.03f ? rng.range(0.5f, 1.1f) : 0.0f);
         const glm::vec3 radii(size * rng.range(0.8f, 1.4f), size * rng.range(0.5f, 0.9f), size * rng.range(0.8f, 1.4f));
-        const glm::vec3 centre(x, ground(x, z) + radii.y * rng.range(-0.1f, 0.45f), z);
+        const glm::vec3 centre(x, ground(x, z) + radii.y * rng.range(-0.42f, 0.08f), z);
         const bool big = size > 0.35f;
         geo::blob(m, centre, radii, 0.24f, rng.nextU32(), big ? 8 : 5, big ? 12 : 7, 0.25f * rng.next());
     }
@@ -106,7 +153,7 @@ MeshData build() {
         if (hullClearance(x, z) < 1.0f) continue;
         const float length = rng.range(0.5f, 2.6f), width = rng.range(0.3f, 1.4f);
         const geo::Frame f = groundFrame(x, z, rng.range(0.0f, geo::kTwoPi), rng.signedUnit() * 0.35f, rng.signedUnit() * 0.35f,
-                                         rng.range(0.0f, 0.12f));
+                                         rng.range(-.090f, -.012f));
         geo::box(m, f, glm::vec3(0.0f), glm::vec3(0.5f * length, 0.012f, 0.5f * width), 0.2f + 0.6f * rng.next());
         if (rng.next() < 0.5f) {       // a frame or stiffener still riveted to it
             geo::box(m, f, glm::vec3(0.0f, 0.06f, rng.signedUnit() * 0.3f * width), glm::vec3(0.5f * length, 0.06f, 0.02f),

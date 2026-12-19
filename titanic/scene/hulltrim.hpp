@@ -6,5 +6,5 @@
 // The shader already paints strakes/rivets/portholes; this adds the real geometry relief
 // that catches grazing light at close range.
 namespace hulltrim {
-MeshData build();
+MeshData build(MeshData* crust=nullptr);
 }

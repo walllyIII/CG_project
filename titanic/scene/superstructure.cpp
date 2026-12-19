@@ -1,6 +1,10 @@
 #include "scene/superstructure.hpp"
+#include "scene/rift.hpp"
+#include "scene/case_layout.hpp"
+#include "scene/promenade.hpp"
 #include "scene/geo.hpp"
 #include "scene/hull.hpp"
+#include "scene/deckhouse_layout.hpp"
 #include "engine/log.hpp"
 
 #include <algorithm>
@@ -64,9 +68,7 @@ constexpr float kPPitch = 2.2f;
 constexpr float kPRowY[2] = {11.90f, 13.10f};
 
 // deckhouse and bridge-stub footprints
-constexpr float kHouseS0 = 131.2f;
-constexpr float kHouseS1 = 141.6f;
-constexpr float kHouseHalf = 4.3f;
+using namespace house;
 constexpr float kWheelHalf = 5.4f;
 
 // ===========================================================================
@@ -98,9 +100,9 @@ float wearAt(float a, float b) {
 float houseHalf(float s) { return kHouseHalf; }
 float wheelHalf(float s) { return kWheelHalf; }
 float houseSideBot(float s) { return deckY(s, kHouseHalf) - 0.02f; }
-float houseSideTop(float s) { return deckY(s, kHouseHalf) + 2.15f + 0.50f * geo::vnoise2(s * 1.1f + 1.0f, 5.0f); }
-float houseWinBot(float s) { return deckY(s, kHouseHalf) + 0.85f; }
-float houseWinTop(float s) { return deckY(s, kHouseHalf) + 1.60f; }
+float houseSideTop(float s) { return deckY(s, kHouseHalf) + sideHeight(s); }
+float houseWinBot(float s) { return deckY(s, kHouseHalf) + kWinBottom; }
+float houseWinTop(float s) { return deckY(s, kHouseHalf) + kWinTop; }
 float houseFrontBot(float x) { return deckY(kHouseS0, x) - 0.02f; }
 float houseFrontTop(float x) { return deckY(kHouseS0, x) + 2.35f + 0.40f * geo::vnoise2(x * 1.4f, 2.3f); }
 float houseRearBot(float x) { return deckY(kHouseS1, x) - 0.02f; }
@@ -232,6 +234,9 @@ void opening(MeshData& m, const Wall& w, float tA, float tB, float yA, float yB,
     const glm::vec3 up(0.0f, 1.0f, 0.0f);
     const glm::vec3 p00 = w.pos(tA, yA), p10 = w.pos(tB, yA);
     const glm::vec3 p11 = w.pos(tB, yB), p01 = w.pos(tA, yB);
+    const bool sideWindow=frame && !w.front && (w.half==aHalf || w.half==bHalf);
+    const promenade::Bay bay{p00,p10-p00,n,yB-yA,tm,mullions};
+    if(sideWindow) depth=promenade::recession(bay);
     const glm::vec3 q00 = p00 - n * depth, q10 = p10 - n * depth;
     const glm::vec3 q11 = p11 - n * depth, q01 = p01 - n * depth;
     const float wear = wearAt(tm, 0.5f * (yA + yB));
@@ -261,6 +266,10 @@ void opening(MeshData& m, const Wall& w, float tA, float tB, float yA, float yB,
     m.kind = surface_kind::kSteel;
 
     if (!frame) return;
+    if (sideWindow) {
+        promenade::frame(m,bay,depth);
+        return;
+    }
     const glm::vec3 ez = n * proud;
     // top and bottom bars stand proud above/below the opening, side bars beside it
     boxEdges(m, w.pos(tA, yB), w.pos(tB, yB) - w.pos(tA, yB), glm::vec3(0.0f, barW, 0.0f), ez, wear);
@@ -269,7 +278,7 @@ void opening(MeshData& m, const Wall& w, float tA, float tB, float yA, float yB,
     boxEdges(m, w.pos(tB, yA), w.pos(tB + barW, yA) - w.pos(tB, yA), glm::vec3(0.0f, yB - yA, 0.0f), ez, wear);
     if (mullions) {
         const float mw = 0.05f;
-        boxEdges(m, w.pos(tm - mw, yA), glm::vec3(2.0f * mw, 0.0f, 0.0f), glm::vec3(0.0f, yB - yA, 0.0f), ez, wear);
+        boxEdges(m, w.pos(tm - mw, yA), w.pos(tm + mw, yA) - w.pos(tm - mw, yA), glm::vec3(0.0f, yB - yA, 0.0f), ez, wear);
         const float tr = yA + 0.55f * (yB - yA);
         boxEdges(m, w.pos(tA, tr), w.pos(tB, tr) - w.pos(tA, tr), glm::vec3(0.0f, mw, 0.0f), ez, wear);
     }
@@ -361,7 +370,10 @@ void windowTier(MeshData& m, const Wall& w, float t0, float t1, const Height& bo
         cuts.push_back(c - halfW);
         cuts.push_back(c + halfW);
     }
-    const std::vector<float> cols = columnsBetween(t0, t1, cuts, kStep);
+    // Subdivide the long edges above and below the window rows so
+    // that all three belt courses follow the dented side plating.
+    const float pitch=!w.front && (w.half==aHalf || w.half==bHalf) ? .38f : kStep;
+    const std::vector<float> cols = columnsBetween(t0, t1, cuts, pitch);
     band(m, w, cols, bot, winBot);
     band(m, w, cols, winTop, top);
     float prev = t0;
@@ -379,7 +391,7 @@ void windowTier(MeshData& m, const Wall& w, float t0, float t1, const Height& bo
 // A protruding belt course (cornice) along a wall: a shallow shadow line where a deck
 // used to meet the plating. Three faces (out, up, down) so it reads from every side.
 void beltCourse(MeshData& m, const Wall& w, float t0, float t1, float y, float out, float height) {
-    const std::vector<float> cols = columnsBetween(t0, t1, {}, 2.4f);
+    const std::vector<float> cols = columnsBetween(t0, t1, {}, w.front?2.4f:.35f);
     const glm::vec3 up(0.0f, 1.0f, 0.0f);
     const glm::vec3 down(0.0f, -1.0f, 0.0f);
     for (size_t i = 0; i + 1 < cols.size(); ++i) {
@@ -421,18 +433,19 @@ void ledge(MeshData& m, float side, float (*xin)(float), float (*xout)(float), f
 // ===========================================================================
 // side walls: C / B / A tiers, ledges and the boat-deck coaming
 // ===========================================================================
-void buildSideWalls(MeshData& m) {
+void buildSideWalls(MeshData& m,MeshData* crust) {
     std::vector<float> aCenters, bCenters, pRow1, pRow2;
     for (float c = kS0 + 1.6f; c <= kS1 - 1.5f; c += kAPitch) aCenters.push_back(c);
     for (float c = kS0 + 1.5f; c <= kS1 - 1.5f; c += kBPitch) bCenters.push_back(c);
     for (float c = kS0 + 2.2f; c <= kS1 - 1.2f; c += kPPitch) pRow1.push_back(c);
     for (float c = kS0 + 2.2f + 1.1f; c <= kS1 - 1.2f; c += kPPitch) pRow2.push_back(c);
 
-    const std::vector<float> ledgeCols = columnsBetween(kS0, kS1, {}, 2.2f);
+    const std::vector<float> ledgeCols = columnsBetween(kS0, kS1, {}, .35f);
 
     for (int si = 0; si < 2; ++si) {
         const float side = si == 0 ? 1.0f : -1.0f;
 
+        const size_t start=m.vertices.size();
         // ---- C deck: two rows of portholes in a tall plate --------------------
         {
             const Wall w = sideWall(cHalf, side);
@@ -441,11 +454,24 @@ void buildSideWalls(MeshData& m) {
         // ---- B deck: square balcony-suite windows -----------------------------
         {
             const Wall w = sideWall(bHalf, side);
-            windowTier(m, w, kS0, kS1, Height{nullptr, kCDeckY}, Height{nullptr, kBDeckY}, bCenters, kBW,
-                       Height{nullptr, kBY0}, Height{nullptr, kBY1}, 0.18f, false);
+            // Split the starboard wall, leaving two missing windows and
+            // the sheared pier between them. The room owns the ragged lip.
+            const float split=manifest::centerZ-kZ0;
+            auto tier=[&](float lo,float hi) {
+                std::vector<float> windows;
+                for(float c:bCenters)
+                    if(c-kBW>lo && c+kBW<hi) windows.push_back(c);
+                windowTier(m,w,lo,hi,Height{nullptr,kCDeckY},Height{nullptr,kBDeckY},
+                           windows,kBW,Height{nullptr,kBY0},Height{nullptr,kBY1},.18f,false);
+            };
+            if (side>0) {
+                tier(kS0,split-manifest::cutHalf);
+                tier(split+manifest::cutHalf,kS1);
+            } else tier(kS0,kS1);
             // vertical framing at every other pier
             for (size_t i = 1; i + 1 < bCenters.size(); i += 2) {
                 const float s = 0.5f * (bCenters[i] + bCenters[i + 1]);
+                if(side>0 && std::abs(s-split)<manifest::cutHalf+.09f) continue;
                 boxEdges(m, w.pos(s - 0.07f, kCDeckY + 0.04f), glm::vec3(0.0f, 0.0f, 0.14f),
                          glm::vec3(0.0f, kBDeckY - kCDeckY - 0.08f, 0.0f),
                          glm::vec3(side * 0.055f, 0.0f, 0.0f), wearAt(s, 15.5f));
@@ -454,11 +480,21 @@ void buildSideWalls(MeshData& m) {
         // ---- A deck: the long enclosed promenade ------------------------------
         {
             const Wall w = sideWall(aHalf, side);
-            windowTier(m, w, kS0, kS1, Height{nullptr, kBDeckY}, Height{nullptr, kATopY}, aCenters, kAW,
-                       Height{nullptr, kAY0}, Height{nullptr, kAY1}, 0.25f, true);
+            const auto gap=rift::opening(side);
+            auto span=[&](float lo,float hi) {
+                std::vector<float> centres;
+                for(float c:aCenters)
+                    if(c-kAW>lo && c+kAW<hi) centres.push_back(c);
+                windowTier(m,w,lo,hi,Height{nullptr,kBDeckY},Height{nullptr,kATopY},centres,kAW,
+                           Height{nullptr,kAY0},Height{nullptr,kAY1},.25f,true);
+            };
+            span(kS0,gap.first);
+            span(gap.last,kS1);
+            rift::gallery(m,gap,crust);
             // slim pilasters on every pier of the promenade band
             for (size_t i = 0; i + 1 < aCenters.size(); ++i) {
                 const float s = 0.5f * (aCenters[i] + aCenters[i + 1]);
+                if(s>gap.first-.01f && s<gap.last+.01f)continue;
                 boxEdges(m, w.pos(s - 0.06f, kBDeckY + 0.03f), glm::vec3(0.0f, 0.0f, 0.12f),
                          glm::vec3(0.0f, kATopY - kBDeckY - 0.06f, 0.0f),
                          glm::vec3(side * 0.06f, 0.0f, 0.0f), wearAt(s, 18.5f));
@@ -467,16 +503,22 @@ void buildSideWalls(MeshData& m) {
         // ---- boat-deck coaming: solid bulwark plate at the deck edge ----------
         {
             const Wall w = sideWall(dHalf, side);
-            band(m, w, columnsBetween(kS0, kS1, {}, 2.0f), Height{nullptr, kATopY}, Height{nullptr, kBoatDeckY});
+            const auto gap=rift::opening(side);
+            for(auto span:{columnsBetween(kS0,gap.first,{},.35f),columnsBetween(gap.last,kS1,{},.35f)})
+                band(m,w,span,Height{nullptr,kATopY},Height{nullptr,kBoatDeckY});
         }
         // ---- belt courses: the horizontal shadow lines that make the stack read
         beltCourse(m, sideWall(cHalf, side), kS0, kS1, kCDeckY - 0.17f, 0.12f, 0.15f);
         beltCourse(m, sideWall(bHalf, side), kS0, kS1, kBDeckY - 0.17f, 0.12f, 0.15f);
-        beltCourse(m, sideWall(aHalf, side), kS0, kS1, kATopY - 0.17f, 0.12f, 0.15f);
+        const auto gap=rift::opening(side);
+        beltCourse(m, sideWall(aHalf, side), kS0, gap.first, kATopY - 0.17f, 0.12f, 0.15f);
+        beltCourse(m, sideWall(aHalf, side), gap.last, kS1, kATopY - 0.17f, 0.12f, 0.15f);
         // ---- ledges between the tiers ----------------------------------------
         ledge(m, side, bHalf, cHalf, kCDeckY, ledgeCols);          // C->B step
         ledge(m, side, aHalf, bHalf, kBDeckY, ledgeCols);          // B->A step
-        ledge(m, side, aHalf, dHalf, kATopY, ledgeCols);           // A->boat-deck step
+        ledge(m, side, aHalf, dHalf, kATopY, columnsBetween(kS0,gap.first,{},.46f));
+        ledge(m, side, aHalf, dHalf, kATopY, columnsBetween(gap.last,kS1,{},.46f));
+        promenade::damage(m,start,side);
     }
 }
 
@@ -727,7 +769,7 @@ void domeDeckTears(MeshData& m) {
     }
 }
 
-void buildBoatDeck(MeshData& m) {
+void buildBoatDeck(MeshData& m,MeshData* crust) {
     // station rows: regular pitch plus the exact funnel-hole / skylight boundaries
     std::vector<float> cuts;
     for (int i = 0; i < 3; ++i) {
@@ -736,7 +778,12 @@ void buildBoatDeck(MeshData& m) {
     }
     cuts.push_back(kDomeS0);
     cuts.push_back(kDomeS1);
-    const std::vector<float> rows = columnsBetween(kS0, kS1, cuts, 0.95f);
+    for(auto gap:{rift::starboard,rift::port}) {
+        cuts.push_back(gap.first);
+        cuts.push_back(gap.last);
+        for(float s=gap.first+.22f;s<gap.last-.08f;s+=.22f)cuts.push_back(s);
+    }
+    const std::vector<float> rows = columnsBetween(kS0, kS1, cuts, .45f);
 
     // central strip (fixed x columns, including the funnel-hole / skylight boundaries)
     const std::vector<float> cx = {-5.6f, -5.2f, -4.2f, -3.8f, -3.0f, -2.0f, -1.0f, 0.0f,
@@ -755,13 +802,14 @@ void buildBoatDeck(MeshData& m) {
     // outboard strips: follow the boat-deck edge exactly
     for (int si = 0; si < 2; ++si) {
         const float side = si == 0 ? 1.0f : -1.0f;
-        const float wcol[5] = {0.0f, 0.25f, 0.5f, 0.75f, 1.0f};
+        rift::cutEdge(m,rows,side,crust);
+        constexpr int divisions=8;
         for (size_t j = 0; j + 1 < rows.size(); ++j) {
             const float s0 = rows[j], s1 = rows[j + 1];
-            for (int i = 0; i < 4; ++i) {
-                auto xAt = [&](float s, float wv) { return side * (5.6f + wv * (dHalf(s) - 5.6f)); };
-                const float x00 = xAt(s0, wcol[i]), x01 = xAt(s1, wcol[i]);
-                const float x10 = xAt(s0, wcol[i + 1]), x11 = xAt(s1, wcol[i + 1]);
+            for(int i=0;i<divisions;++i) {
+                auto xAt=[&](float s,int col) { return side*(5.6f+(col/float(divisions))*(rift::edgeWidth(side,s)-5.6f)); };
+                const float x00=xAt(s0,i), x01=xAt(s1,i);
+                const float x10=xAt(s0,i+1), x11=xAt(s1,i+1);
                 deckQuad(m, s0, s1, x00, x01, x10, x11);
             }
         }
@@ -807,9 +855,10 @@ void buildDeckhouse(MeshData& m) {
     for (int si = 0; si < 2; ++si) {
         const float side = si == 0 ? 1.0f : -1.0f;
         const Wall w = sideWall(houseHalf, side);
-        const std::vector<float> centers = {kHouseS0 + 2.2f, kHouseS0 + 4.7f, kHouseS0 + 7.2f};
+        std::vector<float> centers;
+        for (float offset : kWindows) centers.push_back(kHouseS0 + offset);
         windowTier(m, w, kHouseS0, kHouseS1, Height{&houseSideBot, 0.0f}, Height{&houseSideTop, 0.0f}, centers,
-                   0.45f, Height{&houseWinBot, 0.0f}, Height{&houseWinTop, 0.0f}, 0.10f, false);
+                   kWinHalf, Height{&houseWinBot, 0.0f}, Height{&houseWinTop, 0.0f}, 0.10f, false);
     }
     // front wall with the doorway
     {
@@ -894,22 +943,23 @@ void buildLadders(MeshData& m) {
 }  // namespace
 
 // ===========================================================================
-MeshData build() {
+MeshData build(MeshData* crust) {
     MeshData m;
     m.vertices.reserve(240000);
     m.indices.reserve(360000);
     m.kind = surface_kind::kSteel;
 
-    buildSideWalls(m);
+    buildSideWalls(m,crust);
     buildShoulderLedges(m);
     buildFrontBulkhead(m);
     m.kind = surface_kind::kDeck;
-    buildBoatDeck(m);
+    buildBoatDeck(m,crust);
     m.kind = surface_kind::kSteel;
     buildDeckhouse(m);
     buildLadders(m);
     buildAftCap(m);
 
+    rift::settle(m);
     logger::info("superstructure: %zu verts, %zu tris", m.vertices.size(), m.triangles());
     return m;
 }

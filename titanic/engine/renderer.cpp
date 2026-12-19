@@ -4,10 +4,14 @@
 #include "engine/probes.hpp"
 #include "scene/deformation.hpp"
 #include "engine/texture.hpp"
+#include "engine/material_noise.hpp"
+#include "engine/work_lamps.hpp"
+#include "scene/talus.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <cstdlib>
 
 namespace {
 
@@ -50,6 +54,34 @@ glm::vec3 kelvinRgb(float kelvin) {
     return glm::vec3(r / m, g / m, b / m);
 }
 
+// The lamp only illuminates a cone inside its square projection. Cull
+// cells against that cone's circumscribed square, with guard bands for
+// the 1.20 m PCSS penumbra, blocker search, normal offset and PCF taps.
+// The actual shadow projection, sampling pattern and resolution are unchanged.
+glm::mat4 casterClip(const SpotLight& light) {
+    static const bool full = [] {
+        const char* v = std::getenv("TITANIC_BEAM_CULL");
+        return v && *v == '0';
+    }();
+    if (full || light.cosOuter <= 0.f) return light.viewProj;
+    const float slope = std::sqrt(std::max(0.f,1.f-light.cosOuter*light.cosOuter))/light.cosOuter;
+    const float ratio = slope/light.tanHalfFov + 24.f/kShadowMapSize;
+    if (ratio >= 1.f) return light.viewProj;
+    const float pad = (std::max(1.2f,2.f*light.sourceRadius)+.12f) / light.tanHalfFov;
+    // Alter only the culling half-spaces. Expanding W also extends the
+    // near/far planes, so apply the same linear transform to Z to keep
+    // both depth clips exact.
+    auto rows=glm::transpose(light.viewProj);
+    const auto w=rows[3];
+    const float a=(light.farZ+light.nearZ)/(light.farZ-light.nearZ);
+    const float b=2.f*light.nearZ*light.farZ/(light.farZ-light.nearZ);
+    rows[2]=(ratio*a + 2.f*pad/(light.farZ-light.nearZ))*w;
+    rows[2].w-=ratio*b+pad*a;
+    rows[3]=ratio*w;
+    rows[3].w+=pad;
+    return glm::transpose(rows);
+}
+
 void finishLight(SpotLight& light, const glm::vec3& upHint) {
     glm::vec3 hint = upHint;
     if (std::abs(glm::dot(light.direction, hint)) > 0.97f) {
@@ -70,20 +102,23 @@ bool Renderer::init(int width, int height) {
     m_fullscreen.create();
 
     if (!m_shadowShader.load("shadow.vert", "shadow.frag")) return false;
+    if (!m_prepassShader.load("surface.vert", "depth_only.frag")) return false;
     if (!m_surfaceShader.load("surface.vert", "surface.frag")) return false;
     if (!m_temporalShader.load("fullscreen.vert", "taa.frag")) return false;
 
-    // --- shadow maps: one array texture, one layer per light ------
+    // --- shadow maps: one layer per lamp that casts shadows ------
     m_shadowValid.fill(false);
     glCreateTextures(GL_TEXTURE_2D_ARRAY, 1, &m_shadowArray);
-    glTextureStorage3D(m_shadowArray, 1, GL_DEPTH_COMPONENT32F, kShadowMapSize, kShadowMapSize, kMaxLights);
+    glTextureStorage3D(m_shadowArray, 1, GL_DEPTH_COMPONENT32F, kShadowMapSize, kShadowMapSize, LightEnv::kShadowLayers);
     glTextureParameteri(m_shadowArray, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTextureParameteri(m_shadowArray, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTextureParameteri(m_shadowArray, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTextureParameteri(m_shadowArray, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     for (int i = 0; i < kMaxLights; ++i) {
+        const auto layer = LightEnv::layer(i);
+        if (layer < 0) continue;
         m_shadowFbo[i].create();
-        glNamedFramebufferTextureLayer(m_shadowFbo[i].fbo, GL_DEPTH_ATTACHMENT, m_shadowArray, 0, i);
+        glNamedFramebufferTextureLayer(m_shadowFbo[i].fbo, GL_DEPTH_ATTACHMENT, m_shadowArray, 0, layer);
         glNamedFramebufferDrawBuffer(m_shadowFbo[i].fbo, GL_NONE);
         glNamedFramebufferReadBuffer(m_shadowFbo[i].fbo, GL_NONE);
         m_shadowFbo[i].width = kShadowMapSize;
@@ -116,8 +151,9 @@ bool Renderer::init(int width, int height) {
     m_whiteTexture = tex::create2D(1, 1, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, grey, false, true);
     m_flatNormalTexture = tex::create2D(1, 1, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, flatNormal, false, true);
 
+    material_noise::init(m_noisePlane, m_noiseVolume);
     glCreateBuffers(1, &m_rangePbo);
-    glNamedBufferData(m_rangePbo, sizeof(float), nullptr, GL_STREAM_READ);
+    glNamedBufferData(m_rangePbo, sizeof(work_lamps::DepthPatch), nullptr, GL_STREAM_READ);
 
     if (!createTargets(width, height)) return false;
 
@@ -130,7 +166,7 @@ bool Renderer::init(int width, int height) {
     particles::init();
 
     logger::info("renderer ready: %dx%d RGBA16F scene + temporal history, %d shadow layers (%dx%d, PCSS)",
-                 width, height, kMaxLights, kShadowMapSize, kShadowMapSize);
+                 width, height, LightEnv::kShadowLayers, kShadowMapSize, kShadowMapSize);
     return true;
 }
 
@@ -219,6 +255,7 @@ void Renderer::destroyTargets() {
 }
 
 void Renderer::shutdown() {
+    m_timers.end();
     particles::shutdown();
     decals::shutdown();
     m_ssr.shutdown();
@@ -234,9 +271,12 @@ void Renderer::shutdown() {
     if (m_shadowRawSampler) { glDeleteSamplers(1, &m_shadowRawSampler); m_shadowRawSampler = 0; }
     resetCenterRange();
     if (m_rangePbo) { glDeleteBuffers(1, &m_rangePbo); m_rangePbo = 0; }
+    tex::destroy(m_noisePlane);
+    tex::destroy(m_noiseVolume);
     tex::destroy(m_whiteTexture);
     tex::destroy(m_flatNormalTexture);
     m_shadowShader.destroy();
+    m_prepassShader.destroy();
     m_surfaceShader.destroy();
     m_temporalShader.destroy();
     m_fullscreen.destroy();
@@ -258,6 +298,7 @@ void Renderer::reloadShaders() {
     m_shadowShader.reload();
     m_shadowValid.fill(false);
     m_historyValid = false;
+    m_prepassShader.reload();
     m_surfaceShader.reload();
     m_temporalShader.reload();
     m_atmosphere.reloadShaders();
@@ -297,7 +338,7 @@ void Renderer::updateLights(const FrameInput& frame, const RenderParams& params)
         SpotLight& light = m_lights[i];
         light.position = frame.argusPosition + argusRight * (side * 2.2f) - argusDir * 0.25f;
         light.direction = argusDir;
-        light.intensity = argusColor * (params.argusIntensity * 0.75f);
+        light.intensity = argusColor * (params.argusIntensity * (side > 0.f ? 1.19f : .31f));
         light.cosInner = std::cos(params.argusInnerDeg * kDegToRad);
         light.cosOuter = std::cos(std::max(params.argusInnerDeg + 1.0f, params.argusOuterDeg) * kDegToRad);
         light.nearZ = 1.0f;
@@ -336,7 +377,15 @@ void Renderer::updateLights(const FrameInput& frame, const RenderParams& params)
         const float side = i == 4 ? -1.0f : 1.0f;
         const bool hand = (i == 5 && frame.handLampOn);
         SpotLight& light = m_lights[i];
-        light.position = lens + right * (side * params.lightSeparation) + up * 0.06f - forward * 0.08f;
+        // The suit uses a measured offset. The ROV's arms fold up and out together.
+        float offset = params.lightSeparation;
+        float rise = 0.06f;
+        if (frame.rovRig) {
+            const float arm = work_lamps::extend(clampf(params.lightSeparation, 0.f, 1.f), m_lampFold);
+            offset = 0.16f + arm * 0.45f;
+            rise += arm * params.lampRise * .50f;
+        }
+        light.position = lens + right * (side * offset) + up * rise - forward * 0.08f;
         light.direction = hand ? glm::normalize(frame.handLampDir) : forward;
         light.intensity = helmetColor * (hand ? 2.2f : 1.0f);
         light.cosInner = std::cos((hand ? 10.0f : 18.0f) * kDegToRad);
@@ -394,8 +443,9 @@ void Renderer::shadowPass(const Scene& scene) {
     glDisable(GL_CULL_FACE);      // open shells and thin strands: rasterise both faces
     m_shadowShader.use();
     for (int i = 0; i < kMaxLights; ++i) {
-        if (!m_lights[i].enabled || m_lights[i].shadowStrength <= 0.0f) continue;
-        if (m_shadowValid[i] && m_shadowMatrices[i] == m_lights[i].viewProj) continue;
+        if (!m_lights[i].enabled || LightEnv::layer(i)<0 || m_lights[i].shadowStrength <= 0.0f) continue;
+        const auto clip = casterClip(m_lights[i]);
+        if (m_shadowValid[i] && m_shadowMatrices[i] == m_lights[i].viewProj && m_casterClip[i] == clip) continue;
         m_shadowFbo[i].bindForDraw();
         glClearDepth(1.0);
         glClear(GL_DEPTH_BUFFER_BIT);
@@ -403,14 +453,15 @@ void Renderer::shadowPass(const Scene& scene) {
         for (const DrawItem& item : scene.opaqueItems()) {
             if (!item.castShadow || !item.mesh || !item.mesh->valid()) continue;
             m_shadowShader.setMat4("uModel", item.model);
-            item.mesh->drawVisible(m_lights[i].viewProj * item.model);
+            item.mesh->drawVisible(clip * item.model);
         }
+        m_casterClip[i] = clip;
         m_shadowMatrices[i] = m_lights[i].viewProj;
         m_shadowValid[i] = true;
     }
 }
 
-void Renderer::opaquePass(const Scene& scene, const RenderParams& params) {
+void Renderer::opaquePass(const Scene& scene, const RenderParams& params, float time) {
     m_sceneFbo.bindForDraw();
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClearDepth(1.0);
@@ -450,6 +501,23 @@ void Renderer::opaquePass(const Scene& scene, const RenderParams& params) {
     s.setFloat("uLaserExtinction", m_water.laserExtinction);
     s.setInt("uAlbedoTex", 2);
     s.setInt("uNormalTex", 3);
+    s.setFloat("uWaterTime", time);
+    s.setInt("uSurveyColor", 4);
+    s.setInt("uSurveyRelief", 5);
+    glBindSampler(0, 0);
+    glBindTextureUnit(0, scene.sedimentContact());
+    s.setInt("uBedPrint", 0);
+    s.setVec4("uBedRect", glm::vec4(talus::minX, talus::minZ, talus::sizeX, talus::sizeZ));
+    s.setInt("uNoisePlane", 6);
+    s.setInt("uNoiseVolume", 7);
+    glBindSampler(6, 0);
+    glBindSampler(7, 0);
+    glBindTextureUnit(6, m_noisePlane);
+    glBindTextureUnit(7, m_noiseVolume);
+    glBindSampler(4, 0);
+    glBindSampler(5, 0);
+    glBindTextureUnit(4, scene.materials().surveyColor());
+    glBindTextureUnit(5, scene.materials().surveyRelief());
     // Sediment deformation heightfield (dug craters, footprints, silt blower).
     const GLuint deformTex = deformation::texture();
     glActiveTexture(GL_TEXTURE0 + 15);
@@ -461,6 +529,48 @@ void Renderer::opaquePass(const Scene& scene, const RenderParams& params) {
                                       deformation::worldSize()));
     s.setInt("uDeformOn", deformTex != 0 ? 1 : 0);
 
+    const auto& items=scene.opaqueItems();
+    const auto& rooms=scene.rooms();
+    static const bool earlyDepth = [] {
+        const char* value = std::getenv("TITANIC_PREPASS");
+        return !value || *value != '0';
+    }();
+    selectItems(scene);
+    if (earlyDepth) {
+        // A single unit *behind* the surface keeps GL_LESS and the original
+        // tie order, even for coplanar rivets. The expensive weathering and
+        // shadow lookups now skip fragments hidden by other parts of the ship.
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(0.0f, 1.0f);
+        drawDepth(scene,time);
+        glDisable(GL_POLYGON_OFFSET_FILL);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        s.use();
+    }
+    m_timers.mark(PassTimers::Depth);
+    int boundMaterial = -1;
+    for (size_t itemIndex : m_visible) {
+        const DrawItem& item = items[itemIndex];
+        const int roomIndex = m_inView[itemIndex].room;
+        s.setMat4("uModel", item.model);
+        s.setInt("uSurveyReady", params.surveyOn && scene.materials().surveyColor() != 0 &&
+                                 (roomIndex >= 0 || scene.weatherable(itemIndex)));
+        s.setInt("uMovingCase", scene.movingCase(itemIndex) || item.sourceRoom>=0);
+        s.setFloat("uResidue",item.residue);
+        s.setInt("uRoomId", roomIndex >= 0 ? rooms[size_t(roomIndex)].roomId : std::max(0,item.sourceRoom));
+        if (boundMaterial != item.material) {
+            const Material& material = scene.materials().get(item.material);
+            s.setFloat("uTiling", material.tiling);
+            glBindTextureUnit(2, material.albedoTex ? material.albedoTex : m_whiteTexture);
+            glBindTextureUnit(3, material.normalTex ? material.normalTex : m_flatNormalTexture);
+            boundMaterial = item.material;
+        }
+        item.mesh->draw(m_inView[itemIndex].ranges);
+    }
+}
+
+void Renderer::selectItems(const Scene& scene) {
     // Portal culling for the W3 interiors: a room is drawn only when the camera is inside
     // its bounds or its entrance quad intersects the view frustum. Rooms are just a few
     // draw items, so a linear lookup is fine.
@@ -497,26 +607,73 @@ void Renderer::opaquePass(const Scene& scene, const RenderParams& params) {
         for (size_t r = 0; r < roomItems.size() && r < rooms.size(); ++r) {
             if ((size_t)roomItems[r] == index) return (int)r;
         }
-        return -1;
+        return scene.caseRoom(index);
     };
 
     const auto& items = scene.opaqueItems();
-    int boundMaterial = -1;
-    for (size_t itemIndex = 0; itemIndex < items.size(); ++itemIndex) {
-        const DrawItem& item = items[itemIndex];
-        if (!item.mesh || !item.mesh->valid()) continue;
-        const int roomIndex = itemInRoom(itemIndex);
-        if (roomIndex >= 0 && !roomVisible(rooms[(size_t)roomIndex])) continue;
-        s.setMat4("uModel", item.model);
-        if (boundMaterial != item.material) {
-            const Material& material = scene.materials().get(item.material);
-            s.setFloat("uTiling", material.tiling);
-            glBindTextureUnit(2, material.albedoTex ? material.albedoTex : m_whiteTexture);
-            glBindTextureUnit(3, material.normalTex ? material.normalTex : m_flatNormalTexture);
-            boundMaterial = item.material;
-        }
-        item.mesh->drawVisible(m_viewProj * item.model);
+    auto visibleItem = [&](size_t i, int roomIndex) {
+        const DrawItem& item = items[i];
+        return item.mesh && item.mesh->valid() &&
+               (roomIndex < 0 || roomVisible(rooms[size_t(roomIndex)]));
+    };
+    m_visible.clear();
+    if(m_inView.size()<items.size())m_inView.resize(items.size());
+    for(size_t i=0;i<items.size();++i) {
+        auto& cmd=m_inView[i];
+        cmd.room=itemInRoom(i);
+        if(!visibleItem(i,cmd.room))continue;
+        items[i].mesh->select(m_viewProj*items[i].model,cmd.ranges);
+        if(!cmd.ranges.empty())m_visible.push_back(i);
     }
+}
+
+void Renderer::drawDepth(const Scene& scene,float time) {
+    const auto& items=scene.opaqueItems();
+    const auto deformTex=deformation::texture();
+    const auto deformOrigin=deformation::uvOrigin();
+    Shader& d = m_prepassShader;
+    d.use();
+    d.setMat4("uViewProj", m_viewProj);
+    d.setFloat("uWaterTime", time);
+    d.setInt("uDeformOn", deformTex != 0 ? 1 : 0);
+    d.setInt("uDeformTex", 15);
+    d.setVec4("uDeformRect", glm::vec4(deformOrigin.x, deformOrigin.y, deformation::worldSize(),
+                                       deformation::worldSize()));
+    for (size_t i : m_visible) {
+        const DrawItem& item = items[i];
+        d.setMat4("uModel", item.model);
+        item.mesh->draw(m_inView[i].ranges);
+    }
+}
+
+// A converged still must use the same lighting for every subpixel sample,
+// even at one sample per pixel. Only offline captures take this synchronous
+// 3x3 probe. Play and video keep their existing asynchronous PBO pipeline.
+void Renderer::measureStill(const Scene& scene,float time) {
+    if (m_width<3 || m_height<3) return;
+    const auto x=m_width/2-1, y=m_height/2-1;
+    m_sceneFbo.bindForDraw();
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(x,y,3,3);
+    glClearDepth(1.0);
+    glDepthMask(GL_TRUE);
+    glClear(GL_DEPTH_BUFFER_BIT);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    glDisable(GL_CULL_FACE);
+    glColorMask(GL_FALSE,GL_FALSE,GL_FALSE,GL_FALSE);
+    glBindTextureUnit(15,deformation::texture());
+    selectItems(scene);
+    drawDepth(scene,time);
+    glDisable(GL_SCISSOR_TEST);
+    glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,m_sceneFbo.fbo);
+    work_lamps::DepthPatch d{};
+    glReadPixels(x,y,3,3,GL_DEPTH_COMPONENT,GL_FLOAT,d.data());
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,0);
+    m_centerRange=work_lamps::metres(d[4],m_camera.nearZ,m_camera.farZ);
+    m_lampRange=work_lamps::median(d,m_camera.nearZ,m_camera.farZ);
+    m_lampSample=true;
 }
 
 void Renderer::temporalPass(int mode) {
@@ -548,27 +705,26 @@ void Renderer::resetCenterRange() {
     if (m_rangeFence) glDeleteSync(m_rangeFence);
     m_rangeFence = nullptr;
     m_centerRange = 0.0f;
+    m_lampSample = false;
+    m_lampRange = m_lampFold = 0.f;
 }
 
 void Renderer::updateCenterRange(bool interactive) {
+    if (m_width<3 || m_height<3) return;
     if (m_rangeFence) {
         // Offline frames require deterministic one-frame latency. In play,
         // keep the last reading if the previous depth pass is still in flight.
         if (interactive && glClientWaitSync(m_rangeFence, 0, 0) == GL_TIMEOUT_EXPIRED) return;
         glDeleteSync(m_rangeFence);
-        float depth = 1.0f;
-        glGetNamedBufferSubData(m_rangePbo, 0, sizeof(float), &depth);
-        if (depth >= 0.9999995f || !std::isfinite(depth)) {
-            m_centerRange = 0.0f;
-        } else {
-            const float ndc = depth * 2.0f - 1.0f;
-            const float n = m_rangeNear, f = m_rangeFar;
-            m_centerRange = 2.0f * n * f / (f + n - ndc * (f - n));
-        }
+        work_lamps::DepthPatch d{};
+        glGetNamedBufferSubData(m_rangePbo, 0, sizeof(d), d.data());
+        m_centerRange=work_lamps::metres(d[4],m_rangeNear,m_rangeFar);
+        m_lampRange=work_lamps::median(d,m_rangeNear,m_rangeFar);
+        m_lampSample=true;
     }
     glBindFramebuffer(GL_READ_FRAMEBUFFER, m_sceneFbo.fbo);
     glBindBuffer(GL_PIXEL_PACK_BUFFER, m_rangePbo);
-    glReadPixels(m_width / 2, m_height / 2, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+    glReadPixels(m_width/2-1, m_height/2-1, 3, 3, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
     m_rangeFence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
@@ -611,8 +767,6 @@ void Renderer::render(const FrameInput& frame, const Scene& scene, const RenderP
     if (!frame.still) m_stillSamples = 0;
 
     m_water.update(params.cdom, params.turbidity, kWhiteBalanceReference);
-    updateLights(frame, params);
-    bakeProbes(params);
 
     // --- camera matrices, sub-pixel jitter for the temporal filter -----------------
     const glm::mat4 view = m_camera.view();
@@ -630,6 +784,16 @@ void Renderer::render(const FrameInput& frame, const Scene& scene, const RenderP
     m_invViewProj = glm::inverse(m_viewProj);
     if (!m_historyValid) m_prevViewProjNoJitter = m_viewProjNoJitter;
 
+    if (frame.still && frame.cameraCut) measureStill(scene,frame.time);
+    if (!frame.rovRig || !params.lampAuto) m_lampFold=0.f;
+    else if (frame.still) {
+        if (frame.cameraCut) m_lampFold=work_lamps::target(m_lampRange);
+    } else if (m_lampSample) {
+        m_lampFold=work_lamps::follow(m_lampFold,m_lampRange,frame.dt);
+    }
+    updateLights(frame,params);
+    bakeProbes(params);
+
     // The camera re-balances continuously (the app steers the distance it balances for),
     // so the gains come straight from the transmittance table, not from the cached LUT build.
     const glm::vec3 whiteBalance = debug ? glm::vec3(1.0f) : m_water.whiteBalanceFor(params.whiteBalanceDistance);
@@ -644,11 +808,14 @@ void Renderer::render(const FrameInput& frame, const Scene& scene, const RenderP
     av.dt = frame.dt;
     av.frameIndex = m_frameIndex;
 
+    m_timers.mark(PassTimers::Start);
     // 1. shadow maps
     if (params.shadowsOn) shadowPass(scene);
 
+    m_timers.mark(PassTimers::Shadows);
     // 2. opaque surfaces
-    opaquePass(scene, params);
+    opaquePass(scene, params, frame.time);
+    m_timers.mark(PassTimers::Surfaces);
     updateCenterRange(frame.interactive);
 
     // 2a. deferred decals: rust run-off, silt piles, drag grooves, footprints. They
@@ -661,6 +828,7 @@ void Renderer::render(const FrameInput& frame, const Scene& scene, const RenderP
         decals::draw(m_sceneDepth, m_viewProj, m_decalFbo.fbo);
     }
 
+    m_timers.mark(PassTimers::Decals);
     // 2b. ambient occlusion (GTAO on the depth buffer, applied before the fog composite
     // so the occlusion is part of the lit image).
     GLuint sceneForAtmosphere = m_sceneColor;
@@ -671,6 +839,7 @@ void Renderer::render(const FrameInput& frame, const Scene& scene, const RenderP
         sceneForAtmosphere = m_gtao.outputTexture();
     }
 
+    m_timers.mark(PassTimers::Occlusion);
     // 2c. screen-space reflections on wet metal/glass (roughness-masked, miss = probe GI).
     if (params.ssrOn && params.ssrStrength > 0.0f && m_ssr.ready()) {
         m_ssr.render(sceneForAtmosphere, m_sceneDepth, m_gbuffer, m_invViewProj, m_viewProj,
@@ -679,12 +848,14 @@ void Renderer::render(const FrameInput& frame, const Scene& scene, const RenderP
         sceneForAtmosphere = m_ssr.outputTexture();
     }
 
+    m_timers.mark(PassTimers::Reflections);
     // 3-4. water column
     const bool fog = params.fogOn && m_atmosphere.ready();
     if (fog) m_atmosphere.renderFog(av, m_lightEnv, m_water.scatter, m_sceneDepth);
     m_atmosphere.composite(av, sceneForAtmosphere, m_sceneDepth, m_compositeFbo.fbo, m_width, m_height,
                            whiteBalance, fog);
 
+    m_timers.mark(PassTimers::Water);
     // 5. temporal filter
     int mode = 0;
     if (params.taaOn && m_historyValid) mode = frame.still ? 2 : 1;
@@ -692,6 +863,7 @@ void Renderer::render(const FrameInput& frame, const Scene& scene, const RenderP
     m_historyValid = true;
     if (frame.still) ++m_stillSamples;
 
+    m_timers.mark(PassTimers::History);
     // 6. unified GPU particles (silt clouds, dust, bubbles): after the resolve, before snow
     particles::View pv;
     pv.viewProj = m_viewProjNoJitter;
@@ -713,6 +885,7 @@ void Renderer::render(const FrameInput& frame, const Scene& scene, const RenderP
         m_atmosphere.renderSnow(av, m_lightEnv, m_outFbo.fbo, m_width, m_height, whiteBalance, params.snowAmount);
     }
 
+    m_timers.mark(PassTimers::Particles);
     // 7. camera
     PostChain::FrameInfo info;
     info.dt = frame.dt;
@@ -724,6 +897,7 @@ void Renderer::render(const FrameInput& frame, const Scene& scene, const RenderP
     info.farZ = m_camera.farZ;
     m_post.render(m_outColor, m_sceneDepth, m_width, m_height, params, info, m_finalFbo.fbo);
 
+    m_timers.mark(PassTimers::Camera);
     m_prevViewProjNoJitter = m_viewProjNoJitter;
     ++m_frameIndex;
 }

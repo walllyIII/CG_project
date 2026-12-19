@@ -47,7 +47,7 @@ class Rov {
 public:
     void init(const glm::vec3& position, float yawRadians, float pitchRadians);
     void update(float dt, const PilotInput& pilot);
-    void setPose(const glm::vec3& position, float yawDegrees, float pitchDegrees);
+    void setPose(const glm::vec3& position, float yawDegrees, float pitchDegrees, bool zoom = false);
     Camera camera() const;
     glm::vec3 forward() const;
     glm::vec3 right() const;
