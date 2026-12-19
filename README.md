@@ -27,7 +27,27 @@ $env:TITANIC_FLYBY='1'
 Remove-Item Env:TITANIC_FREECAM, Env:TITANIC_NOHUD, Env:TITANIC_FLYBY
 ```
 
-To distribute a Windows build with its textures, run **.\titanic\tools\package.ps1**. The ZIP in **build/dist/** has eleven numbered launchers. Use `05_Manifest.cmd` to play B-64 or `06_Demo.cmd` to present it with unlimited resources and F3 stops.
+To distribute a Windows build with its textures, run **.\titanic\tools\package.ps1**. The ZIP in **build/dist/** has thirteen numbered launchers. Use `05_Manifest.cmd` to play B-64 or `06_Demo.cmd` to present it with unlimited resources and F3 stops.
+
+### Keel • over the fallen foremast into the hold
+
+![Buckled bridge lips with the foremast resting on the lower ledge, captured in OpenGL](titanic/docs/keel/bridge.jpg)
+
+Open **12_Keel_Balanced.cmd** for a 44-second inspection at 1600×900 with a 60 FPS cap. **13_Keel.cmd** runs the same route at 1920×1080 with full sampling. Press **Page Up** in the ROV to toggle the route, **P** to pause or **WASD** to take control.
+
+| Two hatches under the mast | A torn fender in the cargo hold | Scrollwork by the clock |
+| --- | --- | --- |
+| ![Coamings and derricks](titanic/docs/keel/well.jpg) | ![Car in the forward hold](titanic/docs/keel/car.jpg) | ![Broken railing](titanic/docs/keel/stairs.jpg) |
+
+The ROV descends past a steam winch, looks up at the folded bridge, then turns down through No. 3 to the car. No. 2 and No. 3 both open into the forward hold. Steel separates the two shafts. In free flight **I** visits six entrances serving five rooms. Use **Q / E** to descend or ascend. In the suit, use **Left Ctrl / Space** for vertical travel and **Q** for a bearing. Either opening works on the way back to ARGONAUT. Salvage progress and B-64 still use the same dive.
+
+```powershell
+.\build\titanic.exe --windowed --view 29 --width 1600 --height 900 --balanced --limit-fps 60
+.\build\titanic.exe --record build\keel-video --view 29 --video-only --seconds 44 --fps 30 --width 1920 --height 1080
+.\build\titanic.exe --benchmark build\keel.csv --view 29 --benchmark-path --frames 2640 --warmup 120 --width 1600 --height 900 --balanced
+```
+
+The deck profile, mast contact and sheltered sediment take visual cues from [public previews of The Bow of the Titanic](https://www.cgtrader.com/3d-models/watercraft/historic-watercraft/the-bow-of-the-titanic-4ee89baa-bbaa-4724-8dba-06c2a278fbcb). All new geometry is procedural. No vendor files or preview imagery are included. Damage, rooms and finds are creative interpretations for an exploration game.
 
 ### Relic • from the starboard breach into B-64
 

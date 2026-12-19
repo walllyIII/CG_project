@@ -17,6 +17,17 @@ $all = @(Get-ChildItem -LiteralPath $root -Recurse -File -Filter titanic.exe)
 if ($all.Count -ne 1) { throw 'Expected a single titanic.exe in the package' }
 $exe = $all[0].FullName
 $bin = $all[0].DirectoryName
+foreach ($file in '12_Keel_Balanced.cmd','13_Keel.cmd') {
+    $launch = Get-Content -LiteralPath (Join-Path $bin $file) -Raw
+    if ($launch -notmatch '--view 29\b' -or $launch -notmatch 'TITANIC_LASER=0' -or
+        $launch -notmatch 'TITANIC_FREECAM=1' -or $launch -notmatch 'TITANIC_FLYBY=1' -or
+        (($file -like '*Balanced*') -ne ($launch -match '--balanced --limit-fps 60'))) {
+        throw "Bad Keel launcher $file"
+    }
+}
+foreach ($asset in 'bridge.jpg','well.jpg','car.jpg','stairs.jpg') {
+    if (!(Test-Path -LiteralPath (Join-Path $bin "docs\keel\$asset"))) { throw "Missing $asset" }
+}
 $art = Join-Path $root "100% & $sample"
 $old = @(Get-ChildItem Env: | Where-Object { $_.Name -match '^(TITANIC_|WL_)' } |
          Select-Object Name,Value)
@@ -66,10 +77,11 @@ try {
     if (((Get-Content -LiteralPath $csv) -match '^\d+,').Count -ne 24) { throw 'Missing CSV frame rows' }
     if ($WithVideo) {
         $movie=Join-Path $art "record $sample"
-        foreach ($fps in 8,6,5) {
+        foreach ($fps in 8,6,5,4) {
             $options=@('--record',$movie,'--seconds','1','--fps',"$fps")
-            if ($fps -eq 5) {
-                $options+=@('--video-only','--balanced','--view','28','--width','640','--height','360')
+            if ($fps -le 5) {
+                $tour=if ($fps -eq 5) { '28' } else { '29' }
+                $options+=@('--video-only','--balanced','--view',$tour,'--width','640','--height','360')
             } else {
                 $options+=$view
             }
