@@ -273,8 +273,13 @@ void main() {
     // Work out the gradients before divergent sampling. At nine metres
     // the second octave has zero weight, including its normal map.
     vec3 dpdx=dFdx(P), dpdy=dFdy(P);
+    // Survey iron already has a fine flake layer with its own normal
+    // and roughness. Avoid a second pair of texture reads per axis.
+    bool ironUndercoat = uSurveyReady!=0 && (kind==KIND_STEEL || kind==KIND_SHACKLE ||
+        kind==KIND_ANCHOR || kind==KIND_RAIL || kind==KIND_FURNACE || kind==KIND_PROMENADE);
+    bool surveyedDeck = uSurveyReady!=0 && (kind==KIND_DECK || kind==KIND_TIMBER);
     Detail coarse = triplanarDetail(P, Ng, uTiling, 0.55, dpdx, dpdy);
-    float nearFade = fadeOut(2.0, 9.0, viewDist);
+    float nearFade = (ironUndercoat || surveyedDeck) ? 0. : fadeOut(2.0, 9.0, viewDist);
     Detail fine = coarse;
     if(nearFade>0.) fine = triplanarDetail(P + 3.7, Ng, uTiling * 5.7, 0.8, dpdx, dpdy);
     vec3 detailTint = coarse.tint * mix(vec3(1.0), fine.tint, 0.65 * nearFade);
@@ -486,17 +491,21 @@ void main() {
         siltBias = -0.35;
     } else if (kind == KIND_DECK || kind == KIND_TIMBER) {
         // ---------------- forecastle / well deck: steel under what is left of the pine planking ----------------
-        albedo = corrodedSteel(P, 0.4 * vWear) * detailTint;
         const float plankWidth = 0.127;
         float pu = P.x / plankWidth;
         float pf = fract(pu);
         float caulk = 1.0 - smoothstep(0.0, max(0.09, 1.5 * px / plankWidth), min(pf, 1.0 - pf));
         float wood = smoothstep(0.38, 0.62, fbm2(P.xz * vec2(0.8, 0.22) + 5.0, 3));       // where planks survive
-        float plankTone = 0.75 + 0.5 * hash11(floor(pu) + 13.0);
-        float woodGrain = 0.85 + 0.3 * vnoise2(vec2(pu * 9.0, P.z * 1.7));
-        albedo = mix(albedo, vec3(0.074, 0.058, 0.043) * plankTone * woodGrain, 0.85 * wood);
         float lineFade = clamp(0.03 / max(px, 1e-4), 0.0, 1.0);
-        albedo *= 1.0 - 0.55 * caulk * wood * lineFade;
+        // surveyWeather replaces the whole colour. Keep caulk relief
+        // and the full procedural path for installations without maps.
+        if(!surveyedDeck) {
+            albedo = corrodedSteel(P, 0.4 * vWear) * detailTint;
+            float plankTone = 0.75 + 0.5 * hash11(floor(pu) + 13.0);
+            float woodGrain = 0.85 + 0.3 * vnoise2(vec2(pu * 9.0, P.z * 1.7));
+            albedo = mix(albedo, vec3(0.074, 0.058, 0.043) * plankTone * woodGrain, 0.85 * wood);
+            albedo *= 1.0 - 0.55 * caulk * wood * lineFade;
+        }
         height = -0.005 * caulk * wood * lineFade;
         rough = 0.90;
         siltBias = 0.12;
@@ -869,10 +878,16 @@ void main() {
         suitDamping = 0.157;
     } else {
         // ---------------- generic corroded steel: fittings, rails, anchors, stem ----------------
-        albedo = corrodedSteel(P, vWear) * detailTint;
-        // encrustation: knobbly growth, a little brighter and redder on the high spots
         float knob = fbm3(P * 17.0, 2);
-        albedo = mix(albedo, kRustRed * (0.8 + 0.5 * knob), 0.22 * smoothstep(0.50, 0.80, knob));
+        if(ironUndercoat) {
+            // Only a thin undercoat shows through the mapped iron. Keep
+            // wear and the relief signal, leave patch colour to the maps.
+            float stain=smoothstep(.31,.88,knob+.49*vWear-.06);
+            albedo=mix(kRustBrown*.85,kRustRed,stain*.86)*detailTint;
+        } else {
+            albedo = corrodedSteel(P, vWear) * detailTint;
+            albedo = mix(albedo,kRustRed*(.8+.5*knob),.22*smoothstep(.50,.80,knob));
+        }
         siltMax = 0.74;
         height = 0.006 * knob * fadeOut(1.5, 6.0, viewDist);
         rough = clamp(0.82 * (0.85 + 0.3 * detailRough), 0.05, 1.0);
