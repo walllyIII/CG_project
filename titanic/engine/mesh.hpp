@@ -61,9 +61,24 @@ public:
 
     void upload(const std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices,
                 GLenum mode = GL_TRIANGLES, float cellSize = 0.f);
+
+    // A worker may stage CPU-only buffers. It cannot create GL names. Moving
+    // the buffers together keeps the visibility data bound to its index order.
+    class Staged;
+    static Staged stage(std::vector<Vertex>&& vertices, std::vector<uint32_t>&& indices);
+    void upload(Staged&& data);
+
+    // Ranges belong to one mesh, model and frustum in this frame. Reuse
+    // the same selection for both the depth and colour passes.
+    struct Ranges {
+        std::vector<const void*> offsets;
+        std::vector<GLsizei> counts;
+        bool full = false;
+        bool empty() const { return !full && counts.empty(); }
+    };
     void draw() const;
-    // Conservative local AABBs. Cells contain whole triangles, including any
-    // part overhanging a boundary, so no seams or duplicated geometry.
+    void select(const glm::mat4& localToClip, Ranges& out) const;
+    void draw(const Ranges& ranges) const;
     void drawVisible(const glm::mat4& localToClip) const;
     uint64_t uploadId() const { return m_uploadId; }
     void destroy();
@@ -77,10 +92,26 @@ private:
         glm::vec3 center, half;
         uint32_t first, count;
     };
-    std::vector<Cell> m_cells;
-    Cell m_bounds{};
+    struct Bounds {
+        std::vector<Cell> cells;
+        Cell all{};
+        void seal(const std::vector<Vertex>& vertices, const uint32_t* src, uint32_t count, uint32_t first);
+        void batches(const std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices, GLenum mode);
+        void finish();
+    };
+    void uploadBuffers(const std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices, GLenum mode);
+    Bounds m_bounds;
     uint64_t m_uploadId = 0;
     GLuint m_vao = 0, m_vbo = 0, m_ebo = 0;
     uint32_t m_indexCount = 0;
     GLenum m_mode = GL_TRIANGLES;
+};
+
+class Mesh::Staged {
+    friend class Mesh;
+    std::vector<Vertex> vertices;
+    std::vector<uint32_t> indices;
+    Bounds bounds;
+public:
+    size_t triangles() const { return indices.size()/3; }
 };

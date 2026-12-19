@@ -198,9 +198,13 @@ MeshData makeMesh(const PendingBuild& p) {
     return mesh;
 }
 
-void publish(Chunk& ch, int lod, const MeshData& mesh) {
-    ch.mesh.upload(mesh.vertices, mesh.indices);
-    ch.triangles = (int)mesh.triangles();
+Mesh::Staged stage(MeshData&& mesh) {
+    return Mesh::stage(std::move(mesh.vertices),std::move(mesh.indices));
+}
+
+void publish(Chunk& ch, int lod, Mesh::Staged&& mesh) {
+    ch.triangles = int(mesh.triangles());
+    ch.mesh.upload(std::move(mesh));
     ch.lod = lod;
     ch.dirty = false;
     ch.pending.reset();
@@ -225,7 +229,7 @@ MeshData bake(int x, int z, int lod) {
 }
 struct Job {
     int x=0, z=0, lod=-1;
-    std::future<MeshData> result;
+    std::future<Mesh::Staged> result;
     bool matches(const Chunk& c, int level) const {
         return result.valid() && x==c.cx && z==c.cz && lod==level;
     }
@@ -253,7 +257,7 @@ void receive(const std::vector<Desired>& targets,Clock::time_point deadline) {
         }
         try {
             auto mesh=job.result.get();
-            if(match)publish(*match,job.lod,mesh);
+            if(match)publish(*match,job.lod,std::move(mesh));
         } catch(const std::exception& e) {
             logger::warn("seabed CPU job: %s. Resuming progressive builds.",e.what());
             workers=0;
@@ -268,7 +272,9 @@ bool queueBuild(const Chunk& ch,int lod) {
         if(job.result.valid())continue;
         job.x=ch.cx;job.z=ch.cz;job.lod=lod;
         try {
-            job.result=std::async(std::launch::async,bake,ch.cx,ch.cz,lod);
+            job.result=std::async(std::launch::async,[](int x,int z,int level) {
+                return stage(bake(x,z,level));
+            },ch.cx,ch.cz,lod);
         } catch(const std::system_error& e) {
             logger::warn("seabed worker: %s. Resuming progressive builds.",e.what());
             workers=0;
@@ -369,7 +375,7 @@ void update(const glm::vec3& focus) {
     if(!g_initialBuild)for(const auto& d:desired) {
         Chunk& ch=*d.chunk;
         if(ch.lod<0 && d.lod<=1) {
-            publish(ch,kLodCount-1,bake(ch.cx,ch.cz,kLodCount-1));
+            publish(ch,kLodCount-1,stage(bake(ch.cx,ch.cz,kLodCount-1)));
             ch.dirty=true;
         }
     }
@@ -384,7 +390,7 @@ void update(const glm::vec3& focus) {
         // to span frames if a worker could not be started.
         if(Clock::now()>=deadline)break;
         if(!ch.pending)ch.pending=newGrid(ch.cx,ch.cz,d.lod);
-        if(stepBuild(*ch.pending,deadline))publish(ch,d.lod,makeMesh(*ch.pending));
+        if(stepBuild(*ch.pending,deadline))publish(ch,d.lod,stage(makeMesh(*ch.pending)));
     }
     g_initialBuild = false;
 

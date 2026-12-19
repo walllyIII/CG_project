@@ -582,6 +582,15 @@ void Renderer::opaquePass(const Scene& scene, const RenderParams& params, float 
         return item.mesh && item.mesh->valid() &&
                (roomIndex < 0 || roomVisible(rooms[size_t(roomIndex)]));
     };
+    m_visible.clear();
+    if(m_inView.size()<items.size())m_inView.resize(items.size());
+    for(size_t i=0;i<items.size();++i) {
+        auto& cmd=m_inView[i];
+        cmd.room=itemInRoom(i);
+        if(!visibleItem(i,cmd.room))continue;
+        items[i].mesh->select(m_viewProj*items[i].model,cmd.ranges);
+        if(!cmd.ranges.empty())m_visible.push_back(i);
+    }
     if (earlyDepth) {
         // A single unit *behind* the surface keeps GL_LESS and the original
         // tie order, even for coplanar rivets. The expensive weathering and
@@ -597,11 +606,10 @@ void Renderer::opaquePass(const Scene& scene, const RenderParams& params, float 
         d.setInt("uDeformTex", 15);
         d.setVec4("uDeformRect", glm::vec4(deformOrigin.x, deformOrigin.y, deformation::worldSize(),
                                            deformation::worldSize()));
-        for (size_t i = 0; i < items.size(); ++i) {
+        for (size_t i : m_visible) {
             const DrawItem& item = items[i];
-            if (!visibleItem(i, itemInRoom(i))) continue;
             d.setMat4("uModel", item.model);
-            item.mesh->drawVisible(m_viewProj * item.model);
+            item.mesh->draw(m_inView[i].ranges);
         }
         glDisable(GL_POLYGON_OFFSET_FILL);
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
@@ -609,10 +617,9 @@ void Renderer::opaquePass(const Scene& scene, const RenderParams& params, float 
     }
     m_timers.mark(PassTimers::Depth);
     int boundMaterial = -1;
-    for (size_t itemIndex = 0; itemIndex < items.size(); ++itemIndex) {
+    for (size_t itemIndex : m_visible) {
         const DrawItem& item = items[itemIndex];
-        const int roomIndex = itemInRoom(itemIndex);
-        if (!visibleItem(itemIndex, roomIndex)) continue;
+        const int roomIndex = m_inView[itemIndex].room;
         s.setMat4("uModel", item.model);
         s.setInt("uSurveyReady", params.surveyOn && scene.materials().surveyColor() != 0 &&
                                  (roomIndex >= 0 || scene.weatherable(itemIndex)));
@@ -626,7 +633,7 @@ void Renderer::opaquePass(const Scene& scene, const RenderParams& params, float 
             glBindTextureUnit(3, material.normalTex ? material.normalTex : m_flatNormalTexture);
             boundMaterial = item.material;
         }
-        item.mesh->drawVisible(m_viewProj * item.model);
+        item.mesh->draw(m_inView[itemIndex].ranges);
     }
 }
 

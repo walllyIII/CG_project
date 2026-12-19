@@ -71,6 +71,12 @@ private:
     void resetCenterRange();
 
     PassTimers m_timers;
+    struct InView {
+        int room = -1;
+        Mesh::Ranges ranges;
+    };
+    std::vector<InView> m_inView;
+    std::vector<size_t> m_visible;
     int m_width = 0, m_height = 0;
 
     GLuint m_sceneColor = 0, m_sceneDepth = 0;
