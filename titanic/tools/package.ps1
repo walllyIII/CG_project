@@ -114,6 +114,7 @@ Write-WrecklightLauncher '10_Relic.cmd' '--windowed --width 1920 --height 1080 -
 Write-WrecklightLauncher '11_Relic_Balanced.cmd' '--windowed --width 1600 --height 900 --view 28 --balanced --limit-fps 60' 28
 Write-WrecklightLauncher '12_Keel_Balanced.cmd' '--windowed --width 1600 --height 900 --view 29 --balanced --limit-fps 60' 29
 Write-WrecklightLauncher '13_Keel.cmd' '--windowed --width 1920 --height 1080 --view 29' 29
+Write-WrecklightLauncher '14_Keel_720p.cmd' '--windowed --width 1280 --height 720 --view 29 --balanced --limit-fps 60 --vsync 0' 29
 
 $readme = @"
 WRECKLIGHT - TITANIC WRECK EXPLORATION
@@ -135,9 +136,11 @@ WRECKLIGHT - TITANIC WRECK EXPLORATION
      11_Relic_Balanced.cmd 同一条 36 秒路线，1600×900 窗口，减少阴影、雾和环境遮蔽的采样，上限 60 FPS。
      12_Keel_Balanced.cmd 适合先看。44 秒巡航，经过绞车、倒桅和塌陷桥楼，从三号舱口进入货舱。
      13_Keel.cmd 同一路线，1920×1080 完整采样。12 使用 1600×900 均衡画质，上限 60 FPS。
-     10 至 13 先在原地预热，再开始巡航。可用桌面空间较小时，窗口会等比例缩小。
-     12 and 13 follow the fallen mast and descend into the hold in 44 s. Use Page Up to toggle.
+     14_Keel_720p.cmd 用于课堂巡航。1280×720 均衡画质，上限 60 FPS，关闭垂直同步。如有画面撕裂，切回 12。
+     10 至 14 先在原地预热，再开始巡航。可用桌面空间较小时，窗口会等比例缩小。
+     12, 13 and 14 follow the fallen mast and descend into the hold in 44 s. Use Page Up to toggle.
      12 uses balanced sampling with a 60 FPS cap. 13 uses full sampling at 1920x1080.
+     14 uses 1280x720, balanced sampling, VSync off and a 60 FPS cap. Try 12 if you see tearing.
      10 follows the gallery to the key in 36 s. Toggle with Page Down. 11 uses balanced sampling and caps the interactive loop at 60 FPS.
      07 follows a 20 s ROV arc, 45 m from the stem head. Press F4 in ROV mode to toggle.
      05 starts the full B-64 dive. For a short live demo use 06 and press F3 between stops.

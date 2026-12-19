@@ -21,6 +21,7 @@
 | 11_Relic_Balanced.cmd | 同一条镜头，1600×900 均衡画质，60 FPS 上限 | 操作同 10 |
 | 12_Keel_Balanced.cmd | 绞车、倒桅、桥楼与前货舱，1600×900 均衡画质，60 FPS 上限 | Page Up 开关，P 暂停，WASD 接管。仅限 ROV |
 | 13_Keel.cmd | 同一条 44 秒镜头，1920×1080 完整采样 | 操作同 12 |
+| 14_Keel_720p.cmd | 课堂巡航，1280×720 均衡画质，关闭垂直同步，上限 60 FPS | 操作同 12 |
 
 ### 第一次下潜
 
@@ -67,7 +68,7 @@ manifest、salvage、safe、both 和 joint 分别检查断口支线、原主线�
 
 ## 沿倒桅下潜到前货舱
 
-先开 `12_Keel_Balanced.cmd`。44 秒的自动巡航可以中途接管。**Page Up** 开关这条路线，**P** 暂停，**WASD** 切至手动，**O** 切换界面，**F12** 截图。桌面工作区较小时窗口会等比例缩小。ROV 负责观察，要开保险柜请用 05 或 06。
+先开 `12_Keel_Balanced.cmd`。课堂投影或掉帧时可以换 `14_Keel_720p.cmd`。它保留了双舱口、桥楼、汽车的全部几何和均衡采样，降低分辨率并关闭垂直同步。屏幕出现撕裂时切回 12。44 秒的自动巡航可以中途接管。**Page Up** 开关这条路线，**P** 暂停，**WASD** 切至手动，**O** 切换界面，**F12** 截图。桌面工作区较小时窗口会等比例缩小。ROV 负责观察，要开保险柜请用 05 或 06。
 
 ![工作灯下的桥楼、断梁和前桅](docs/keel/bridge.jpg)
 
@@ -222,7 +223,7 @@ Remove-Item Env:TITANIC_NOHUD, Env:TITANIC_LASER
 
 ## 运行
 
-工作目录设在工程根。需要支持 OpenGL 4.6 的 Windows 显卡驱动、CMake、Ninja 和 C++17 工具链。本机使用 MinGW-w64。建议选择纯英文路径编译。试玩包有十三个编号入口。`01_Survey.cmd` 巡航船艏，`02_Explore.cmd` 进入寻物，`03_Cabins.cmd` 巡航五舱，`04_Fracture.cmd` 靠近断口。`05_Manifest.cmd` 正常游玩，`06_Demo.cmd` 课堂演示，`07_StandOff.cmd` 观察 45 米远景，`08_Promenade.cmd` 从右舷进入 B-64，`09_Rift.cmd` 从海床升到艇甲板。`10_Relic.cmd` 和 `11_Relic_Balanced.cmd` 进入 B-64，分别使用完整画质和均衡画质。`12_Keel_Balanced.cmd` 和 `13_Keel.cmd` 沿倒桅进入前货舱，分别使用均衡画质和完整画质。
+工作目录设在工程根。需要支持 OpenGL 4.6 的 Windows 显卡驱动、CMake、Ninja 和 C++17 工具链。本机使用 MinGW-w64。建议选择纯英文路径编译。试玩包有十四个编号入口。`01_Survey.cmd` 巡航船艏，`02_Explore.cmd` 进入寻物，`03_Cabins.cmd` 巡航五舱，`04_Fracture.cmd` 靠近断口。`05_Manifest.cmd` 正常游玩，`06_Demo.cmd` 课堂演示，`07_StandOff.cmd` 观察 45 米远景，`08_Promenade.cmd` 从右舷进入 B-64，`09_Rift.cmd` 从海床升到艇甲板。`10_Relic.cmd` 和 `11_Relic_Balanced.cmd` 进入 B-64，分别使用完整画质和均衡画质。`12_Keel_Balanced.cmd` 和 `13_Keel.cmd` 沿倒桅进入前货舱，分别使用均衡画质和完整画质。`14_Keel_720p.cmd` 可以用较小的窗口播放同一条巡航。
 
 ```powershell
 # Git 版按需取得固定版本的 GLM 和 ImGui。整套离线源码已经包含它们。

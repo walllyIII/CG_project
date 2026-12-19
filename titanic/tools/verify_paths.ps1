@@ -17,11 +17,16 @@ $all = @(Get-ChildItem -LiteralPath $root -Recurse -File -Filter titanic.exe)
 if ($all.Count -ne 1) { throw 'Expected a single titanic.exe in the package' }
 $exe = $all[0].FullName
 $bin = $all[0].DirectoryName
-foreach ($file in '12_Keel_Balanced.cmd','13_Keel.cmd') {
+$profiles = [ordered]@{
+    '12_Keel_Balanced.cmd' = '--windowed --width 1600 --height 900 --view 29 --balanced --limit-fps 60'
+    '13_Keel.cmd' = '--windowed --width 1920 --height 1080 --view 29'
+    '14_Keel_720p.cmd' = '--windowed --width 1280 --height 720 --view 29 --balanced --limit-fps 60 --vsync 0'
+}
+foreach ($file in $profiles.Keys) {
     $launch = Get-Content -LiteralPath (Join-Path $bin $file) -Raw
-    if ($launch -notmatch '--view 29\b' -or $launch -notmatch 'TITANIC_LASER=0' -or
-        $launch -notmatch 'TITANIC_FREECAM=1' -or $launch -notmatch 'TITANIC_FLYBY=1' -or
-        (($file -like '*Balanced*') -ne ($launch -match '--balanced --limit-fps 60'))) {
+    $expected = 'titanic.exe ' + $profiles[$file]
+    if (($launch -split '\r?\n') -notcontains $expected -or $launch -notmatch 'TITANIC_LASER=0' -or
+        $launch -notmatch 'TITANIC_FREECAM=1' -or $launch -notmatch 'TITANIC_FLYBY=1') {
         throw "Bad Keel launcher $file"
     }
 }

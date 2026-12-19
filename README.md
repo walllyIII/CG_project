@@ -27,13 +27,13 @@ $env:TITANIC_FLYBY='1'
 Remove-Item Env:TITANIC_FREECAM, Env:TITANIC_NOHUD, Env:TITANIC_FLYBY
 ```
 
-To distribute a Windows build with its textures, run **.\titanic\tools\package.ps1**. The ZIP in **build/dist/** has thirteen numbered launchers. Use `05_Manifest.cmd` to play B-64 or `06_Demo.cmd` to present it with unlimited resources and F3 stops.
+To distribute a Windows build with its textures, run **.\titanic\tools\package.ps1**. The ZIP in **build/dist/** has fourteen numbered launchers. Use `05_Manifest.cmd` to play B-64 or `06_Demo.cmd` to present it with unlimited resources and F3 stops.
 
 ### Keel • over the fallen foremast into the hold
 
 ![Buckled bridge lips with the foremast resting on the lower ledge, captured in OpenGL](titanic/docs/keel/bridge.jpg)
 
-Open **12_Keel_Balanced.cmd** for a 44-second inspection at 1600×900 with a 60 FPS cap. **13_Keel.cmd** runs the same route at 1920×1080 with full sampling. Press **Page Up** in the ROV to toggle the route, **P** to pause or **WASD** to take control.
+Open **12_Keel_Balanced.cmd** for a 44-second inspection at 1600×900 with a 60 FPS cap. **13_Keel.cmd** runs the same route at 1920×1080 with full sampling. For a lighter live presentation, **14_Keel_720p.cmd** uses a 1280×720 window, balanced sampling and a 60 FPS cap with VSync off. If you see tearing, switch back to 12. Press **Page Up** in the ROV to toggle the route, **P** to pause or **WASD** to take control.
 
 | Two hatches under the mast | A torn fender in the cargo hold | Scrollwork by the clock |
 | --- | --- | --- |
