@@ -232,6 +232,17 @@ void checkPortal(const Room& r) {
         last=now;
     }
     std::printf("PASS interior tour %d: %.2f m, 90 unobstructed camera segments\n",shot,arc);
+    if(r.roomId==5) {
+        require(r.mesh.triangles()>20000 && r.mesh.triangles()<62000,"radio room detail budget");
+        const auto coil=interior_marconi::keyItemPosition();
+        for(auto pair:{std::make_pair(vec3(-1.72f,22.94f,132.4f),manifest::tape),
+                       std::make_pair(vec3(1.74f,22.46f,132.72f),coil)}) {
+            auto ray=pair.second-pair.first;
+            require(!hit(r.mesh,-1,pair.first,glm::normalize(ray),.04f,glm::length(ray)-.09f),
+                    "wireless equipment obscures a find");
+        }
+        std::printf("PASS wireless slip and coil clear of bench fittings\n");
+    }
     if (r.roomId==4) {
         using namespace manifest;
         MeshData oxide;

@@ -207,9 +207,19 @@ void buildMarconiCoil(MeshData& m) {
                           f.point(glm::vec3(0.265f * (float)sx, 0.125f, 0.125f * (float)sz)), 0.016f, 0.014f, 6, 0.3f, true);
         }
     }
+    // The hard-rubber former, collars and copper winding move with the
+    // artifact. Keep both desk clamps in the wireless room mesh.
+    m.kind=surface_kind::kShackle;
+    geo::cylinder(m,f.point({-.25f,.045f,0}),f.point({.25f,.045f,0}),.091f,.091f,24,.57f);
+    for(float s:{-1.f,1.f}) {
+        auto p=f.point({.232f*s,.045f,0});
+        geo::cylinder(m,p,p+.012f*s*f.x,.124f,.125f,24,.69f);
+        geo::cylinder(m,f.point({s*.265f,-.164f,0}),f.point({s*.265f,-.149f,0}),.02f,.018f,10,.69f);
+    }
+    m.kind=surface_kind::kBronze;
     // helical winding around the horizontal rod (axis = local X)
     std::vector<glm::vec3> helix;
-    const int turns = 19, perTurn = 23;
+    const int turns = 27, perTurn = 24;
     const float radius = 0.105f, x0 = -0.235f, x1 = 0.235f;
     for (int i = 0; i <= turns * perTurn; ++i) {
         const float t = (float)i / (float)(turns * perTurn);
@@ -217,7 +227,7 @@ void buildMarconiCoil(MeshData& m) {
         helix.push_back(f.point(glm::vec3(x0 + (x1 - x0) * t, 0.045f + std::cos(a) * radius,
                                           std::sin(a) * radius)));
     }
-    geo::tube(m,helix,.0081f,7,.37f,false);
+    geo::tube(m,helix,.0067f,6,.29f,false);
     for(float side:{-1.f,1.f}) {
         auto axis=f.x*side;
         auto p=f.point({.266f*side,.045f,0});

@@ -610,6 +610,15 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
             bump+=close*(.0042*(freckles-.42)+.0057*tooth+.003*weep);
             rough=clamp(rough+.035-.12*lap+.06*tooth,.56,.99);
         }
+        if(uRoomId==5 && !deck && !drift) {
+            float low=1.-smoothstep(21.12,21.89,P.y);
+            float stain=fbm3(P*vec3(3.4,1.1,4.7)+chip*.43,2);
+            float dent=smoothstep(.33,.94,.62*stain+.26*runoff+.37*chip+.17*low);
+            vec3 rust=mix(vec3(.012,.011,.008),vec3(.085,.031,.008),dent);
+            base=mix(base*vec3(.72,.79,.83),rust,.38*dent);
+            base*=.86+.51*stain;
+            bump+=.0009*(dent-.5);
+        }
         if(rock && uRoomId==1 && wear<.45) {
             // Oil-darkened canvas parcels, with two intersecting yarns.
             float twill=.5+.25*sin(300.*P.y)+.25*sin(364.*(P.x+P.z));
@@ -676,7 +685,13 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
                     float index=uv.x/.177;
                     float line=min(fract(index),1.-fract(index));
                     float groove=1.-smoothstep(.005,.049+min(.07,(length(dx)+length(dy))*4.),line);
-                    base*=.76+.34*hash11(floor(index));
+                    float scar=fbm3(P*vec3(2.19,6.1,7.2)+1.13*chip,3);
+                    float husk=smoothstep(.28,.68,.32*scar+.36*aged+.37*chip+.18*relief);
+                    vec3 dark=mix(vec3(.006,.007,.005),vec3(.081,.038,.012),split);
+                    vec3 waterlog=mix(dark,vec3(.015,.021,.017),.68*husk);
+                    base=mix(base*.51,waterlog,.69);
+                    base*=.73+.33*hash11(floor(index));
+                    bump+=.0015*(scar-.5);
                     base*=1.-.61*groove;
                     bump-=.002*groove;
                 }

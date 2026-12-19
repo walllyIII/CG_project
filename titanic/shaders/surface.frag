@@ -537,6 +537,15 @@ void main() {
             albedo=mix(vec3(.265,.234,.182),vec3(.066,.048,.036),damage);
             rough=mix(.36,.81,damage);
             f0=.046;
+            if(uRoomId==5 && vWear>.57) {
+                float leak=fbm3(P*vec3(28.,12.,19.),3);
+                float dirt=smoothstep(.24,.75,.49*leak+.28*scuff+.17*pore+.15*vWear);
+                albedo=mix(vec3(.164,.137,.084),vec3(.018,.017,.012),dirt);
+                rough=.62+.22*dirt;
+                f0=.019;
+                height*=.31;
+                dust*=.45;
+            }
             if(uRoomId==4 && vWear>.90 && P.y>15.11 && P.y<15.70 && P.x<7.72) {
                 vec2 uv=vec2(115.30-P.z,P.x-6.42);
                 float grime=fbm3(P*vec3(3.8,4.7,3.1)+5.2,3);
@@ -578,6 +587,11 @@ void main() {
             float weave=.5+.5*sin(dot(P,vec3(461.,320.,207.)));
             albedo=mix(vec3(.19,.158,.108),vec3(.053,.058,.048),clamp(.48*vWear+.52*damage,0.,1.));
             albedo*=.86+.14*weave*nearFade;
+            if(uRoomId==5) {
+                float blot=fbm3(P*vec3(8.3,6.78,8.1),3);
+                albedo=mix(vec3(.094,.076,.038),vec3(.015,.015,.011),smoothstep(.21,.78,.29*scuff+.69*blot));
+                height+=.00045*blot;
+            }
             if(uRoomId==4) {
                 float damp=fbm3(P*vec3(2.9,3.8,2.4)+vec3(16.,48.,2.7),3);
                 float rot=smoothstep(.35,.68,.4*scuff+.65*damp+.15*(pore-.5));
@@ -766,10 +780,15 @@ void main() {
     if(uResidue>.0001) {
         float grain=vnoise3(P*115.);
         float crust=.53*fbm3(P*11.,3)+.29*grain+.18*vnoise3(P*4.8);
-        float stay=smoothstep(.68,.91,crust+uResidue*.55+.09*Ng.y);
+        // Burial concentrates in upward-facing pockets. Upright and
+        // underslung parts retain patches of exposed metal before any jet.
+        float shelter=smoothstep(-.44,.84,Ng.y);
+        float stay=smoothstep(.77,1.04,crust+uResidue*(.24+.23*shelter)+.04*Ng.y);
+        stay*=smoothstep(.0,.21,uResidue);
         vec3 sand=mix(vec3(.061,.049,.034),vec3(.223,.199,.147),grain)*(.57+.70*crust);
+        sand*=vec3(.61,.59,.49);
         albedo=mix(albedo,sand,stay);
-        height=mix(height,.009*crust,stay);
+        height=mix(height,.0021*crust,stay);
         f0=mix(f0,.014,stay);
         rough=mix(rough,.94,stay);
     }

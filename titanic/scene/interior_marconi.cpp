@@ -1,5 +1,6 @@
 #include "scene/interior_marconi.hpp"
 #include "scene/geo.hpp"
+#include "scene/wireless.hpp"
 #include "scene/hull.hpp"
 #include "engine/log.hpp"
 
@@ -255,7 +256,6 @@ void radioBench(MeshData& m) {
         geo::cylinder(m,face-.026f*n,face+.017f*n,.116f,.108f,26,.39f);
         m.kind=surface_kind::kVoid;
         geo::cylinder(m,face+.016f*n,face+.023f*n,.086f,.086f,26,.68f);
-        m.kind=surface_kind::kSteel;
         m.kind=surface_kind::kBronze;
         geo::Frame bezel;
         bezel.o=face+.023f*n;
@@ -265,12 +265,13 @@ void radioBench(MeshData& m) {
             auto screw=face+V(std::cos(angle)*.101f,std::sin(angle)*.101f,-.016f);
             geo::cylinder(m,screw,screw+.011f*n,.006f,.005f,6,.38f);
         }
-        m.kind=surface_kind::kSteel;
+        m.kind=i==1?surface_kind::kBrass:surface_kind::kShackle;
         for(int j=0;j<21;++j) {
             float a=.35f+2.45f*j/20.f;
             auto d=V(std::cos(a),std::sin(a),0);
             geo::tube(m,{face+.026f*n+d*(j%2?.069f:.058f),face+.026f*n+d*.08f},j%2?.0017f:.0029f,5,.61f);
         }
+        m.kind=i==1?surface_kind::kBrass:surface_kind::kAnchor;
         geo::tube(m,{face+.028f*n,face+.03f*n+V(.04f-.04f*i,.055f,0)},.005f,5,.68f);
         geo::cylinder(m,face+.031f*n,face+.046f*n,.012f,.011f,6,.42f);
         m.kind=surface_kind::kShackle;
@@ -331,11 +332,11 @@ void radioBench(MeshData& m) {
         const float sx=.532f+.49f*k;
         auto centre=V(sx,top+.48f,134.341f);
         auto upright=geo::frameFromY(centre,V(0,1,0),V(1,0,0));
-        m.kind=surface_kind::kAnchor;
+        m.kind=surface_kind::kEnamel;
         geo::lathe(m,upright,{{.072f,0},{.072f,.021f},{.048f,.032f},{.047f,.139f},{.036f,.154f},{.026f,.182f}},16,.36f);
         for(int i=0;i<3;++i) {
             const float h=.039f+.036f*i;
-            m.kind=surface_kind::kSteel;
+            m.kind=surface_kind::kEnamel;
             geo::lathe(m,upright,{{.048f,h},{.071f,h+.006f},{.068f,h+.014f},{.046f,h+.019f}},18,.6f,false);
         }
         geo::cylinder(m,centre+V(0,.165f,0),centre+V(0,.228f,0),.017f,.014f,9,.4f);
@@ -356,13 +357,7 @@ void radioBench(MeshData& m) {
         const auto p=coil+V(.225f*sign,-.3f,0);
         boxAB(m,p-V(.037f,0,.125f),p+V(.037f,.105f,.125f),.68f);
     }
-    // Morse key + a small detector box + a logbook
-    boxAB(m, V(1.62f, top, 134.30f), V(1.90f, top + 0.07f, 134.58f), 0.4f);
-    geo::cylinder(m, V(1.69f, top + 0.07f, 134.44f), V(1.83f, top + 0.11f, 134.44f), 0.013f, 0.022f, 5, 0.4f);
-    boxAB(m, V(2.55f, top, 134.25f), V(2.86f, top + 0.22f, 134.66f), 0.45f);
-    m.kind = surface_kind::kDeck;
-    boxEdges(m, V(2.72f, top + 0.01f, 134.34f), V(0.30f, 0.0f, 0.0f), V(0.0f, 0.035f, 0.0f), V(0.0f, 0.0f, 0.22f),
-             0.25f);
+    wireless::transmitter(m,top);
     m.kind = surface_kind::kSteel;
 }
 
@@ -392,8 +387,7 @@ void tapeDesk(MeshData& m) {
         geo::cylinder(m, reel + V(0.0f, 0.0f, -0.17f),
                       reel + V(std::cos(a) * 0.15f, std::sin(a) * 0.15f, -0.17f), 0.012f, 0.012f, 4, 0.45f);
     }
-    // telegraph key
-    boxAB(m, V(-1.75f, top, 134.20f), V(-1.45f, top + 0.07f, 134.55f), 0.4f);
+    wireless::recorder(m,top);
     // loose paper tape: a strip running off the reel, over the desk and onto the deck
     const std::vector<glm::vec3> tape = {
         reel + V(0.10f, 0.05f, 0.05f),
@@ -404,7 +398,7 @@ void tapeDesk(MeshData& m) {
         V(-1.05f, floorY(132.7f, -1.05f) + 0.02f, 132.55f),
         V(-0.55f, floorY(132.2f, -0.55f) + 0.02f, 132.25f),
     };
-    m.kind = surface_kind::kDeck;
+    m.kind = surface_kind::kLinen;
     for (size_t i = 0; i + 1 < tape.size(); ++i) {
         const glm::vec3 a = tape[i], b = tape[i + 1];
         const glm::vec3 d = b - a;
