@@ -830,9 +830,19 @@ void addCar(MeshData& m) {
     m.kind=surface_kind::kVoid;
     geo::box(m,nose,Vec(0),{.289f,.268f,.013f},.7f);
     m.kind=surface_kind::kShackle;
-    for (int i=-10;i<=10;++i) {
-        float x=.026f*i;
-        geo::box(m,nose,{x,0,-.018f},{.005f,.264f,.006f},.64f);
+    for(int i=-10;i<=10;++i) {
+        const float x=.026f*i;
+        if(i>=1 && i<=6) {
+            float d=.063f*std::sin((i-.3f)*.455f);
+            auto fin=[&](float t,float h,float offset) {
+                return nose.point({x+t,h,offset-.018f});
+            };
+            auto start=fin(0,.264f,0),fold=fin(-.013f,.006f,-.001f);
+            auto kink=fin(.016f,-.096f,-d);
+            const bool torn=i==2||i==3;
+            geo::tube(m,{start,fold,kink,fin(.006f,torn?-.134f:-.262f,torn?-d*.81f:0)},
+                      .006f,5,.69f);
+        } else geo::box(m,nose,{x,0,-.018f},{.005f,.264f,.006f},.64f);
     }
     for(int i=-6;i<=6;++i) {
         float y=i*.04f;

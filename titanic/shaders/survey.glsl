@@ -756,7 +756,15 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
                 // A porous grey layer builds above the folded sheet, not
                 // on its underside. Leave narrow paint islands visible.
                 float crust=smoothstep(.32,.66,.32*freckles+.31*chip+.25*ageZone+.21*tooth);
+                // Ridges on a buckled guard shed silt. The chipped
+                // enamel retains streaks in the protected depressions.
+                float trough=smoothstep(.26,.73,.46*tooth+.34*weep+.36*relief+.18*chip);
                 float ooze=smoothstep(.27,.81,n.y)*(.18+.67*crust);
+                if(tube) {
+                    ooze*=.32+.64*trough;
+                    base*=.61+.42*tooth+.38*chip;
+                    base=mix(base,vec3(.067,.024,.012),.45*tooth*weep);
+                }
                 vec3 clay=mix(vec3(.044,.036,.021),vec3(.132,.110,.075),crust);
                 base=mix(base,clay*(.23+3.52*gr+.22*chip),ooze);
                 rough=mix(rough,.96,ooze);

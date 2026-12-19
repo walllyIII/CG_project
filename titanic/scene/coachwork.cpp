@@ -1,4 +1,6 @@
 #include "scene/coachwork.hpp"
+#include "scene/wreck_detail.hpp"
+#include "scene/oxide.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -34,6 +36,118 @@ struct Mount {
         geo::ring(m,a,r,r,wire,steps,6,wear);
     }
 };
+
+// A bent return along the right front fender. Cut missing parts out of
+// the sheet and expose the edge thickness to the moving lamp. The two
+// long edges stay on their brackets while the skin fails in between.
+void foldedApron(const Mount& a,float z) {
+    constexpr int rings=28,lanes=9;
+    vec3 p[rings+1][lanes+1],under[rings+1][lanes+1],normal[rings+1];
+    bool cell[rings][lanes]{};
+    geo::Rng rng(113315);
+    auto& m=a.m;
+    auto dent=[](float t,float r) { return std::exp(-(t*t)/(r*r)); };
+    for(int i=0;i<=rings;++i) {
+        float u=i/float(rings), angle=.216f+2.48f*u;
+        float sin=std::sin(angle),cos=std::cos(angle);
+        normal[i]={0,sin,cos};
+        for(int j=0;j<=lanes;++j) {
+            float t=j/float(lanes);
+            float fold=dent(u-.68f,.10f)*t*t;
+            auto q=vec3(.588f+.296f*t+.041f*fold,.401f+.572f*sin,z+.552f*cos);
+            float crack=t*std::max(0.f,(u-.66f)/.34f);
+            q+=normal[i]*(-.067f*fold+.026f*crack+.007f*std::sin(u*61.f+t*6.f)
+                           +.006f*rng.signedUnit()+.016f*std::sin(t*3.14f));
+            q.z-=.031f*fold;
+            if(i==rings)q+=vec3(.032f*crack,-.052f*t*t,.044f*rng.signedUnit());
+            p[i][j]=q;
+            under[i][j]=q-normal[i]*.011f;
+            if(i<rings && j<lanes)
+                cell[i][j]=!((i==18 && j>=4)||(i==19 && j>=6)||(i==17 && j==6)||
+                             (i==16 && j==5)||(i==9 && j==3)||(i==26 && j<3)||
+                             (i==27 && (j==5||j==6||j<4)));
+        }
+    }
+    const vec3 right(1,0,0);
+    auto quad=[&](vec3 x,vec3 y,vec3 z,vec3 w,vec3 n){
+        wreck_detail::skin(m,a.f.point(x),a.f.point(y),a.f.point(z),a.f.point(w),a.f.dir(n),.73f);
+    };
+    // Deform the cut contour independently of the regular loft. Pin
+    // the inner edge and fold one corner beneath the adjoining panel.
+    for(int i=0;i<=rings;++i)for(int j=0;j<=lanes;++j) {
+        auto eaten=[&](int x,int y) {
+            return x>=0 && y>=0 && x<rings && y<lanes && !cell[x][y];
+        };
+        if(!(eaten(i-1,j)||eaten(i,j)||eaten(i-1,j-1)||eaten(i,j-1)))continue;
+        const auto axis=glm::cross(normal[i],right);
+        const float peel=dent(i-18.f,1.9f)*dent(j-8.f,2.4f);
+        const float shear=.021f*std::sin(j*1.67f+i*.63f)+.008f*rng.signedUnit();
+        auto d=right*(.011f*rng.signedUnit()-.007f*peel)+axis*shear+
+               normal[i]*(.014f*rng.signedUnit()+peel*(i<=18?.024f:-.031f));
+        p[i][j]+=d;
+        under[i][j]+=d;
+    }
+    auto edge=[&](int i,int j,int k,int l,vec3 n){
+        if(i!=k && (j==0 || j==lanes)) {
+            m.kind=kAnchor;
+            quad(p[i][j],p[k][l],under[k][l],under[i][j],n);
+            return;
+        }
+        // Thin exposed laminations catch the light on either side of
+        // the through-hole. A few raised fragments curl back on top.
+        const auto s=p[i][j], t=p[k][l];
+        const auto mid=glm::mix(s,t,rng.range(.26f,.71f))+n*rng.range(.003f,.015f)+
+                       normal[i]*rng.range(-.011f,.016f);
+        const auto bottom=mid-normal[i]*.011f;
+        m.kind=kAnchor;
+        auto chip=[&](vec3 x,vec3 y,vec3 z,vec3 normal) {
+            const vec3 face=a.f.dir(normal);
+            auto vertex=[&](vec3 v){return geo::vertex(a.f.point(v),face,{0,0},.81f);};
+            geo::triFacing(m,vertex(x),vertex(y),vertex(z),face);
+        };
+        chip(s,mid,t,normal[i]);
+        chip(under[i][j],under[k][l],bottom,-normal[i]);
+        quad(s,mid,bottom,under[i][j],n);
+        quad(mid,t,under[k][l],bottom,n);
+        if(rng.next()<.58f)
+            oxide::seam(&m,rng,a.f.point(s),a.f.point(mid),a.f.dir(normal[i]),.013f);
+        if(rng.next()<.33f)
+            oxide::seam(&m,rng,a.f.point(mid),a.f.point(t),a.f.dir(normal[i]),.015f);
+    };
+    for(int i=0;i<rings;++i)for(int j=0;j<lanes;++j) {
+        if(!cell[i][j])continue;
+        m.kind=kRail;
+        quad(p[i][j],p[i][j+1],p[i+1][j+1],p[i+1][j],normal[i]);
+        m.kind=kShackle;
+        quad(under[i][j],under[i+1][j],under[i+1][j+1],under[i][j+1],-normal[i]);
+        const vec3 along=glm::cross(normal[i],right);
+        if(!i||!cell[i-1][j]) edge(i,j,i,j+1,-along);
+        if(i==rings-1||!cell[i+1][j]) edge(i+1,j,i+1,j+1,along);
+        if(!j||!cell[i][j-1])edge(i,j,i+1,j,-right);
+        if(j==lanes-1||!cell[i][j+1])edge(i,j+1,i+1,j+1,right);
+    }
+    auto trim=[&](int start,int end,int j,float kind) {
+        std::vector<vec3> path;
+        for(int i=start;i<=end;++i)path.push_back(p[i][j]-.008f*normal[i]);
+        a.pipe(path,.012f,kind,.69f,6);
+    };
+    trim(0,18,lanes,kBronze);
+    trim(20,28,lanes,kShackle);
+    trim(0,26,0,kShackle);
+    a.pipe({p[18][9],p[18][9]+vec3(.044f,-.055f,-.029f),p[18][9]+vec3(.052f,-.136f,.02f)},
+           .011f,kShackle);
+    for(int i:{4,20})
+        a.pipe({{.55f,.565f,z},under[i][0],under[i][9]},.012f,kShackle);
+    for(int i:{4,5,6,11,13,15,21,22,23,25}) {
+        auto out=a.f.dir(glm::normalize(right+.27f*normal[i]));
+        oxide::margin(&m,rng,a.f.point(p[i][9]),a.f.point(p[i+1][9]),out,.023f,.096f);
+    }
+    for(int j:{2,4,7}) {
+        const int k=j==4?18:21;
+        for(int i=k;i<k+3;++i)if(cell[i][j])
+            oxide::seam(&m,rng,a.f.point(p[i][j]),a.f.point(p[i+1][j]),a.f.dir(normal[i]),.015f);
+    }
+}
 
 // Rounded, folded sheet metal, with the passenger-side apron
 // peeled away on one side. Attach braces to the axle and running board.
@@ -207,7 +321,8 @@ void dashboard(const Mount& a) {
 void carriage(MeshData& m,const Frame& f,const Frame& door) {
     Mount a{m,f},d{m,door};
     for(float s:{-1.f,1.f}) {
-        mudguard(a,s,-.95f,s<0);
+        if(s>0)foldedApron(a,-.95f);
+        else mudguard(a,s,-.95f,true);
         mudguard(a,s,1.f,false);
         for(float z:{-.371f,.092f,.429f}) {
             a.bolt({s*.53f,.552f,z},{s*.289f,-.042f,.014f},.022f,kShackle);
@@ -232,18 +347,31 @@ void carriage(MeshData& m,const Frame& f,const Frame& door) {
     // Rust is concentrated on the lower lip of the radiator, the
     // seams and the projecting step. Growth hangs under gravity.
     geo::Rng rng(3874u);
-    const vec3 up(0,1,0);
-    for(vec3 p: {vec3(.237f,.665f,-1.624f),vec3(-.306f,.477f,-1.812f),
-                 vec3(.85f,.514f,.222f),vec3(-.88f,.524f,-.316f),vec3(.335f,.642f,1.536f),
-                 vec3(.162f,1.63f,-.31f),vec3(-.316f,1.619f,-.31f)}) {
-        for(int j=0;j<6;++j) {
-            float h=rng.range(.024f,.156f),w=h*.067f+.004f;
-            const auto start=f.point(p+(std::abs(p.x)>.8f?vec3(0,0,j*.017f):vec3(j*.014f,0,0)));
-            m.kind=kRusticle;
-            geo::tube(m,{start,start-up*(h*.48f)+f.z*rng.range(-.009f,.004f),start-up*h},
-                      {w*1.3f,w*.78f,.002f},5,.68f,false,true,true);
+    auto flake=[&](vec3 l,vec3 r,vec3 n,float w,float h) {
+        oxide::margin(&m,rng,f.point(l),f.point(r),f.dir(n),w,h);
+    };
+    // Irregular accretions on seams rather than a row of cones. The torn
+    // windscreen still holds two curled strips of its original gasket.
+    for(float s:{-1.f,1.f}) {
+        flake({s*.14f,.65f,-1.625f},{s*.293f,.67f,-1.626f},{0,0,-1},.032f,.128f);
+        flake({s*.622f,.47f,-1.79f},{s*.281f,.473f,-1.823f},{0,0,-1},.025f,.125f);
+        flake({s*.894f,.512f,.037f},{s*.895f,.515f,.471f},{s,0,0},.028f,.097f);
+        flake({s*.878f,.549f,-.377f},{s*.875f,.549f,-.128f},{s,0,0},.028f,.154f);
+        flake({s*.08f,1.636f,-.317f},{s*.425f,1.636f,-.317f},{0,0,-1},.024f,.141f);
+        for(int j:{0,2,5,7}) {
+            const float z=-1.292f+j*.076f;
+            vec3 low(.36f*s,.884f,z);
+            oxide::seam(&m,rng,f.point(low),f.point(low+vec3(0,.13f+.086f*rng.next(),0)),
+                        s*f.x,.017f);
         }
+        for(float z:{-1.38f,-.82f})
+            oxide::seam(&m,rng,f.point({s*.329f,1.254f,z}),f.point({s*.329f,1.254f,z+.14f}),
+                        f.x*s,.024f);
     }
+    a.pipe({{.244f,1.631f,-.319f},{.288f,1.596f,-.321f},{.387f,1.532f,-.348f},
+            {.396f,1.434f,-.347f}},.007f,kShackle);
+    a.pipe({{-.51f,1.57f,-.338f},{-.419f,1.617f,-.32f},{-.248f,1.622f,-.32f},
+            {-.167f,1.542f,-.289f},{-.182f,1.439f,-.316f}},.008f,kShackle);
 }
 
 void optic(MeshData& m,const Frame& f,bool intact) {
