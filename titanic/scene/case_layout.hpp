@@ -45,8 +45,21 @@ inline glm::mat4 dialModel(float open,int i,float digit) {
     return doorModel(open)*pivot(safeFront,center,-glm::radians(36.f)*digit);
 }
 inline const V keyhole=safeOrigin+safeRight*.275f-up*.255f+safeFront*.602f;
+inline const V keyAxis=glm::normalize(V(.29f,0,-1.f));
 inline glm::mat4 keyModel(float open,float turned) {
     return doorModel(open)*pivot(safeFront,keyhole,-glm::radians(90.f)*turned);
+}
+// The plate, the hand and the lock all use the same vertex positions
+// at rest. This rigid transform brings the key's shank onto the keyway.
+inline glm::mat4 insertModel(float open,float turned) {
+    static const glm::mat4 seat=[] {
+        const glm::mat3 rest{keyAxis,glm::cross(up,keyAxis),up};
+        const glm::mat3 mounted{-safeFront,up,safeRight};
+        const auto rotate=glm::mat4(mounted*glm::transpose(rest));
+        return glm::translate(glm::mat4(1.f),keyhole+.061f*safeFront)*rotate*
+               glm::translate(glm::mat4(1.f),-key);
+    }();
+    return keyModel(open,turned)*seat;
 }
 struct LockPose {
     std::array<float,3> dial{};

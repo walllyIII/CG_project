@@ -104,7 +104,24 @@ struct Metalwork {
             const float h=i==1?.012f:.022f;
             plate({.081f+.018f*i,-h,0},{.0067f,h,.0075f},kBrass,.19f);
         }
-        rim({-.146f,.006f,0},.016f,.015f,.004f,kBronze,.4f,12);
+        rim({-.146f,.006f,0},.016f,.015f,.004f,kBronze,.4f,18);
+        // Turned shoulders, a grooved shaft and a soldered bow. The
+        // key still seats on the same shaft centre and rotation axis.
+        for(float a:{-.048f,-.035f,.052f,.067f}) {
+            Frame groove=moved(root,{a,0,0});
+            groove.x=root.y;groove.y=root.z;groove.z=root.x;
+            m.kind=kBronze;
+            geo::ring(m,groove,.0131f,.0131f,.0016f,16,5,.64f);
+        }
+        for(float face:{-1.f,1.f}) {
+            stud({-.087f,0,face*.004f},.0084f,face*.0051f,kBronze,.38f,14);
+            rod({-.086f,0,face*.004f},{-.048f,0,face*.004f},.0033f,kBronze,.59f);
+            for(float sign:{-1.f,1.f}) {
+                tube({{-.053f,sign*.044f,face*.001f},{-.043f,sign*.03f,face*.003f},
+                      {-.038f,sign*.018f,face*.004f},{-.015f,sign*.009f,face*.004f}},
+                     .0031f,kBrass,.29f);
+            }
+        }
     }
     void telegram(){
         // In the tape desk's local plane +X runs to the operator's right.
@@ -320,14 +337,12 @@ MeshData build(Part p) {
     f.root={safeOrigin,safeRight,up,safeFront};
     switch(p){
     case Part::Tag:f.luggageTag();break;
-    case Part::Key:{
-        const V x=glm::normalize(V(.29f,0,-1.f));
-        f.root={key,x,glm::cross(up,x),up};
-        f.keyAndBow();break;
-    }
-    case Part::Insert:
-        f.root={keyhole+.061f*safeFront,-safeFront,up,safeRight};
-        f.keyAndBow();break;
+    case Part::Insert: // same rest mesh, placed with insertModel()
+    case Part::Key:
+        f.root={key,keyAxis,glm::cross(up,keyAxis),up};
+        f.keyAndBow();
+        for(auto& v:f.m.vertices)if(v.kind==kBrass)v.kind=kKeyMetal;
+        break;
     case Part::Dial0:case Part::Dial1:case Part::Dial2:
         f.dial(int(p)-int(Part::Dial0));break;
     case Part::Tape:f.telegram();break;

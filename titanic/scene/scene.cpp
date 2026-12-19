@@ -112,13 +112,16 @@ void Scene::build() {
 
     for(int j=0;j<manifest::parts;++j) {
         const auto part=manifest::Part(j);
-        const auto geo=manifest::build(part);
-        m_caseProps[j].upload(geo.vertices,geo.indices);
+        if(part!=manifest::Part::Insert) {
+            const auto geo=manifest::build(part);
+            m_caseProps[j].upload(geo.vertices,geo.indices);
+        }
         const int id=manifest::roomId(part);
         m_caseRooms[j]=-1;
         for(size_t r=0;r<m_rooms.size();++r)
             if(m_rooms[r].roomId==id)m_caseRooms[j]=int(r);
-        logger::info("B-64 part %d, room %d, triangles %zu", j,id,geo.triangles());
+        if(m_caseProps[j].valid())
+            logger::info("B-64 part %d, room %d, triangles %u", j,id,m_caseProps[j].indexCount()/3);
     }
 
     // W4 collectables: each artifact is its own DrawItem so the quest system can hide it.
@@ -283,7 +286,8 @@ void Scene::setCaseState(bool keyTaken,bool jewelTaken,float clearing,float open
         const size_t i=m_caseFirst+size_t(part);
         if(i>=m_baseItems.size() || i>=m_opaque.size())return;
         auto& slot=m_baseItems[i];
-        slot.mesh=visible?&m_caseProps[int(part)]:nullptr;
+        const auto shape=part==Part::Insert ? Part::Key : part;
+        slot.mesh=visible?&m_caseProps[int(shape)]:nullptr;
         slot.model=model;
         m_opaque[i]=slot;
     };
@@ -291,7 +295,7 @@ void Scene::setCaseState(bool keyTaken,bool jewelTaken,float clearing,float open
     place(Part::Jewel,!jewelTaken);
     place(Part::Door,true,doorModel(open));
     place(Part::Wheel,true,wheelModel(open));
-    place(Part::Insert,pose.inserted,keyModel(open,pose.turned));
+    place(Part::Insert,pose.inserted,insertModel(open,pose.turned));
     for(int i=0;i<3;++i)
         place(Part(int(Part::Dial0)+i),true,dialModel(open,i,pose.dial[size_t(i)]));
     const V p=lock-up*.40f;

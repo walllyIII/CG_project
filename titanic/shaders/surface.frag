@@ -83,6 +83,7 @@ uniform float uLaserExtinction;
 #define KIND_SUB_LENS 27
 #define KIND_PROMENADE 28
 #define KIND_SCALE 29
+#define KIND_KEY_METAL 30
 
 // Must match scene/hull.hpp (hull::shape).
 const float kHullZ0 = -6.0;
@@ -521,7 +522,7 @@ void main() {
             albedo=vWear>.99?vec3(.0017):vec3(.052,.045,.033);
             rough=.24;
         }
-    } else if (kind>=KIND_BRASS && kind<=KIND_MIRROR) {
+    } else if ((kind>=KIND_BRASS && kind<=KIND_MIRROR) || kind==KIND_KEY_METAL) {
         // Small salvage details stay legible through roughness and hue.
         // They participate in shadows and extinction, never in emission.
         float scuff=fbm3(P*vec3(15.,9.,18.)+vWear*4.1,3);
@@ -639,6 +640,15 @@ void main() {
             albedo=mix(vec3(.48,.276,.061),vec3(.15,.081,.022),.6*damage);
             rough=.39+.16*damage;
             f0=.18;
+        }
+        if(kind==KIND_KEY_METAL) {
+            float exposed=smoothstep(.30,.80,.43*scuff+.47*pore+.29*vWear);
+            float tarnish=smoothstep(.39,.72,.49*damage+.52*exposed+.13*vWear);
+            float contact=1.-smoothstep(.05,.62,Ng.y);
+            albedo=mix(vec3(0.155,0.078,0.019),vec3(.039,.045,.022),0.69*tarnish);
+            albedo*=1.-.21*contact;
+            rough=0.51+.22*tarnish;
+            f0=mix(0.055,.025,tarnish);
         }
         albedo=mix(albedo,vec3(.093,.087,.07),.54*dust);
         albedo*=.77+.37*scuff+.11*pore;

@@ -425,6 +425,11 @@ void trailChecks() {
         auto map=[](glm::mat4 m,V p){return V(m*glm::vec4(p,1.f));};
         require(glm::length(map(doorModel(t),hinge)-hinge)<.0001f,"hinge moved");
         require(glm::length(map(keyModel(t,.75f),keyhole)-map(doorModel(t),keyhole))<.0001f,"key slipped");
+        const auto seat=insertModel(t,.75f);
+        require(glm::length(map(seat,key+keyAxis*.061f)-map(doorModel(t),keyhole))<.0001f,
+                "key shank off axis");
+        require(glm::length(map(seat,key)-map(doorModel(t),keyhole+safeFront*.061f))<.0001f &&
+                std::abs(glm::determinant(glm::mat3(seat))-1.f)<.0001f,"key pose changed scale");
         for(int i=0;i<3;++i){
             const V axle=dialLocal(i);
             const V p=safeOrigin+axle.x*safeRight+axle.y*up+axle.z*safeFront;
