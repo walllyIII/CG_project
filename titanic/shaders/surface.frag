@@ -970,6 +970,9 @@ void main() {
         vec3 mouth = uRoomId==1 ? vec3(0,8.98,42.9) : uRoomId==2 ? vec3(0,21.19,84.) :
                      uRoomId==3 ? vec3(0,18.98,95.) : (uRoomId==4 ? vec3(12.56,15.64,115.3) : vec3(0,23.1,130.8));
         vec3 d = mouth - P;
+        // The two independent cargo mouths both admit scattered light.
+        // Use the closest opening, avoiding a crossed beam on the centre web.
+        if(uRoomId==1 && P.z>46.05) d=vec3(0,8.995,49.2)-P;
         vec2 radius = uRoomId==2 ? vec2(4.8,5.1) : (uRoomId==5 ? vec2(1.97,1.84) : vec2(2.97,2.5));
         float key=exp(-length(d.xz/(radius+.20*abs(d.y))))*exp(-.073*abs(d.y));
         if (uRoomId==4) {

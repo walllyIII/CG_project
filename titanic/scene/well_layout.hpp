@@ -2,6 +2,7 @@
 
 #include "scene/hull.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 // Dimensions shared by the coamings, fallen foremast and torn forward edge
@@ -78,5 +79,44 @@ inline vec3 axis(float s) {
         if(s>kLips[2])y+=.21f*(s-kLips[2])/(knee-kLips[2]);
     }
     return {mastX(s),y,kZ0+s};
+}
+
+// Use the exact same piecewise-linear centre lines for the drawn metal,
+// range finder and the ROV/suit contact solver. The slack stays and
+// short strands of growth are intentionally not solid obstacles.
+inline constexpr float stations[]={kStepS,40.74f,41.4f,42.5f,43.6f,44.8f,45.8f,kLips[0],47.9f,
+    48.9f,50.f,kLips[1],51.7f,52.24f,kLips[2],53.95f,54.24f,54.54f,55.7f,56.7f,
+    57.5f,58.6f,59.7f,kSeatS,60.37f,61.15f,kTipS};
+
+inline vec3 point(float s,float x,float lift) {
+    return {x,deck(s,x)+lift,s+kZ0};
+}
+
+struct Post {
+    float s,x,height,dx,dz;
+    bool snapped;
+    vec3 at(float t)const {
+        return point(s,x,.37f+(height-.42f)*t)+t*t*vec3(dx,0,dz);
+    }
+};
+inline constexpr Post posts[]={
+    {43.6f, 4.8f,3.38f, .65f,-.28f,true},
+    {43.6f,-4.8f,6.66f,-1.43f, .82f,false},
+    {52.6f, 4.8f,7.83f, .31f,-.42f,false},
+    {52.6f,-4.8f,3.15f,-.88f,-.73f,true}
+};
+inline vec3 boomHeel() {return posts[2].at(.11f)+vec3(.147f,-.025f,.172f);}
+inline vec3 boomHead() {return boomHeel()+vec3(4.21f,3.04f,5.48f);}
+
+inline const std::array<vec3,6>& snappedBoom() {
+    // A broken cargo boom rests across the mast barrel before its
+    // fractured outer end comes down on the lip, short of the opening.
+    static const auto line=[] {
+        const vec3 bearing=axis(45.68f)+vec3(0,radius(45.68f)+.155f,0);
+        return std::array<vec3,6>{point(44.04f,-4.78f,.185f),
+              point(44.71f,-3.35f,.58f),bearing-vec3(.69f,.084f,.253f),bearing,
+              point(46.39f,.94f,.885f),point(46.86f,2.1f,.743f)};
+    }();
+    return line;
 }
 } // namespace well

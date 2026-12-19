@@ -96,6 +96,31 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
     float coarse = fbm3(P*vec3(0.52,0.31,0.43)+13.2,3);
     float chip = vnoise3(P*4.3+9.1);
     float runoff = vnoise2(vec2(s*5.87+P.x*2.53+1.07*coarse+.4*chip,P.y*.94));
+    // The well has a different exposure history from the open forecastle.
+    // Keep the mask in ship metres, including on curled plates and drifts.
+    float well = uRoomId==0 ? smoothstep(34.1,38.3,s)*(1.-smoothstep(62.5,66.,s))*
+        smoothstep(8.3,8.97,P.y)*(1.-smoothstep(21.,22.,P.y))*
+        (1.-smoothstep(10.9,12.3,abs(P.x))) : 0.;
+    float bedY=8.854+.0025*(s-34.)+.18*(1.-P.x*P.x*.0073);
+    float contact=0.;
+    float dustEdge=0.;
+    if(well>0. && P.y<10.01 && (deck || iron)) {
+        vec2 u=vec2(abs(P.x),s);
+        // Wet iron collects along the L-section return, around the post
+        // footings, the winch skids and the hole left by the mast step.
+        vec2 h2=abs(vec2(P.x,s-48.9))-vec2(2.75,2.15);
+        vec2 h3=abs(vec2(P.x,s-55.2))-vec2(2.65,1.95);
+        float coaming=min(abs(length(max(h2,0.))+min(0.,max(h2.x,h2.y))),
+                          abs(length(max(h3,0.))+min(0.,max(h3.x,h3.y))));
+        float foot=min(length(u-vec2(4.8,43.6)),length(u-vec2(4.8,52.6)))-.42;
+        float pad=min(length(max(abs(vec2(P.x+3.26,s-42.31))-vec2(.92,.84),0.)),
+                      length(max(abs(vec2(P.x-3.91,s-54.55))-vec2(1.02,.90),0.)));
+        foot=min(foot,length(vec2(P.x,s-39.55))-.76);
+        float margin=min(min(coaming,max(0.,foot)),min(pad,abs(s-61.)));
+        float ground=1.-smoothstep(.055,.65,P.y-bedY);
+        contact=well*ground*exp(-margin*5.31);
+        dustEdge=well*ground*exp(-margin*1.14);
+    }
     vec3 slope = vec3(0);
     float ao = 1.0;
     if (bed || rock) {
@@ -337,7 +362,7 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
         bool flank=(shell || iron) && abs(P.x)>9. && P.y>6. && P.y<19.9;
         bool debris=iron && abs(P.x)>14. && P.y<6.5;
         bool upper=(iron || timber || deck) && P.y>16. && P.y<27.;
-        if(!interior && P.z>54. && P.z<145. && (flank || debris || upper)) {
+        if(!interior && P.z>52. && P.z<145. && (flank || debris || upper || promenade)) {
             float width=length(dx)+length(dy);
             float fineFade=1.-smoothstep(.085,.21,width);
             mat3 rot=mat3(.764,0.,-.645,0.,1.,0.,.645,0.,.764);
@@ -486,6 +511,32 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
             }
             bump+=bay*close*(.006*tooth+.0037*trace);
         }
+        // Broken, greasy scale on the winch cheeks, torn bridge and
+        // fallen spar. Re-use the high-frequency oxide and cavity reads.
+        if(well>0. && iron) {
+            float tide=fbm3(P*vec3(.94,1.17,.76)+vec3(.51*chip,.21*coarse,3.7),2);
+            float pinhole=clamp(2.6*(1.-flakes.cavity)+.46*length(flakes.slope),0.,1.);
+            float rust=smoothstep(.354,.714,.27*coarse+.38*tide+.21*chip+
+                                   .23*chipMask+.10*runoff+.12*pinhole);
+            float score=smoothstep(.36,.73,.38*tide+.27*chip+.22*runoff+.24*scaleMask);
+            float ash=smoothstep(.23,.67,.23*coarse+.37*score+.36*rust+.3*pinhole);
+            vec3 ore=mix(vec3(.008,.010,.009),vec3(.071,.037,.013),rust);
+            vec3 pitRed=mix(vec3(.040,.016,.008),vec3(.162,.054,.018),score);
+            vec3 flake=mix(ore,pitRed,.57*ash);
+            flake*=.26+4.8*pore+.49*chipMask+.46*pit;
+            flake*=.6+.85*tide;
+            flake*=1.-.48*pinhole;
+            vec3 gray=vec3(.139,.112,.076)*(.26+3.76*pit+1.77*pore);
+            flake=mix(flake,gray,.45*(1.-rust)*smoothstep(.29,.87,tide+pinhole*.3));
+            if(kind==KIND_SHACKLE)flake*=.67;
+            if(tube)flake*=.63;
+            base=mix(base,flake,(promenade?.54:.71)*well);
+            base*=1.-.48*contact;
+            slope+=well*(1.24*flakes.slope+oxidation.slope*.97);
+            f0=mix(f0,.011,well*.93);
+            rough=mix(rough,.947-.11*score,well);
+            bump+=.007*well*close*(rust+.44*tide-.81*pinhole);
+        }
         if(!fringe && aperture<.98) {
             // Nothing settles on a vertical or downward facing plate.
             // The exposed deck still needs the sediment map for erosion.
@@ -521,6 +572,34 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
                 float seat=smoothstep(7.2,8.35,s)*(1.-smoothstep(14.5,15.6,s))*
                          exp(-max(0.,channel-.22)*5.);
                 base*=1.-.61*max(exp(-foot*3.8),seat);
+            }
+            if(well>0. && n.y>.31) {
+                // Silt obscures plank joints in patches, from damp grey
+                // clay under a fitting to paler, coarser grains in its lee.
+                float space=smoothstep(.31,.87,n.y);
+                if(deck && P.y<10.) {
+                    vec2 deckUV=P.xz*vec2(.56,.94)+.45*chip;
+                    float tide=fbm2(deckUV+.39*coarse,3);
+                    float rime=smoothstep(.354,.711,.33*coarse+.4*tide+.13*chip+
+                                         .29*dustEdge+.23*gritL);
+                    vec3 damp=vec3(.051,.042,.029)*(.28+1.81*gritL)*(.45+.73*coarse);
+                    vec3 ooze=mix(damp,vec3(.14,.117,.079)*(.19+2.28*gritL),.58*rime);
+                    float deep=smoothstep(.012,.118,P.y-bedY);
+                    float clump=smoothstep(.33,.68,.41*coarse+.37*chip+.61*gritL);
+                    ooze=mix(ooze,mix(vec3(.077,.057,.033),vec3(.201,.166,.113),clump)*
+                             (.25+2.3*gritL)*(.47+.71*tide+.17*chip),deep);
+                    float amount=well*mix(.21+.68*rime,.977,deep);
+                    base=mix(base,ooze,amount);
+                    base*=1.-.67*contact;
+                    slope=mix(slope,grit.slope*1.44,amount);
+                    bump+=.007*amount*(tide-.32);
+                }
+                if(iron) {
+                    float ash=smoothstep(.36,.78,.45*chip+.32*coarse+.22*gritL+.14*chipMask);
+                    float load=(tube?.17:.54)*well*space*ash;
+                    base=mix(base,vec3(.165,.141,.102)*(.24+2.5*gritL),load);
+                    slope=mix(slope,grit.slope,load);
+                }
             }
             rough=mix(rough,.955,deposit);
             f0=mix(f0,.006,deposit);

@@ -2,6 +2,7 @@
 #include "scene/geo.hpp"
 #include "scene/wreck_detail.hpp"
 #include "scene/well_layout.hpp"
+#include "scene/deck_silt.hpp"
 #include "scene/hull.hpp"
 #include "engine/log.hpp"
 
@@ -10,9 +11,8 @@
 #include <vector>
 
 // M1-B/C weather-deck machinery of the bow piece, baked in world space:
-//   * well deck: No. 2 / No. 3 cargo hatches blown open (coamings, dark trunks, the
-//     No. 3 coaming bent and torn, hatch covers fallen on the deck)
-//   * two cargo-derrick pairs: eight-metre kingposts, one boom still raised on its
+//   * two cargo mouths, the No. 3 coaming torn and deformed by the mast
+//   * two damaged derrick pairs, one boom still raised on its
 //     rigging, one snapped and lying diagonally over the deck, two gone (wire ends
 //     left dangling), winches at the feet and slack wires trailing everywhere
 //   * the foremast: stepped at s ~ 39.6, fallen aft, resting on the hatch coamings
@@ -354,58 +354,80 @@ void fallenBoards(MeshData& m) {
 // ---------------------------------------------------------------------------
 // derricks
 // ---------------------------------------------------------------------------
-void addKingpost(MeshData& m, float s, float x, float height, uint32_t seed, float wear) {
+void addKingpost(MeshData& m,const well::Post& post,uint32_t seed,float wear) {
+    using glm::vec3;
+    using namespace wreck_detail;
+    const float saved=m.kind;
     geo::Rng rng(seed);
-    const glm::vec3 base = onWell(s, x, -0.05f);
-    const geo::Frame f = upright(base, rng.range(-0.7f, 0.7f));
-    geo::lathe(m, f, {{0.52f, 0.0f}, {0.52f, 0.10f}, {0.38f, 0.16f}, {0.36f, 0.52f}, {0.30f, 0.58f}}, 14, wear, false);
-
-    const float leanX = rng.range(-0.10f, 0.10f), leanZ = rng.range(-0.09f, 0.09f);
-    std::vector<glm::vec3> path;
-    std::vector<float> radius;
-    const int nodes = 7;
-    for (int i = 0; i <= nodes; ++i) {
-        const float t = (float)i / (float)nodes;
-        glm::vec3 p = base + glm::vec3(0.0f, 0.42f + (height - 0.42f) * t, 0.0f);
-        p += f.x * (leanX * t * t) + f.z * (leanZ * t * t);
-        path.push_back(p);
-        radius.push_back(0.285f - 0.140f * t);
+    const float s=post.s,x=post.x;
+    const vec3 up(0,1,0);
+    const vec3 base=onWell(s,x,-.054f);
+    auto f=upright(base,rng.signedUnit()*.64f);
+    m.kind=surface_kind::kAnchor;
+    geo::lathe(m,f,{{.536f,0},{.536f,.14f},{.41f,.161f},{.36f,.52f},{.3f,.58f}},18,wear,false);
+    for(int i=0;i<10;++i) {
+        float a=i*geo::kTwoPi*.1f;
+        vec3 out=f.x*std::cos(a)+f.z*std::sin(a);
+        const vec3 root=base+out*.467f+up*.137f;
+        geo::cylinder(m,root,root+up*.065f,.041f,.038f,6,wear);
+        if(i%2==0)
+            bar(m,root+up*.04f,base+out*.278f+up*.71f,.085f,.064f,.63f,out);
     }
-    geo::tube(m, path, radius, 12, wear, true, true);
-    const glm::vec3 top = path.back();
-    const glm::vec3 axis = glm::normalize(top - path[(size_t)nodes - 1]);
-    // head casting
-    geo::lathe(m, geo::frameFromY(top - axis * 0.05f, axis, f.x), {{0.20f, 0.0f}, {0.23f, 0.05f}, {0.13f, 0.10f}, {0.0f, 0.11f}},
-               10, wear, true);
-    // collars
-    for (int k = 0; k < 3; ++k) {
-        const float t = 0.16f + 0.28f * (float)k;
-        const glm::vec3 p = base + glm::vec3(0.0f, 0.42f + (height - 0.42f) * t, 0.0f) + f.x * (leanX * t * t) +
-                            f.z * (leanZ * t * t);
-        const glm::vec3 a = glm::normalize((path.back() - path[0]));
-        geo::Frame rf = geo::frameFromY(p, a, f.x);
-        geo::ring(m, rf, radius[(size_t)std::min(nodes, (int)(t * (float)nodes))] + 0.02f,
-                  radius[(size_t)std::min(nodes, (int)(t * (float)nodes))] + 0.02f, 0.035f, 12, 4, wear);
+    m.kind=surface_kind::kShackle;
+    std::vector<vec3> path;
+    std::vector<float> radii;
+    for(int i=0;i<=8;++i) {
+        float t=i/8.f;
+        path.push_back(post.at(t));
+        radii.push_back(.293f-t*(post.snapped?.056f:.137f));
     }
-    // sheave block at the masthead
-    geo::Frame sf;
-    sf.o = top + f.y * 0.16f;
-    sf.x = f.x;
-    sf.y = f.y;
-    sf.z = f.z;
-    geo::box(m, sf, glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.14f, 0.12f, 0.09f), wear);
-    geo::Frame rf = sf;
-    rf.o = top + f.y * 0.16f;
-    geo::ring(m, rf, 0.15f, 0.15f, 0.035f, 12, 4, wear);
-
-    // standing rigging: two stays down to the deck, one guy to the bulwark
-    addWire(m, top + f.y * 0.10f, onWell(s - 3.8f, x * 0.45f, 0.08f), 0.30f, 0.020f, wear + 0.1f);
-    addWire(m, top + f.y * 0.10f, onWell(s + 3.6f, x * 0.80f, 0.08f), 0.26f, 0.020f, wear + 0.1f);
-    const float sideSign = x >= 0.0f ? 1.0f : -1.0f;
-    const float bs = std::min(kSuperstructureS0 - 2.0f, s + 3.0f);
-    addWire(m, top + f.y * 0.10f,
-            glm::vec3(sideSign * (bulwarkFaceX(bs, wellTop(bs)) - 0.10f), wellTop(bs) + 0.06f, kZ0 + bs), 0.22f, 0.018f,
-            wear + 0.1f);
+    geo::tube(m,path,radii,16,wear,true,false);
+    const vec3 top=path.back(),axis=glm::normalize(top-path[7]);
+    for(int j=1;j<=6;j+=2) {
+        const auto p=path[j];
+        const auto a=glm::normalize(path[j+1]-path[j-1]);
+        const float r=radii[j];
+        auto ring=geo::frameFromY(p,a,f.x);
+        m.kind=surface_kind::kAnchor;
+        geo::lathe(m,ring,{{r-.012f,-.087f},{r+.034f,-.062f},{r+.044f,.045f},{r-.009f,.087f}},14,wear,false);
+        auto eye=ring;
+        eye.o+=ring.x*(r+.023f);
+        geo::ring(m,eye,.087f,.106f,.022f,9,4,.67f);
+        if(j!=3)whiskers(m,rng,eye.o+eye.x*.078f,.29f,3,.027f);
+    }
+    if(post.snapped) {
+        addJaggedEnd(m,top,axis,f.x,radii.back(),11,.42f,.71f,seed+727);
+        m.kind=surface_kind::kLining;
+        geo::cylinder(m,top-axis*.35f,top,.205f,.235f,12,.18f,false);
+        discFacing(m,top-axis*.29f,axis,.225f,12,.21f);
+        vec3 chain=post.at(.625f);
+        addWire(m,chain,onWell(s+1.32f,x*1.48f,.013f),.41f,.032f,.42f);
+    } else {
+        const auto cap=geo::frameFromY(top,axis,f.x);
+        m.kind=surface_kind::kAnchor;
+        geo::lathe(m,cap,{{.15f,-.17f},{.263f,-.05f},{.276f,.013f},{.139f,.10f},{.035f,.11f}},14,.38f,true);
+        for(float sign:{-1.f,1.f})
+            geo::box(m,cap,{0,.133f,sign*.072f},{.125f,.168f,.03f},.37f);
+        auto sheave=cap;
+        sheave.o+=axis*.169f;
+        geo::ring(m,sheave,.155f,.155f,.035f,14,5,.61f);
+        geo::cylinder(m,sheave.o-cap.z*.15f,sheave.o+cap.z*.15f,.064f,.064f,8,.42f);
+        const vec3 lug=sheave.o+axis*.13f;
+        const float side=x>0.f?1.f:-1.f;
+        const float bs=std::min(kSuperstructureS0-2.f,s+3.f);
+        vec3 rim={side*(bulwarkFaceX(bs,wellTop(bs))-.028f),wellTop(bs)+.02f,kZ0+bs};
+        auto guy=[&](vec3 p,float sag) {
+            m.kind=surface_kind::kAnchor;
+            geo::box(m,upright(p),{0,.062f,0},{.158f,.08f,.12f},.48f);
+            m.kind=surface_kind::kShackle;
+            addWire(m,lug,p+up*.12f,sag,.024f,.59f);
+        };
+        guy(rim,.27f);
+        guy(onWell(s-3.56f,x*.79f),.37f);
+        if(x<0.f)guy(onWell(s+3.2f,x*1.38f),.93f);
+        whiskers(m,rng,top+cap.x*.21f,.43f,5,.06f);
+    }
+    m.kind=saved;
 }
 
 void addBoom(MeshData& m, const glm::vec3& heel, const glm::vec3& head, float r0, float r1, bool snapped,
@@ -420,8 +442,8 @@ void addBoom(MeshData& m, const glm::vec3& heel, const glm::vec3& head, float r0
     for (int i = 0; i <= nodes; ++i) {
         const float t = (float)i / (float)nodes;
         glm::vec3 p = heel + dir * (len * t);
-        p.y -= 0.10f * len * 0.10f * t * t;            // the tube droops between its supports
-        p += glm::vec3(0.0f, 0.0f, std::sin(t * 2.6f) * 0.10f);
+        p.y -= .038f * len * t * (1.f-t);            // the tube droops between its supports
+        p += glm::vec3(0.0f, 0.0f, std::sin(t*kPi)*.10f);
         path.push_back(p);
         radius.push_back(r0 + (r1 - r0) * t);
     }
@@ -443,50 +465,113 @@ void addBoom(MeshData& m, const glm::vec3& heel, const glm::vec3& head, float r0
     if (snapped) addJaggedEnd(m, head, dir, glm::vec3(0.0f, 1.0f, 0.0f), r1, 6, 0.55f, wear + 0.2f, 77u);
 }
 
-void addWinch(MeshData& m, const glm::vec3& foot, float yawDeg, float scale, float wear, uint32_t seed) {
+// Late steam cargo winches were compact assemblies. Keep the castings,
+// drums, cable and brake in the same local frame with a single scale.
+void addWinch(MeshData& m, const glm::vec3& foot, float yawDeg, float k, float wear, uint32_t seed) {
+    using namespace wreck_detail;
+    using glm::vec3;
     geo::Rng rng(seed);
-    const geo::Frame f = upright(foot, yawDeg * kDegToRad);
-    const float k = scale;
-    // bedplate
-    geo::box(m, f, glm::vec3(0.0f, 0.09f * k, 0.0f), glm::vec3(1.28f * k, 0.09f * k, 0.62f * k), wear);
-    // two drums on a common shaft (axis = local X)
-    const glm::vec3 shaftDir = f.x;
-    for (int d = -1; d <= 1; d += 2) {
-        const glm::vec3 o = f.point(glm::vec3((float)d * 0.28f * k, 0.62f * k, 0.0f));
-        geo::Frame df = geo::frameFromY(o - shaftDir * (0.26f * k), shaftDir, f.z);
-        geo::lathe(m, df,
-                   {{0.10f, 0.0f},   {0.42f, 0.02f}, {0.46f, 0.055f}, {0.46f, 0.085f}, {0.38f, 0.105f},
-                    {0.38f, 0.40f},  {0.46f, 0.42f}, {0.46f, 0.45f},  {0.10f, 0.47f}},
-                   12, wear, true);
-        (void)rng;
+    const float saved=m.kind;
+    const auto f=upright(foot,yawDeg*kDegToRad);
+    auto p=[&](float x,float y,float z){return f.point(vec3(x,y,z)*k);};
+    auto box=[&](vec3 a,vec3 half){geo::box(m,f,k*a,k*half,wear);};
+    auto pin=[&](vec3 start,vec3 axis,float radius,float height,int n=6){
+        geo::cylinder(m,start,start+axis*(height*k),radius*k,radius*k,n,wear+.08f);
+    };
+    auto revolve=[&](vec3 origin,vec3 axis,std::vector<glm::vec2> profile,int n=18) {
+        for(auto& a:profile)a*=k;
+        geo::lathe(m,geo::frameFromY(origin,axis,f.z),profile,n,wear,false);
+    };
+    // Twin skids, a webbed cross-bed and through-bolts keep the back
+    // half of the engine planted even on the cambered deck.
+    m.kind=surface_kind::kShackle;
+    box({0,.085f,.273f},{.98f,.083f,1.07f});
+    for(float hand:{-1.f,1.f}) {
+        box({hand*.87f,.047f,.32f},{.15f,.080f,1.08f});
+        box({hand*.87f,.169f,.32f},{.163f,.024f,1.08f});
+        for(float z:{-.65f,-.46f,.45f,1.29f})pin(p(hand*.949f,.177f,z),f.y,.048f,.069f);
+        // Triangular cheeks and split bearing caps.
+        const float x=hand*.68f;
+        for(float side:{-1.f,1.f}) {
+            float u=x+side*.087f;
+            skin(m,p(u,.16f,-.52f),p(u,.16f,.36f),p(u,.80f,.05f),
+                 p(u,.80f,-.25f),f.x*side,wear);
+        }
+        bar(m,p(x,.17f,-.51f),p(x,.82f,-.24f),.19f*k,.068f*k,.67f,f.x);
+        bar(m,p(x,.17f,.35f),p(x,.82f,.043f),.19f*k,.068f*k,.54f,f.x);
+        box({x,.82f,-.10f},{.135f,.055f,.231f});
+        for(float z:{.06f,-.26f})pin(p(x,.86f,z),f.y,.047f,.071f);
     }
-    geo::cylinder(m, f.point(glm::vec3(-0.66f * k, 0.62f * k, 0.0f)), f.point(glm::vec3(0.66f * k, 0.62f * k, 0.0f)),
-                  0.075f * k, 0.075f * k, 6, wear);
-    // bearing pedestals
-    for (int d = -1; d <= 1; d += 2) {
-        geo::box(m, f, glm::vec3((float)d * 0.74f * k, 0.40f * k, 0.0f),
-                 glm::vec3(0.085f * k, 0.31f * k, 0.26f * k), wear);
+    const float y=.715f,z=-.10f;
+    m.kind=surface_kind::kAnchor;
+    pin(p(-1.057f,y,z),f.x,.10f,2.23f,14);
+    for(float hand:{-1.f,1.f}) {
+        const float x=hand*.29f;
+        m.kind=surface_kind::kAnchor;
+        revolve(p(x,y,z),f.x,{{.087f,-.248f},{.432f,-.248f},{.46f,-.23f},{.46f,-.19f},
+            {.246f,-.178f},{.246f,.178f},{.46f,.19f},{.46f,.232f},{.418f,.25f},{.087f,.25f}});
+        // Helical cable, with a missing section on the exposed drum.
+        m.kind=surface_kind::kShackle;
+        std::vector<vec3> strand;
+        const int turns=hand<0.f?4:7;
+        for(int j=0;j<=turns*14;++j) {
+            float t=j/14.f,a=t*geo::kTwoPi;
+            float r=.267f+rng.signedUnit()*.006f;
+            strand.push_back(p(x-.148f+.049f*t,y+r*std::cos(a),z+r*std::sin(a)));
+        }
+        geo::tube(m,strand,.027f*k,5,.42f,false);
+        // Warping head turned on the common shaft.
+        m.kind=surface_kind::kRail;
+        revolve(p(hand*.858f,y,z),f.x*hand,{{.083f,0},{.23f,.021f},{.22f,.071f},
+                {.139f,.116f},{.129f,.267f},{.206f,.317f},{.21f,.356f},{.049f,.362f}},14);
+        pin(p(hand*1.171f,y,z),f.x*hand,.063f,.074f);
     }
-    // steam engine block at the aft end, flywheel and a couple of pipes
-    geo::box(m, f, glm::vec3(0.0f, 0.44f * k, 1.02f * k), glm::vec3(0.62f * k, 0.36f * k, 0.36f * k), wear);
-    geo::box(m, f, glm::vec3(0.0f, 0.80f * k, 0.96f * k), glm::vec3(0.30f * k, 0.10f * k, 0.26f * k),
-             wear + 0.1f);
-    {
-        geo::Frame wf;
-        wf.o = f.point(glm::vec3(0.0f, 0.72f * k, 1.34f * k));
-        wf.x = f.z;
-        wf.y = f.y;
-        wf.z = f.x;             // normal along the drum axis -> wheel faces out along local X
-        geo::ring(m, wf, 0.38f * k, 0.38f * k, 0.055f * k, 16, 5, wear + 0.15f);
+    // Two horizontal cylinders, piston rods and cranks. Expose the
+    // starboard flywheel rather than burying it inside a solid motor.
+    m.kind=surface_kind::kShackle;
+    box({0,.276f,.995f},{.52f,.121f,.365f});
+    pin(p(-.739f,.655f,.865f),f.x,.105f,1.68f,12);
+    for(float d:{-.34f,.34f}) {
+        m.kind=surface_kind::kAnchor;
+        revolve(p(d,.605f,1.31f),-f.z,{{.01f,0},{.244f,.017f},{.244f,.065f},
+                {.209f,.078f},{.209f,.41f},{.244f,.435f},{.244f,.50f},{.061f,.532f}},12);
+        pin(p(d,.604f,.838f),-f.z,.052f,.473f);
+        box({d,.828f,1.055f},{.113f,.056f,.221f});
+        for(int j=0;j<6;++j){
+            float a=j*geo::kTwoPi/6.f;
+            pin(p(d+.192f*std::cos(a),.605f+.192f*std::sin(a),1.285f),f.z,.03f,.049f);
+        }
+        m.kind=surface_kind::kRail;
+        geo::tube(m,{p(d,.81f,1.14f),p(d,.979f,1.14f),p(d,.996f,1.08f),
+                    p(d,.996f,.69f),p(d,.94f,.565f),p(d,.28f,.565f)},.044f*k,7,.56f,false);
     }
-    geo::cylinder(m, f.point(glm::vec3(0.0f, 0.62f * k, 0.75f * k)),
-                  f.point(glm::vec3(0.0f, 0.62f * k, 0.20f * k)), 0.055f * k, 0.055f * k, 6, wear);
-    // warping head
-    geo::lathe(m, upright(f.point(glm::vec3(0.0f, 0.18f * k, -0.72f * k)), yawDeg * kDegToRad),
-               {{0.26f * k, 0.0f}, {0.26f * k, 0.06f * k}, {0.17f * k, 0.16f * k}, {0.15f * k, 0.34f * k},
-                {0.22f * k, 0.42f * k}, {0.22f * k, 0.50f * k}, {0.0f, 0.52f * k}},
-               10, wear + 0.05f, true);
-    (void)rng;
+    const vec3 hub=p(.738f,.674f,.865f);
+    geo::Frame wheel;
+    wheel.o=hub; wheel.x=-f.z;wheel.y=f.y;wheel.z=f.x;
+    geo::ring(m,wheel,.396f*k,.396f*k,.046f*k,22,6,wear);
+    for(int j=0;j<7;++j) {
+        float a=j*geo::kTwoPi/7.f+.14f;
+        if(seed==73u && j==5)continue;
+        vec3 out=wheel.x*std::cos(a)+wheel.y*std::sin(a);
+        bar(m,hub+.067f*k*out,hub+.397f*k*out,.064f*k,.047f*k,.57f,f.x);
+    }
+    pin(hub-f.x*.092f*k,f.x,.138f,.194f,10);
+    m.kind=surface_kind::kAnchor;
+    geo::tube(m,{p(-.54f,.27f,.78f),p(-.56f,.93f,.78f),p(-.52f,1.04f,.79f),
+                 p(-.33f,1.08f,.79f),p(.25f,1.08f,.79f),p(.33f,.99f,.79f)},.034f*k,7,.68f,false);
+    const vec3 valve=p(-.33f,1.239f,.79f);
+    pin(valve-f.y*.17f*k,f.y,.032f,.18f);
+    m.kind=surface_kind::kRail;
+    auto handle=flatFrame(valve);
+    geo::ring(m,handle,.168f*k,.168f*k,.019f*k,16,5,.46f);
+    for(int j=0;j<3;++j) {
+        const float a=geo::kTwoPi*j/3.f;
+        vec3 radius=handle.x*std::cos(a)+handle.y*std::sin(a);
+        bar(m,valve,valve+radius*(.17f*k),.025f*k,.026f*k,.43f,f.y);
+    }
+    whiskers(m,rng,p(-1.193f,y-.14f,z),.23f,4,.063f);
+    whiskers(m,rng,hub+f.z*.391f*k,.34f,3,.02f);
+    m.kind=saved;
 }
 
 // ---------------------------------------------------------------------------
@@ -573,9 +658,7 @@ void addForemast(MeshData& m) {
     std::vector<vec3> path;
     std::vector<float> radius;
     // Exact contact stations, plus extra rings at the buckled knee.
-    for(float s:{sButt,40.74f,41.4f,42.5f,43.6f,44.8f,45.8f,46.75f,47.9f,48.9f,50.f,51.05f,
-                 51.7f,52.24f,53.25f,53.95f,54.24f,54.54f,55.7f,56.7f,57.5f,58.6f,59.7f,
-                 well::kSeatS,60.37f,61.15f,sTip}) {
+    for(float s:well::stations) {
         path.push_back(pointAt(s));
         radius.push_back(radiusAt(s));
     }
@@ -661,9 +744,9 @@ void addForemast(MeshData& m) {
     m.kind=surface_kind::kShackle;
     // Tangled stays, both ends tied to real fittings. Keep the descent
     // down the open half of No. 2 clear of the broken running rigging.
-    addWire(m,pointAt(55.3f),onWell(52.6f,-4.8f,1.1f),.44f,.026f,.6f);
-    addWire(m,pointAt(60.91f),onWell(52.6f,4.8f,2.6f),1.28f,.023f,.51f);
-    addWire(m,pointAt(60.91f),onWell(52.6f,4.8f,2.72f),1.71f,.018f,.51f);
+    addWire(m,pointAt(55.3f),well::posts[3].at(.25f),.44f,.026f,.6f);
+    addWire(m,pointAt(60.91f),well::posts[2].at(.30f),1.28f,.023f,.51f);
+    addWire(m,pointAt(60.91f),well::posts[2].at(.32f),1.71f,.018f,.51f);
     addWire(m,pointAt(58.6f),onWell(57.15f,-2.65f,.59f),.49f,.021f,.55f);
     geo::tube(m,{pointAt(49.6f),onWell(49.3f,-2.15f,.41f),onWell(49.1f,-2.75f,.70f),
                  onWell(49.1f,-2.96f,.29f),onWell(49.24f,-3.3f,.03f),
@@ -732,6 +815,87 @@ void addFreeingPort(MeshData& m, float s, float side, float wear) {
     rimQuad(glm::vec3(px0, y1, z0), glm::vec3(px1, y1, z1), glm::vec3(px1, y1 + rimW, z1), glm::vec3(px0, y1 + rimW, z0));
 }
 
+
+// Settling follows the cambered plating and stops at the hatch cuts.
+// Broader leeward deposits bury fragments and part of the surviving wire.
+void gearSilt(MeshData& m) {
+    using glm::vec3;
+    geo::Rng rng(41783u);
+    auto bank=[&](float x,float s,float rx,float rs,float height) {
+        auto bed=[](float xx,float ss,float lift) {
+            ss=std::min(ss,kSuperstructureS0-.04f);
+            for(auto h:well::cargo) {
+                if(std::abs(xx)<h.halfX && std::abs(ss-h.center)<h.halfS) {
+                    const float dx=h.halfX-std::abs(xx),ds=h.halfS-std::abs(ss-h.center);
+                    if(dx<ds)xx=std::copysign(h.halfX,xx);
+                    else ss=h.center+std::copysign(h.halfS,ss-h.center);
+                }
+            }
+            return onWell(ss,xx,lift);
+        };
+        // Continue the underlying plank/silt blend over the submerged
+        // toe. A different material at the outer ring makes a hard seam.
+        const size_t start=m.vertices.size();
+        deck_silt::bank<15,4>(m,rng,x,s,rx,rs,height,bed);
+        for(size_t i=start;i<m.vertices.size();++i) {
+            auto& v=m.vertices[i];
+            v.kind=surface_kind::kDeck;
+            const float lift=v.position.y-well::deck(v.position.z-kZ0,v.position.x);
+            const float weight=smoothstep(.013f,.088f,lift);
+            v.normal=glm::normalize(glm::mix(vec3(0,1,0),v.normal,weight));
+            v.wear=glm::mix(.45f,v.wear,weight);
+        }
+    };
+    for(auto h:well::cargo) {
+        for(float hand:{-1.f,1.f}) {
+            float x=hand*(h.halfX+.29f);
+            bank(x,h.center+.18f,.45f,h.halfS*.94f,rng.range(.114f,.207f));
+            bank(x,h.first()-.22f,.85f,.54f,.158f);
+            bank(x,h.last()+.13f,.72f,.67f,rng.range(.113f,.25f));
+        }
+        bank(1.38f,h.last()+.34f,1.61f,.45f,.178f);
+        bank(-1.29f,h.first()-.33f,1.46f,.44f,.13f);
+    }
+    for(float x:{-4.8f,4.8f})for(float s:{43.6f,52.6f}) {
+        bank(x+.31f,s+.27f,.74f,1.42f,rng.range(.164f,.29f));
+        bank(x-.48f,s-.2f,.49f,.77f,.152f);
+    }
+    bank(-3.25f,42.31f,1.65f,1.66f,.20f);
+    bank(-3.95f,41.67f,.92f,.56f,.17f);
+    bank(4.17f,54.15f,1.56f,1.05f,.18f);
+    bank(-.4f,39.99f,1.28f,.91f,.204f);
+    bank(.18f,42.24f,.93f,2.55f,.17f);
+    bank(.55f,45.72f,2.03f,.84f,.192f);
+    bank(.45f,52.f,1.99f,.64f,.147f);
+    bank(-3.69f,58.54f,.93f,1.08f,.132f);
+    bank(4.49f,57.46f,1.56f,.76f,.22f);
+    for(int j=0;j<7;++j)bank(-9.1f+j*2.85f,60.58f,rng.range(1.21f,2.36f),
+                           rng.range(.54f,1.62f),rng.range(.17f,.40f));
+    for(float side:{-1.f,1.f})for(float s=38.f;s<59.f;s+=2.8f)
+        bank(side*(bulwarkFaceX(s,wellFloor(s))-.74f),s,.76f,1.86f,rng.range(.19f,.33f));
+    // Splintered battens still partly embedded in the drifts. Place
+    // them only on the uninterrupted steel beside the hatches.
+    const float save=m.kind;
+    for(int i=0;i<83;++i) {
+        float x=rng.range(5.87f,9.58f)*(i%2?-1.f:1.f);
+        float s=rng.range(39.1f,59.07f);
+        float span=rng.range(.17f,1.19f);
+        const vec3 p=onWell(s,x,rng.range(.006f,.043f));
+        const vec3 q=onWell(s+span,x+rng.signedUnit()*.87f,rng.range(.02f,.13f));
+        m.kind=i%4?surface_kind::kTimber:surface_kind::kShackle;
+        wreck_detail::bar(m,p,q,.059f,rng.range(.068f,.174f),rng.range(.23f,.79f),{0,1,0});
+    }
+    for(int i=0;i<149;++i) {
+        const float s=rng.range(40.2f,59.6f);
+        const float x=rng.range(3.f,6.22f)*(i%2?-1.f:1.f);
+        const float r=rng.range(.016f,.102f);
+        vec3 p=onWell(s,x,.017f);
+        m.kind=i%5?surface_kind::kAnchor:surface_kind::kDrift;
+        geo::blob(m,p,{r,.36f*r,.83f*r},.56f,rng.nextU32(),4,6,rng.range(.17f,.72f));
+    }
+    m.kind=save;
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -746,64 +910,49 @@ MeshData build() {
     fallenBoards(m);
 
     // --- cargo derricks ---------------------------------------------------------------
-    addKingpost(m, 43.6f, 4.8f, 8.0f, 101u, 0.5f);
-    addKingpost(m, 43.6f, -4.8f, 8.0f, 103u, 0.62f);
-    addKingpost(m, 52.6f, 4.8f, 8.0f, 107u, 0.48f);
-    addKingpost(m, 52.6f, -4.8f, 8.0f, 109u, 0.58f);
+    for(int j=0;j<4;++j)addKingpost(m,well::posts[j],101u+2*j,.43f+.08f*j);
+    // One derrick still hangs from the after starboard kingpost. The
+    // lower hinge and every pendant start at the same local fittings.
+    const auto& post=well::posts[2];
+    const glm::vec3 top=post.at(1.f);
+    const auto heel=well::boomHeel(),head=well::boomHead();
+    addBoom(m,heel,head,.205f,.116f,false,.51f);
+    addWire(m,head,top,.34f,.027f,.55f);
+    addWire(m,head,top,.47f,.016f,.51f);
+    auto fall=head-glm::vec3(.35f,2.84f,.15f);
+    addWire(m,head,fall,.0f,.019f,.63f);
+    geo::box(m,upright(fall),{0,-.125f,0},{.12f,.163f,.09f},.58f);
+    geo::ring(m,upright(fall-glm::vec3(0,.36f,0)),.14f,.172f,.034f,12,4,.68f);
+    addWire(m,heel,onWell(53.9f,6.41f,.01f),.24f,.018f,.47f);
+    const auto& arm=well::snappedBoom();
+    geo::tube(m,std::vector<glm::vec3>(arm.begin(),arm.end()),
+              {.19f,.179f,.168f,.155f,.14f,.12f},14,.53f,true,false);
+    addJaggedEnd(m,arm.back(),glm::normalize(arm[5]-arm[4]),{1,0,0},.12f,8,.46f,.71f,41u);
+    m.kind=surface_kind::kAnchor;
+    for(int j:{1,4}) {
+        auto dir=glm::normalize(arm[j+1]-arm[j-1]);
+        float r=j==1?.21f:.17f;
+        geo::cylinder(m,arm[j]-dir*.061f,arm[j]+dir*.061f,r,r,14,.43f,false);
+    }
+    // Its sheave and running line have slipped to the mud. Loose rope
+    // tails rise only where they still bear on a surviving fitting.
+    addWire(m,well::posts[1].at(1.f),arm[2],1.1f,.028f,.69f);
+    addWire(m,well::posts[0].at(.782f),arm[5],.74f,.023f,.54f);
+    addWire(m,post.at(.79f),onWell(49.4f,5.9f,.01f),.75f,.024f,.55f);
+    addWire(m,well::posts[3].at(.66f),onWell(54.3f,-7.71f,.013f),.41f,.023f,.68f);
+    m.kind=surface_kind::kSteel;
 
-    // one boom still raised on its rigging (aft pair, starboard)
-    {
-        const glm::vec3 top = onWell(52.6f, 4.8f, 7.95f);
-        const glm::vec3 heel = onWell(53.2f, 4.95f, 1.12f);
-        const glm::vec3 dir = glm::normalize(glm::vec3(0.42f, 0.74f, 0.52f));
-        const glm::vec3 head = heel + dir * 8.0f;
-        addBoom(m, heel, head, 0.20f, 0.115f, false, 0.45f);
-        // topping lift from the boom head back to the masthead
-        addWire(m, head, top, 0.22f, 0.018f, 0.5f);
-        // cargo fall hanging from the head with its block
-        addWire(m, head, head - glm::vec3(0.35f, 2.6f, 0.15f), 0.0f, 0.016f, 0.5f);
-        geo::box(m, upright(head - glm::vec3(0.35f, 2.75f, 0.15f)), glm::vec3(0.0f), glm::vec3(0.13f, 0.18f, 0.09f), 0.55f);
-        // the boom's topping-lift pendant lying slack on the deck
-        addWire(m, heel + glm::vec3(0.4f, 0.1f, 0.6f), onWell(53.9f, 6.4f, 0.05f), 0.10f, 0.016f, 0.5f);
-    }
-    // one boom snapped and lying diagonally across the deck (fore pair, port)
-    {
-        const glm::vec3 heel = onWell(44.3f, -4.55f, 0.30f);
-        glm::vec3 head = onWell(47.05f, 1.9f, 0.35f);
-        head.y = wellDeckY(47.05f, 1.9f) + 0.95f;          // the broken end is propped on the hatch coaming
-        const std::vector<glm::vec3> path = {heel,
-                                             glm::mix(heel, head, 0.45f) + glm::vec3(0.0f, 0.16f, 0.0f),
-                                             glm::mix(heel, head, 0.80f) + glm::vec3(0.0f, 0.12f, 0.0f),
-                                             head};
-        geo::tube(m, path, {0.19f, 0.17f, 0.14f, 0.12f}, 10, 0.55f, true, false);
-        addJaggedEnd(m, head, glm::normalize(head - path[2]), glm::vec3(1.0f, 0.0f, 0.0f), 0.12f, 6, 0.5f, 0.7f, 41u);
-        // the piece that broke off is lying near the kingpost
-        geo::Frame bf = upright(onWell(42.6f, -3.4f, 0.16f), -0.7f);
-        geo::box(m, bf, glm::vec3(0.0f), glm::vec3(1.30f, 0.16f, 0.14f), 0.5f);
-        geo::cylinder(m, onWell(42.2f, -2.7f, 0.15f), onWell(41.0f, -2.1f, 0.15f), 0.12f, 0.09f, 8, 0.6f);
-    }
-    // the two missing booms leave their wire ends dangling
-    {
-        const glm::vec3 topA = onWell(43.6f, 4.8f, 7.95f);
-        addWire(m, topA + glm::vec3(0.0f, 0.10f, 0.0f), topA - glm::vec3(0.35f, 4.2f, 0.6f), 0.0f, 0.018f, 0.6f);
-        geo::Frame sf = flatFrame(topA - glm::vec3(0.35f, 4.35f, 0.6f));
-        geo::ring(m, sf, 0.13f, 0.13f, 0.035f, 10, 4, 0.6f);
-        const glm::vec3 topB = onWell(52.6f, -4.8f, 7.95f);
-        addWire(m, topB + glm::vec3(0.0f, 0.08f, 0.0f), topB - glm::vec3(-0.9f, 3.0f, 0.6f), 0.0f, 0.018f, 0.6f);
-        addWire(m, topB + glm::vec3(0.0f, 0.06f, 0.0f), topB - glm::vec3(1.1f, 2.2f, -0.5f), 0.0f, 0.016f, 0.6f);
-    }
     // winches at the kingpost feet
     addWinch(m, onWell(42.1f, -3.3f, 0.0f), 12.0f, 0.85f, 0.5f, 71u);
-    addWinch(m, onWell(54.3f, 3.9f, 0.0f), -96.0f, 0.9f, 0.55f, 73u);
+    addWinch(m, onWell(54.55f, 4.17f, 0.0f), -93.0f, 0.9f, 0.55f, 73u);
     // slack wires trailing over the deck
-    addWire(m, onWell(43.6f, 4.8f, 7.6f), onWell(41.4f, 2.6f, 0.05f), 0.55f, 0.020f, 0.55f);
-    addWire(m, onWell(52.6f, 4.8f, 6.6f), onWell(49.4f, 5.9f, 0.05f), 0.70f, 0.020f, 0.55f);
-    addWire(m, onWell(45.4f, 1.0f, 0.05f), onWell(43.0f, 4.0f, 0.05f), 0.06f, 0.022f, 0.55f);
+    addWire(m,onWell(45.4f,1.f,.021f),onWell(43.f,4.f,.021f),.003f,.022f,.55f);
     addCoil(m, onWell(45.8f, 2.4f, 0.02f), 1.0f, 0.55f, 61u);
     addCoil(m, onWell(58.6f, -3.4f, 0.02f), 0.85f, 0.6f, 67u);
 
     // --- the foremast ---------------------------------------------------------------
     addForemast(m);
+    gearSilt(m);
 
     // --- bulwark freeing ports -------------------------------------------------------
     for (float s = 36.5f; s < 60.0f; s += 3.0f) {

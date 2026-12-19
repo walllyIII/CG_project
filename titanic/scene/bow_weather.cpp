@@ -1,5 +1,6 @@
 #include "scene/bow_weather.hpp"
 #include "scene/geo.hpp"
+#include "scene/deck_silt.hpp"
 #include "scene/hull.hpp"
 #include "engine/log.hpp"
 #include <algorithm>
@@ -17,38 +18,14 @@ vec3 on(float x,float s,float lift=0) {
     return {x, deckYAt(s,x)+lift, s+kZ0};
 }
 
-// Windrows behind heavy fittings, in metres. Sample the actual camber even
-// at the edge of a drift. The last ring is buried to avoid a visible skirt.
 void drift(MeshData& m,geo::Rng& rng,float x,float s,float rx,float rs,float height) {
-    constexpr int n=22, rings=5;
-    const float seed=rng.range(0,120), lean=rng.signedUnit()*.23f;
-    const float skew=rng.signedUnit()*.18f;
-    uint32_t first=uint32_t(m.vertices.size());
-    for(int j=0;j<=rings;++j) {
-        float t=float(j)/rings;
-        for(int i=0;i<(j?n:1);++i) {
-            float a=geo::kTwoPi*i/n;
-            float r=t*(.86f+.17f*std::sin(3*a+seed)+.11f*std::cos(5*a-seed)+.12f*rng.next());
-            float u=std::cos(a)*r, v=std::sin(a)*r;
-            float xx=x+rx*(u+skew*v), ss=s+rs*(v+lean*u);
-            float crust=geo::fbm2(xx*6.7f+seed,ss*6.7f,3);
-            float h=height*(.65f+.68f*crust)*(1.f-smoothstep(.06f,1.f,t))-.014f;
-            float edge=deckEdgeHalf(ss);
-            xx=std::max(-edge,std::min(edge,xx));
-            if(std::abs(xx)>edge-.018f) h=std::min(h,.055f);
-            vec3 norm=glm::normalize(vec3(u*height/rx*2.0f+rng.signedUnit()*.08f,1,
-                                          v*height/rs*2.0f+rng.signedUnit()*.11f));
-            auto vtx=geo::vertex(on(xx,ss,h),norm,{xx,ss},crust);
-            vtx.kind=surface_kind::kDrift;
-            m.vertices.push_back(vtx);
-        }
-        if(!j) continue;
-        for(int i=0;i<n;++i) {
-            uint32_t ring=first+1+(j-1)*n, a=ring+i, b=ring+(i+1)%n;
-            if(j==1) m.indices.insert(m.indices.end(),{first,b,a});
-            else m.indices.insert(m.indices.end(),{a-n,b-n,a,b-n,b,a});
-        }
-    }
+    auto surface=[](float xx,float ss,float h) {
+        const float edge=deckEdgeHalf(ss);
+        xx=std::max(-edge,std::min(edge,xx));
+        if(std::abs(xx)>edge-.018f) h=std::min(h,.055f);
+        return on(xx,ss,h);
+    };
+    deck_silt::bank(m,rng,x,s,rx,rs,height,surface);
 }
 
 // Bits of planking ending in ragged splinters. Three different longitudinal
