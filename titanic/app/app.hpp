@@ -102,7 +102,7 @@ private:
     int m_pathShot = 0;   // 0 selects the original recording path
     int m_surveyShot = 0;
     float m_surveyElapsed = 0.f;
-    size_t m_nextRoom = 0;
+    size_t m_nextRoom = 0, m_nextPortal = 0;
     float m_renderScale = 1.0f;
     float m_pendingScale = 1.0f;
     float m_panelExposure = 1.0f;

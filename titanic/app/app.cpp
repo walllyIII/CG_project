@@ -1003,9 +1003,15 @@ void App::handleHotkeys(bool keyboard) {
         m_surveyShot=0;
         m_viewIndex=-1;
         const auto& rooms=m_scene.rooms();
-        const auto& room=rooms[m_nextRoom++%rooms.size()];
+        const auto& room=rooms[m_nextRoom%rooms.size()];
+        const glm::vec4* portal=m_nextPortal ? room.otherPortals[m_nextPortal-1].data() : room.portal;
+        const int hatch=m_nextPortal?3:2;
+        if (++m_nextPortal>room.otherPortals.size()) {
+            m_nextPortal=0;
+            ++m_nextRoom;
+        }
         glm::vec3 centre(0);
-        for(int j=0;j<4;++j) centre+=.25f*glm::vec3(room.portal[j]);
+        for(int j=0;j<4;++j) centre+=.25f*glm::vec3(portal[j]);
         const auto d=(room.boundsMin+room.boundsMax)*.5f-centre;
         const float yaw=glm::length(glm::vec2(d.x,d.z))>.25f ? std::atan2(d.x,-d.z)*kRadToDeg : 180.f;
         if(room.roomId==4)setActivePose(centre+glm::vec3(3.15f,0,0),-90.f,-2.f);
@@ -1013,6 +1019,7 @@ void App::handleHotkeys(bool keyboard) {
         m_cameraCut=true;
         m_lightSepTarget=kLampsOut;
         if(room.roomId==4)toast("B-64   W through the side breach");
+        else if(room.roomId==1)toast("CARGO %d   Q descends, E ascends",hatch);
         else toast("PORTAL %s   Q descends, E ascends",room.name);
         logger::info("ROV: portal %s, centre %.2f %.2f %.2f",room.name,centre.x,centre.y,centre.z);
     }

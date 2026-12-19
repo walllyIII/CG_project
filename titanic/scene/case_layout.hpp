@@ -77,7 +77,6 @@ inline V anchor(Target t) {
     default:return V(0);
     }
 }
-inline constexpr V cargoHatch{0,8.98f,42.9f};
 inline constexpr V radioHatch{0,23.1f,130.8f};
 inline constexpr V stairsHatch{0,21.19f,84};
 inline constexpr V boilerHatch{0,18.98f,95};

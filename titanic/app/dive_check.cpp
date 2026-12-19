@@ -63,6 +63,16 @@ int App::verifyDemo() {
     if(!trail.hasKey())return 65;
     f3();use();
     if(!trail.hasTape())return 66;
+    for(float z:{42.9f,49.2f}) {
+        // Above, inside, returning. The diver must not be sent across
+        // the web between hatches while still in an entrance prism.
+        for(float y:{6.9f,9.25f,13.6f}) {
+            auto b=diveBearing(m_gameplay,true,{.16f,y,z},m_argusPosition);
+            if(!b.label || b.position.y>=y || std::abs(b.position.z-z)>.04f)return 103;
+        }
+        auto b=diveBearing(m_gameplay,true,{.08f,8.1f,z},m_argusPosition,true);
+        if(!b.label || b.position.y<11.35f || std::abs(b.position.z-z)>.04f)return 104;
+    }
     tick({GLFW_KEY_J});
     if(!m_logVisible)return 67;
     tick({GLFW_KEY_F1,GLFW_KEY_F8,GLFW_KEY_E,GLFW_KEY_F3});
@@ -142,8 +152,12 @@ int App::verifyDemo() {
     if(m_surveyShot!=kKeelShot || m_viewIndex!=kKeelShot || m_surveyElapsed!=0.f)return 101;
     tick({GLFW_KEY_PAGE_UP});
     if(m_surveyShot)return 102;
+    for(float z:{42.9f,49.2f,84.f,95.f,115.3f,130.8f,42.9f}) {
+        tick({GLFW_KEY_I});
+        if(std::abs(activeCamera().position.z-z)>.10f)return 105;
+    }
     if(!m_gameplay.complete() || !trail.delivered())return 94;
-    logger::info("[route] SUCCESS demo: F3, E, J, Esc, RMB, both digit rows, retry, F, W, both deliveries, F4 survey, Home promenade, End ascent, PgDn relic and PgUp cargo");
+    logger::info("[route] SUCCESS demo: F3, E, J, Esc, RMB, both digit rows, retry, F, W, both deliveries, F4 survey, Home promenade, End ascent, PgDn relic and PgUp cargo, six entrances");
     return 0;
 }
 
