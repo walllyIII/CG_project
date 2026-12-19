@@ -56,6 +56,9 @@ New-Item -ItemType Directory -Path $maps -Force | Out-Null
 Copy-Item -LiteralPath $images -Destination $maps
 Copy-Item -LiteralPath (Join-Path $assets 'maps.json') -Destination $maps
 Copy-Item -LiteralPath (Join-Path $repo 'titanic\FREE_BOW.md') -Destination $stage
+$docs = Join-Path $stage 'docs'
+New-Item -ItemType Directory -Path $docs | Out-Null
+Copy-Item -LiteralPath (Join-Path $repo 'titanic\docs\relic') -Destination $docs -Recurse
 $licenses = Join-Path $stage 'licenses'
 New-Item -ItemType Directory -Path $licenses | Out-Null
 $third = Join-Path $repo 'titanic\third_party'
@@ -163,7 +166,8 @@ WRECKLIGHT - TITANIC WRECK EXPLORATION
                   J checks the tape at the dials. Type 3 digits and press Enter.
                   Take the pendant and swim to within 6 m of ARGONAUT.
                   I requests or cancels a refit in the normal suit. L switches the work lights.
-  自由相机下用 Y / U / F10 开关船艏、舱内和断口巡航。Home 从右舷进 B-64，End 从海床升到甲板。P 暂停，WASD 接管。
+  自由相机下用 Y / U / F10 开关船艏、舱内和断口巡航。Home 从右舷进 B-64，End 从海床升到甲板。
+  Page Down 从撕裂的窗列连续飞至钥匙。P 暂停，WASD 接管。按 F1 可关闭近景自动收臂与调光。
   自由相机下用 Q / E 下潜和上浮，0 / I / J 切换船艏、舱口和舱内机位。M 对照材质，K 切换测量激光。贴图来源见 assets\salvage\maps.json。
   L / G / B       工作灯 / Argus 顶灯 / 灯臂收放（看后向散射）
   V / N / H       体积散射 / 海雪 / 阴影 开关
@@ -177,6 +181,7 @@ WRECKLIGHT - TITANIC WRECK EXPLORATION
 
 命令行 / COMMAND LINE
   titanic.exe --windowed --width 1600 --height 900 --scale 0.7 --vsync 1
+  titanic.exe --windowed --width 1920 --height 1080 --view 28 --balanced
   titanic.exe --help
 
 出问题了 / IF IT FAILS
