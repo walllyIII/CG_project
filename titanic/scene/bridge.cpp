@@ -1,5 +1,6 @@
 #include "scene/bridge.hpp"
 #include "scene/well_layout.hpp"
+#include "scene/oxide.hpp"
 #include "scene/wreck_detail.hpp"
 #include <algorithm>
 #include <cmath>
@@ -104,6 +105,39 @@ void cantilever(MeshData& m,float half,int tier,const std::vector<float>& xs) {
     }
 }
 
+// Modelling in strips leaves a genuinely torn lower edge even at
+// grazing angles. The top row stays nailed to the old window header.
+void tornSkirt(MeshData& m,vec3 left,vec3 right,int variant) {
+    geo::Rng rng(1161u+variant*23u);
+    const float length[]={1.42f,.67f,.42f,1.01f};
+    int steps=variant==2?6:11;
+    vec3 last{},lastFold{},lastHem{};
+    for(int j=0;j<=steps;++j) {
+        float u=j/float(steps);
+        const auto start=glm::mix(left,right,u);
+        float down=length[variant]*((variant%2==0?u:1.f-u)*.76f+.24f);
+        if(variant==0)down+=.31f*dent(u,.76f,.13f);
+        if(variant==1)down+=.45f*dent(u,.21f,.19f);
+        if(variant==2)down+=.11f*dent(u,.61f,.27f);
+        float flake=std::max(.09f,down+rng.signedUnit()*.182f);
+        const float bowing=std::sin(u*6.283f+variant*1.2f);
+        const auto crease=start+vec3(.082f*bowing,-down*.55f,-.138f+bowing*.11f);
+        const auto hem=start+vec3((variant%2?-.24f:.16f)*down,-flake,
+                                  -.32f*down-.19f*bowing-.083f*rng.signedUnit());
+        if(j) {
+            m.kind=surface_kind::kAnchor;
+            skin(m,last,start,crease,lastFold,bow,.39f);
+            if((j+variant)%6!=3) {
+                m.kind=surface_kind::kSteel;
+                skin(m,lastFold,crease,hem,lastHem,bow,.67f);
+                if(j%3==0)whiskers(m,rng,hem,rng.range(.14f,.52f),2,.018f);
+            }
+            if(j==1 || j==steps)bar(m,start,crease,.053f,.042f,.58f);
+        }
+        last=start;lastFold=crease;lastHem=hem;
+    }
+}
+
 void webbing(MeshData& m,int tier,float bottom,float top) {
     geo::Rng rng(1173u+tier);
     constexpr int bays=10;
@@ -161,15 +195,12 @@ void webbing(MeshData& m,int tier,float bottom,float top) {
                 bar(m,z,glm::mix(lintel(x),lintel(next),.34f),.054f,.054f,.74f);
             }
         }
-        if(j==5 || j==(tier?2:8)) {
-            const vec3 q=roof(x)-up*.099f, v=roof(next)-up*.118f;
-            const vec3 c=q+vec3(.25f,-.87f,.049f);
-            const vec3 d=v+vec3(.072f,-.53f,-.29f);
-            const vec3 tongue=glm::mix(c,d,.52f)+vec3(.09f,-.72f,-.26f);
-            m.kind=surface_kind::kPromenade;
-            skin(m,q,v,d,c,bow,.58f);
-            skin(m,c,glm::mix(c,d,.77f),tongue,tongue+vec3(-.28f,.16f,-.2f),bow,.72f);
-            whiskers(m,rng,tongue,.4f,2,.031f);
+        const int pendant=tier?3:6;
+        if(j==pendant || j==(tier?8:1)) {
+            const vec3 q=roof(x)-up*.073f,v=roof(next)-up*.072f;
+            const float t=tier?.29f:.07f;
+            tornSkirt(m,glm::mix(q,v,t),glm::mix(q,v,j==pendant?.91f:.59f),
+                      tier*2+(j==pendant?0:1));
         }
     }
 }
@@ -275,6 +306,83 @@ void lowerWorks(MeshData& m, float cHalf) {
 }
 
 } // namespace
+
+// These small exterior pieces are batched with the deck fittings. Sample
+// the same folded strips as forward() so washers and clips follow the
+// actual plate, including the hard crease at the top of each bend.
+void faceFittings(MeshData& m) {
+    const float save=m.kind;
+    const float half=aDeckHalf(kSuperstructureS0);
+    geo::Rng rng(87441u);
+    auto row=[&](int j,int level) {
+        float x=glm::mix(-half,half,j/26.f);
+        vec3 root=edge(x,2,half);
+        vec3 sky=crown(x,half);
+        if(!level)return root;
+        return level==1?glm::mix(root,sky,.38f)+bow*.23f:sky;
+    };
+    for(int j=0;j<26;++j) {
+        auto lo=row(j,0),hi=row(j+1,0),fold=row(j,1),next=row(j+1,1);
+        auto heel=lo-up*(.21f+.045f*std::cos(lo.x*2.f+2.f));
+        auto toe=hi-up*(.21f+.045f*std::cos(hi.x*2.f+2.f));
+        // Torn wire conduit. Missing/peeled straps expose the wall
+        // behind it. The edge angles double as the outer plate lap.
+        if((j>1 && j<11) || (j>12 && j<23)) {
+            m.kind=surface_kind::kShackle;
+            vec3 a=fold+bow*.058f, b=next+bow*.058f;
+            if(j==10 || j==22) b+=bow*.243f-up*.362f;
+            if(j==13) a+=bow*.113f-up*.63f;
+            bar(m,a,b,.078f,.060f,.65f);
+            if(j%3)bar(m,fold+up*.126f,fold-up*.095f+bow*.096f,.039f,.097f,.65f);
+        }
+        if(j%3==1 || j==23) {
+            m.kind=surface_kind::kAnchor;
+            bar(m,lo,fold,.054f,.118f,.57f);
+            bar(m,fold,row(j,2),.054f,.118f,.57f);
+            for(int k=0;k<5;++k) {
+                const auto pos=k<2 ? glm::mix(lo,fold,.21f+.41f*k):
+                               glm::mix(fold,row(j,2),.18f+.323f*(k-2));
+                geo::cylinder(m,pos+bow*.021f,pos+bow*.066f,.038f,.028f,6,.61f,false);
+            }
+        }
+        // Grow irregular, porous collars and pendants over the plate
+        // edge. Leave bare steel between long colonies under damaged laps.
+        if(j%4!=0 || j==12) {
+            const float fall=(j==4 || j==10 || j==12 || j==21)?1.25f:.61f;
+            oxide::margin(&m,rng,heel,toe,bow,.16f,fall,j%3==0);
+            if(j==10 || j==21 || j==7 || j==16)
+                oxide::margin(&m,rng,lo,hi,bow,.13f,.87f);
+        }
+        if(j%3==1 || j==23) {
+            oxide::seam(&m,rng,lo+bow*.06f,fold+bow*.06f,bow,.073f);
+            if(j>11)oxide::margin(&m,rng,fold,next,bow,.077f,.56f);
+        }
+    }
+    // Short lengths of the rolled rail remain on the parapet. A
+    // leaning stanchion has drawn its neighbour towards the gap.
+    for(int run:{1,15,21}) {
+        std::vector<vec3> top,mid;
+        for(int j=0;j<=(run==1?4:3);++j) {
+            vec3 root=row(run+j,2);
+            float height=(run==15?.52f:.88f);
+            float loss=run==21 ? (1.f-j/3.f) : j/(run==1?4.f:3.f);
+            float pitch=loss*loss;
+            auto tip=root+vec3(.39f*pitch,height*(1.f-.86f*pitch),-.072f-.60f*pitch);
+            auto knee=glm::mix(root,tip,.47f)-bow*(pitch*.104f);
+            m.kind=surface_kind::kShackle;
+            if(j!=2 || run!=1) {
+                geo::tube(m,{root,knee,tip},.036f,6,.64f,false);
+                geo::cylinder(m,root,glm::mix(root,knee,.39f),.069f,.056f,6,.68f);
+            }
+            top.push_back(tip);
+            mid.push_back(knee);
+        }
+        m.kind=surface_kind::kRail;
+        geo::tube(m,top,.036f,6,.61f,true);
+        if(run!=15)geo::tube(m,mid,.023f,5,.46f,true);
+    }
+    m.kind=save;
+}
 
 void forward(MeshData& m,float cHalf,float bHalf,float aHalf) {
     const float save=m.kind;

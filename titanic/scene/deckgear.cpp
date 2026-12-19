@@ -1,4 +1,5 @@
 #include "scene/deckgear.hpp"
+#include "scene/bridge.hpp"
 #include "scene/geo.hpp"
 #include "scene/wreck_detail.hpp"
 #include "scene/well_layout.hpp"
@@ -953,6 +954,7 @@ MeshData build() {
     // --- the foremast ---------------------------------------------------------------
     addForemast(m);
     gearSilt(m);
+    bridge::faceFittings(m);
 
     // --- bulwark freeing ports -------------------------------------------------------
     for (float s = 36.5f; s < 60.0f; s += 3.0f) {
