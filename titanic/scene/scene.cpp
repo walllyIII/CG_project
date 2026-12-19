@@ -114,7 +114,7 @@ void Scene::build() {
     const auto arm=ads_gear::manipulator();
     for(size_t i=0;i<arm.size();++i)m_joints[i].upload(arm[i].vertices,arm[i].indices);
 
-    // W3 interiors: each room is a closed mesh with one portal quad. Portal culling is
+    // Interior meshes may have more than one entrance. Portal culling is
     // done by the renderer; the rooms are registered here in roomId order.
     m_roomMeshes.clear();
     m_rooms.clear();
@@ -130,8 +130,7 @@ void Scene::build() {
         m_roomMeshes.push_back(std::move(mesh));
         room.mesh = {};
         m_rooms.emplace_back(std::move(room));
-        collision::addCarvedRoom(m_rooms.back().boundsMin, m_rooms.back().boundsMax,
-                                 m_rooms.back().portal);
+        collision::addCarvedRoom(m_rooms.back());
         logger::info("room '%s' (%d): %zu tris (carved for collision)", m_rooms.back().name,
                      m_rooms.back().roomId, count);
     };

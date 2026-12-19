@@ -43,7 +43,7 @@ void rusticle(MeshData& m, geo::Rng& rng, vec3 root, float length, float radius)
     const float age=rng.next();
     geo::tube(m,{root,root+lean*.55f-up*length*.19f,
                 root+lean-up*length*.54f,root+lean*.68f-up*length},
-              {radius,radius*rng.range(.70f,1.24f),radius*.55f,.0026f},5,age,false,false,true);
+              {radius,radius*rng.range(.70f,1.24f),radius*.55f,.0026f},length<.47f?4:5,age,false,false,true);
     m.kind=previous;
 }
 

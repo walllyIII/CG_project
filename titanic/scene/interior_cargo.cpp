@@ -3,6 +3,7 @@
 #include "scene/geo.hpp"
 #include "scene/coachwork.hpp"
 #include "scene/hull.hpp"
+#include "scene/well_layout.hpp"
 #include "engine/log.hpp"
 
 #include <algorithm>
@@ -21,19 +22,12 @@ constexpr float kS0 = 40.0f;
 constexpr float kS1 = 60.0f;
 constexpr float kFloorY = -2.20f;
 constexpr float kXWall = 5.50f;
-constexpr float kHatchS = 48.9f;
-constexpr float kHoleX = 2.695f;
-constexpr float kHoleS0 = kHatchS - 2.095f;
-constexpr float kHoleS1 = kHatchS + 2.095f;
+constexpr float kHatchS = well::cargo[0].center;
+constexpr float kHoleS1 = well::cargo[0].lintel();
 constexpr float kDeg = 0.01745329252f;
 constexpr float kSiltTop = kFloorY + 0.11f;
 
-float wellDeckSurface(float s, float x) {
-    const float half = std::max(0.05f, halfWidthAt(s, wellFloor(s)) - 0.16f);
-    const float u = std::min(1.0f, std::abs(x) / half);
-    return wellFloor(s) + 0.18f * (1.0f - u * u);
-}
-float ceilY(float s, float x) { return wellDeckSurface(s, x) - 0.10f; }
+float ceilY(float s,float x) {return well::deck(s,x)-.10f;}
 float wallTopY(float s) { return ceilY(s, kXWall); }
 float wallHalf(float s, float y) {
     return std::max(2.35f, std::min(kXWall, halfWidthAt(s, y) - 0.20f));
@@ -385,12 +379,14 @@ void buildCeiling(MeshData& m) {
     std::vector<float> ss, xs;
     const int nS = 22, nX = 14;
     for (int j = 0; j <= nS; ++j) ss.push_back(kS0 + (kS1 - kS0) * (float)j / (float)nS);
-    ss.push_back(kHoleS0);
-    ss.push_back(kHoleS1);
+    for(auto opening:well::cargo) {
+        ss.push_back(opening.sill());
+        ss.push_back(opening.lintel());
+        xs.push_back(-opening.inner());
+        xs.push_back(opening.inner());
+    }
     std::sort(ss.begin(), ss.end());
     for (int i = 0; i <= nX; ++i) xs.push_back(-kXWall + 2.0f * kXWall * (float)i / (float)nX);
-    xs.push_back(-kHoleX);
-    xs.push_back(kHoleX);
     std::sort(xs.begin(), xs.end());
     ss.erase(std::unique(ss.begin(), ss.end(), [](float a, float b) { return std::abs(a - b) < 1e-4f; }), ss.end());
     xs.erase(std::unique(xs.begin(), xs.end(), [](float a, float b) { return std::abs(a - b) < 1e-4f; }), xs.end());
@@ -411,8 +407,11 @@ void buildCeiling(MeshData& m) {
         for (int i = 0; i < nu; ++i) {
             const float x0 = xs[(size_t)i], x1 = xs[(size_t)i + 1];
             const float s0 = ss[(size_t)j], s1 = ss[(size_t)j + 1];
-            if (s0 >= kHoleS0 - 1e-4f && s1 <= kHoleS1 + 1e-4f && x0 >= -kHoleX - 1e-4f && x1 <= kHoleX + 1e-4f)
-                ceil.keep[(size_t)j * nu + i] = 0;
+            for(auto h:well::cargo) {
+                if(s0>=h.sill()-1.e-4f && s1<=h.lintel()+1.e-4f &&
+                   x0>=-h.inner()-1.e-4f && x1<=h.inner()+1.e-4f)
+                    ceil.keep[(size_t)j*nu+i]=0;
+            }
         }
     emitSheet(m, ceil);
 }
@@ -482,13 +481,12 @@ void buildStiffeners(MeshData& m) {
             }
             addTBar(m, path, inward, 0.32f, 0.11f, rustWear(path[7], 0.36f));
         };
-        const bool acrossHatch = s > kHoleS0 + 0.05f && s < kHoleS1 - 0.05f;
-        if (acrossHatch) {
-            beamRun(-kXWall + 0.1f, -kHoleX - 0.05f);
-            beamRun(kHoleX + 0.05f, kXWall - 0.1f);
-        } else {
-            beamRun(-kXWall + 0.1f, kXWall - 0.1f);
-        }
+        float cut=0.f;
+        for(auto h:well::cargo)if(s>h.sill() && s<h.lintel())cut=h.halfX;
+        if(cut>0.f) {
+            beamRun(-kXWall+.1f,-cut);
+            beamRun(cut,kXWall-.1f);
+        } else beamRun(-kXWall+.1f,kXWall-.1f);
     }
     auto girder = [&](const glm::vec3& a, const glm::vec3& b) {
         std::vector<glm::vec3> path, inward;
@@ -500,11 +498,13 @@ void buildStiffeners(MeshData& m) {
         }
         addTBar(m, path, inward, 0.55f, 0.10f, 0.42f);
     };
-    const float z0 = kZ0w + kHoleS0, z1 = kZ0w + kHoleS1;
-    girder(glm::vec3(-kHoleX, 0.0f, z0), glm::vec3(kHoleX, 0.0f, z0));
-    girder(glm::vec3(-kHoleX, 0.0f, z1), glm::vec3(kHoleX, 0.0f, z1));
-    girder(glm::vec3(-kHoleX, 0.0f, z0), glm::vec3(-kHoleX, 0.0f, z1));
-    girder(glm::vec3(kHoleX, 0.0f, z0), glm::vec3(kHoleX, 0.0f, z1));
+    for(auto h:well::cargo) {
+        const float z0=kZ0w+h.sill(),z1=kZ0w+h.lintel(),x=h.inner();
+        girder({-x,0,z0},{x,0,z0});
+        girder({-x,0,z1},{x,0,z1});
+        girder({-x,0,z0},{-x,0,z1});
+        girder({x,0,z0},{x,0,z1});
+    }
 
     for (int end = 0; end < 2; ++end) {
         const float s = end == 0 ? kS0 + 0.08f : kS1 - 0.08f;
@@ -1062,13 +1062,18 @@ Room build() {
     room.name = "forward cargo hold";
     room.roomId = 1;
     const float py = ceilY(kHatchS, 0.0f) + 0.005f;
-    const float z0 = kZ0w + kHoleS0, z1 = kZ0w + kHoleS1;
-    room.portal[0] = glm::vec4(-kHoleX, py, z0, 1.0f);
-    room.portal[1] = glm::vec4(kHoleX, py, z0, 1.0f);
-    room.portal[2] = glm::vec4(kHoleX, py, z1, 1.0f);
-    room.portal[3] = glm::vec4(-kHoleX, py, z1, 1.0f);
+    auto mouth=[](const well::Opening& h,glm::vec4* portal){
+        const float z0=kZ0w+h.sill(),z1=kZ0w+h.lintel();
+        const float y=ceilY(h.center,0.f)+.005f;
+        portal[0]={-h.inner(),y,z0,1};
+        portal[1]={ h.inner(),y,z0,1};
+        portal[2]={ h.inner(),y,z1,1};
+        portal[3]={-h.inner(),y,z1,1};
+    };
+    mouth(well::cargo[0],room.portal);
+    mouth(well::cargo[1],room.otherPortals.emplace_back().data());
     room.boundsMin = glm::vec3(-kXWall - 0.25f, kSiltTop - 0.20f, kZ0w + kS0 - 0.15f);
-    room.boundsMax = glm::vec3(kXWall + 0.25f, ceilY(kHatchS, 0.0f) + 0.20f, kZ0w + kS1 + 0.15f);
+    room.boundsMax = glm::vec3(kXWall + 0.25f, ceilY(kS1, 0.0f) + 0.20f, kZ0w + kS1 + 0.15f);
 
     logger::info("interior_cargo: %zu verts, %zu tris; portal y=%.3f; safe world (%.2f, %.2f, %.2f)",
                  room.mesh.vertices.size(), room.mesh.triangles(), py, manifest::safeOrigin.x, manifest::safeOrigin.y, manifest::safeOrigin.z);

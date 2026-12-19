@@ -1,5 +1,6 @@
 #include "scene/hull.hpp"
 #include "scene/geo.hpp"
+#include "scene/well_layout.hpp"
 #include "scene/bow_openings.hpp"
 #include "engine/log.hpp"
 
@@ -217,15 +218,21 @@ Grid topCapGrid(const std::vector<float>& cols, float (*topAt)(float), float cro
 }
 
 bool insideWellHatch(const Grid& g, int i, int j) {
-    // Quad centre in ship coordinates (the coaming walls hide the slightly ragged edge).
-    const glm::vec3 c = (g.P(i, j) + g.P(i + 1, j) + g.P(i, j + 1) + g.P(i + 1, j + 1)) * 0.25f;
-    const float s = c.z - kZ0;
-    const float ax = std::abs(c.x);
-    // No.2: s 46.75..51.05, |x| < 2.75;  No.3: s 53.25..57.15, |x| < 2.65
-    return (s > 46.75f && s < 51.05f && ax < 2.75f) || (s > 53.25f && s < 57.15f && ax < 2.65f);
+    // The floor grid has columns and rows exactly on both coamings.
+    const auto c=(g.P(i,j)+g.P(i+1,j+1))*.5f;
+    const float s=c.z-kZ0;
+    for(auto h:well::cargo)
+        if(s>h.first() && s<h.last() && std::abs(c.x)<h.halfX)return true;
+    return false;
 }
 
-Grid wellFloorGrid(const std::vector<float>& cols) {
+Grid wellFloorGrid(std::vector<float> cols) {
+    for(auto h:well::cargo) {
+        cols.push_back(h.first());
+        cols.push_back(h.last());
+    }
+    std::sort(cols.begin(),cols.end());
+    cols.erase(std::unique(cols.begin(),cols.end(),[](float a,float b){return std::abs(a-b)<.0001f;}),cols.end());
     const int rows = 15;
     Grid g;
     g.init(rows, (int)cols.size());
@@ -234,9 +241,14 @@ Grid wellFloorGrid(const std::vector<float>& cols) {
         const float fy = wellFloor(s);
         const float xe = std::max(0.02f, halfWidthAt(s, fy) - 0.16f);
         for (int i = 0; i < rows; ++i) {
-            const float u = -1.0f + 2.0f * (float)i / (float)(rows - 1);
-            g.P(i, j) = glm::vec3(u * xe, fy + 0.18f * (1.0f - u * u), kZ0 + s);
-            g.UV(i, j) = glm::vec2(kZ0 + s, u * xe);
+            const float half=glm::mix(well::cargo[0].halfX,well::cargo[1].halfX,
+                                      smoothstep(well::cargo[0].last(),well::cargo[1].first(),s));
+            const int di=i-rows/2,k=std::abs(di);
+            const float ax=k<=2?half*k*.5f:glm::mix(half,xe,(k-2)*.2f);
+            const float x=di<0?-ax:ax;
+            const float u=x/xe;
+            g.P(i,j)={x,well::deck(s,x),kZ0+s};
+            g.UV(i,j)={kZ0+s,x};
             g.W(i, j) = clamp01(baseWear(s, fy) + 0.25f * smoothstep(0.70f, 1.0f, std::abs(u)));
         }
     }

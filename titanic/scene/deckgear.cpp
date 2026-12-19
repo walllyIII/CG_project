@@ -1,5 +1,7 @@
 #include "scene/deckgear.hpp"
 #include "scene/geo.hpp"
+#include "scene/wreck_detail.hpp"
+#include "scene/well_layout.hpp"
 #include "scene/hull.hpp"
 #include "engine/log.hpp"
 
@@ -26,12 +28,7 @@ using namespace hull::shape;
 // ---------------------------------------------------------------------------
 // deck helpers
 // ---------------------------------------------------------------------------
-float wellCamber(float s, float x) {
-    const float half = std::max(0.05f, halfWidthAt(s, wellFloor(s)) - 0.16f);
-    const float u = clamp01(std::abs(x) / half);
-    return 0.18f * (1.0f - u * u);
-}
-float wellDeckY(float s, float x) { return wellFloor(s) + wellCamber(s, x); }
+float wellDeckY(float s, float x) { return well::deck(s,x); }
 glm::vec3 onWell(float s, float x, float lift = 0.0f) {
     return glm::vec3(x, wellDeckY(s, x) + lift, kZ0 + s);
 }
@@ -58,19 +55,6 @@ geo::Frame flatFrame(const glm::vec3& origin) {
     f.z = glm::vec3(0.0f, 1.0f, 0.0f);
     return f;
 }
-// Plate lying in a plane with yaw and tilt from horizontal.
-geo::Frame plateFrame(const glm::vec3& centre, float yawDeg, float tiltDeg) {
-    const float yaw = yawDeg * kDegToRad;
-    const float tilt = tiltDeg * kDegToRad;
-    geo::Frame f;
-    f.o = centre;
-    f.x = glm::vec3(std::cos(yaw), 0.0f, -std::sin(yaw));
-    const glm::vec3 aft(std::sin(yaw), 0.0f, std::cos(yaw));
-    f.y = glm::normalize(glm::vec3(0.0f, std::cos(tilt), 0.0f) + aft * std::sin(tilt));
-    f.z = glm::cross(f.x, f.y);
-    return f;
-}
-
 void discFacing(MeshData& m, const glm::vec3& centre, const glm::vec3& normal, float radius, int sides, float wear) {
     const glm::vec3 hint = std::abs(normal.y) < 0.9f ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(1.0f, 0.0f, 0.0f);
     const glm::vec3 u = glm::normalize(glm::cross(hint, normal));
@@ -99,7 +83,7 @@ void addWire(MeshData& m, const glm::vec3& a, const glm::vec3& b, float sag, flo
         const float t = (float)i / (float)n;
         glm::vec3 p = glm::mix(a, b, t);
         p.y -= sag * 4.0f * t * (1.0f - t);
-        p += sway * (std::sin(t * 5.1f + phase) * 0.035f);
+        p += sway * (std::sin(t * 5.1f + phase) * .14f * t * (1.f-t));
         path.push_back(p);
     }
     geo::tube(m, path, std::vector<float>(path.size(), radius), sides, wear, false, false);
@@ -112,33 +96,6 @@ void addCoil(MeshData& m, const glm::vec3& centre, float scale, float wear, uint
         const float r = (0.55f - 0.16f * (float)k) * scale;
         geo::Frame f = flatFrame(centre + glm::vec3(rng.range(-0.05f, 0.05f), 0.035f * (float)k, rng.range(-0.05f, 0.05f)));
         geo::ring(m, f, r, r * (0.82f + 0.1f * rng.next()), 0.022f, 14, 4, wear);
-    }
-}
-
-// Two rails with rungs, from foot to top (works leaning or lying flat).
-void addLadder(MeshData& m, const glm::vec3& foot, const glm::vec3& top, float width, int rungCount, float wear) {
-    const glm::vec3 axis = top - foot;
-    const float len = glm::length(axis);
-    if (len < 0.2f) return;
-    const glm::vec3 along = axis / len;
-    glm::vec3 side = glm::cross(glm::vec3(0.0f, 1.0f, 0.0f), along);
-    side = glm::length(side) > 1e-3f ? glm::normalize(side) : glm::vec3(1.0f, 0.0f, 0.0f);
-    for (int s = -1; s <= 1; s += 2) {
-        const glm::vec3 a = foot + side * (0.5f * width * (float)s);
-        const glm::vec3 b = top + side * (0.5f * width * (float)s);
-        std::vector<glm::vec3> path;
-        for (int i = 0; i <= 4; ++i) {
-            const float t = (float)i / 4.0f;
-            glm::vec3 p = glm::mix(a, b, t);
-            p += side * (0.05f * std::sin(t * 3.1f));       // the rails are a little out of true
-            path.push_back(p);
-        }
-        geo::tube(m, path, 0.032f, 5, wear, true);
-    }
-    for (int i = 1; i <= rungCount; ++i) {
-        const float t = (float)i / (float)(rungCount + 1);
-        const glm::vec3 c = foot + axis * t;
-        geo::tube(m, {c - side * (0.5f * width), c + side * (0.5f * width)}, 0.021f, 5, wear, true);
     }
 }
 
@@ -167,101 +124,78 @@ void addJaggedEnd(MeshData& m, const glm::vec3& centre, const glm::vec3& axis, c
 // ---------------------------------------------------------------------------
 void addCoamingSide(MeshData& m, const glm::vec3& a, const glm::vec3& b, const glm::vec3& out, float height,
                     int segments, float warpMid, float leanMid, int skipSegment, bool ribs, float wear) {
-    const float th = 0.055f;
-    std::vector<glm::vec3> bot((size_t)segments + 1), top((size_t)segments + 1), botIn((size_t)segments + 1),
-        topIn((size_t)segments + 1);
-    for (int i = 0; i <= segments; ++i) {
-        const float t = (float)i / (float)segments;
-        glm::vec3 p = glm::mix(a, b, t);
-        const float s = p.z - kZ0;
-        const float deck = wellDeckY(s, p.x);
-        const float bump = std::sin(kPi * t);
-        bot[(size_t)i] = glm::vec3(p.x, deck - 0.10f, p.z);
-        top[(size_t)i] = glm::vec3(p.x, deck + height + warpMid * bump, p.z) + out * (leanMid * bump);
-        botIn[(size_t)i] = bot[(size_t)i] - out * th;
-        topIn[(size_t)i] = top[(size_t)i] - out * th;
+    using glm::vec3;
+    using namespace wreck_detail;
+    const vec3 up(0,1,0);
+    const float station=a.z-kZ0;
+    const bool contact=std::abs(out.z)>.9f && station<56.f;
+    // Retain original tear indices on the aft edge. On the loaded lips
+    // include the bearing and both sides of the fold explicitly.
+    std::vector<float> knots;
+    for(int i=0;i<=segments;++i)knots.push_back(float(i)/segments);
+    if(contact) {
+        const float center=well::mastX(station);
+        for(float dx:{-.78f,-.52f,-.34f,-.19f,0.f,.23f,.42f,.65f,.88f}) {
+            float t=(center+dx-a.x)/(b.x-a.x);
+            if(t>.001f && t<.999f)knots.push_back(t);
+        }
+        std::sort(knots.begin(),knots.end());
     }
-    const glm::vec3 up(0.0f, 1.0f, 0.0f);
-    const glm::vec3 topNormal = glm::normalize(up * 2.0f + out * 0.25f);
-    for (int i = 0; i < segments; ++i) {
-        if (i == skipSegment) continue;
-        const size_t i0 = (size_t)i, i1 = (size_t)i + 1;
-        const glm::vec2 uvA(0.0f, (float)i), uvB(1.0f, (float)i), uvC(1.0f, (float)i + 1.0f), uvD(0.0f, (float)i + 1.0f);
-        // outer face
-        geo::quadFacing(m, geo::vertex(bot[i0], out, uvA, wear), geo::vertex(bot[i1], out, uvB, wear),
-                        geo::vertex(top[i1], out, uvC, wear), geo::vertex(top[i0], out, uvD, wear), out);
-        // inner face
-        geo::quadFacing(m, geo::vertex(botIn[i0], -out, uvA, wear), geo::vertex(botIn[i1], -out, uvB, wear),
-                        geo::vertex(topIn[i1], -out, uvC, wear), geo::vertex(topIn[i0], -out, uvD, wear), -out);
-        // top flange
-        geo::quadFacing(m, geo::vertex(top[i0], topNormal, uvA, wear), geo::vertex(top[i1], topNormal, uvB, wear),
-                        geo::vertex(topIn[i1], topNormal, uvC, wear), geo::vertex(topIn[i0], topNormal, uvD, wear),
-                        topNormal);
+    auto bottom=[&](float t) {
+        vec3 p=glm::mix(a,b,t);
+        p.y=wellDeckY(p.z-kZ0,p.x)-.049f;
+        return p;
+    };
+    auto ridge=[&](float t) {
+        const vec3 p=bottom(t);
+        const float bump=std::sin(kPi*t);
+        const float dent=contact?well::notch(station,p.x):0.f;
+        float skew=leanMid*bump+(contact?.116f*dent*std::sin(6.1f*(p.x-well::mastX(station))):0.f);
+        float rise=height+warpMid*bump*(1.f-dent)-well::crush(station)*dent;
+        return p+up*(rise+.049f)+out*skew;
+    };
+    const vec3 inward=-out*.057f;
+    const float saved=m.kind;
+    for(size_t j=1;j<knots.size();++j) {
+        const int i=int(j)-1;
+        if(i==skipSegment)continue;
+        vec3 l=bottom(knots[j-1]),r=bottom(knots[j]),e=ridge(knots[j-1]),f=ridge(knots[j]);
+        m.kind=surface_kind::kSteel;
+        skin(m,l,r,f,e,out,wear);
+        m.kind=surface_kind::kShackle;
+        skin(m,l+inward,r+inward,f+inward,e+inward,-out,wear);
+        // L-section return bent with the web, including the split tips.
+        m.kind=surface_kind::kAnchor;
+        skin(m,e+inward,f+inward,f-inward,e-inward,up,wear+.1f);
+        skin(m,e-inward,f-inward,f-inward-up*.046f,e-inward-up*.046f,out,wear);
+        if(i==skipSegment-1)skin(m,r,r+inward,f+inward,f,r-l,wear);
+        if(skipSegment>=0 && i==skipSegment+1)skin(m,l,l+inward,e+inward,e,l-r,wear);
     }
-    // vertical stiffener ribs on the outside of the long sides
-    if (ribs) {
-        for (int r = 1; r <= 3; ++r) {
-            const float t = (float)r / 4.0f;
-            glm::vec3 p = glm::mix(a, b, t);
-            const float s = p.z - kZ0;
-            const float deck = wellDeckY(s, p.x);
-            geo::Frame f;
-            f.o = glm::vec3(p.x, deck - 0.10f, p.z);
-            f.x = glm::normalize(glm::cross(out, up));
-            f.y = up;
-            f.z = glm::cross(f.x, f.y);
-            geo::box(m, f, glm::vec3(0.0f, (height + 0.10f) * 0.5f, -0.05f),
-                     glm::vec3(0.045f, (height + 0.10f) * 0.5f, 0.045f), wear);
+    if(ribs) {
+        for(int j=1;j<=3;++j) {
+            const float t=j*.25f;
+            if(int(t*segments)==skipSegment)continue;
+            vec3 root=bottom(t)+out*.061f,tip=ridge(t)+out*.038f;
+            m.kind=surface_kind::kShackle;
+            bar(m,root,tip,.077f,.086f,wear,out);
+            const vec3 bolt=glm::mix(root,tip,.77f)+out*.029f;
+            geo::cylinder(m,bolt,bolt+out*.048f,.043f,.033f,6,wear+.15f);
+            if(j==2 || contact) {
+                vec3 k=root+out*.23f;
+                const vec3 gusset=glm::normalize(b-a)*.042f;
+                vec3 shoulder=glm::mix(root,tip,.68f);
+                for(float sign:{-1.f,1.f}) {
+                    auto shift=gusset*sign;
+                    skin(m,root+shift,k+shift,k+shift+up*.074f,shoulder+shift,shift,wear);
+                }
+                skin(m,k+gusset+up*.074f,k-gusset+up*.074f,shoulder-gusset,shoulder+gusset,out,wear);
+            }
         }
     }
+    m.kind=saved;
 }
 
-// Real hole under the coaming: hull.cpp cuts the well-deck plating inside the coaming
-// footprint, so the shaft drops a full 1.45 m into the dark hold.
-void addHatchTrunk(MeshData& m, float sC, float halfX, float halfS, float height, bool withLadder, float wear) {
-    const float th = 0.055f;
-    const float ix = std::max(0.2f, halfX - th), is = std::max(0.2f, halfS - th);
-    const float z0 = kZ0 + sC - is, z1 = kZ0 + sC + is;
-    const float xL = -ix, xR = ix;
-    const float yDeck = wellDeckY(sC, 0.0f);
-    const float yBot = yDeck - 1.45f;
-    const float yMid = yDeck + height - 0.32f;      // coaming plate ends, the hold starts
-
-    auto wall = [&](const glm::vec3& a, const glm::vec3& b, const glm::vec3& inward) {
-        const float yTopA = wellDeckY(a.z - kZ0, a.x) + height;
-        const float yTopB = wellDeckY(b.z - kZ0, b.x) + height;
-        m.kind = surface_kind::kSteel;
-        geo::quadFacing(m, geo::vertex(glm::vec3(a.x, yMid, a.z), inward, glm::vec2(0.0f), wear),
-                        geo::vertex(glm::vec3(b.x, yMid, b.z), inward, glm::vec2(1.0f, 0.0f), wear),
-                        geo::vertex(glm::vec3(b.x, yTopB, b.z), inward, glm::vec2(1.0f, 1.0f), wear),
-                        geo::vertex(glm::vec3(a.x, yTopA, a.z), inward, glm::vec2(0.0f, 1.0f), wear), inward);
-        m.kind = surface_kind::kVoid;
-        geo::quadFacing(m, geo::vertex(glm::vec3(a.x, yBot, a.z), inward, glm::vec2(0.0f), 0.2f),
-                        geo::vertex(glm::vec3(b.x, yBot, b.z), inward, glm::vec2(1.0f, 0.0f), 0.2f),
-                        geo::vertex(glm::vec3(b.x, yMid, b.z), inward, glm::vec2(1.0f, 1.0f), 0.2f),
-                        geo::vertex(glm::vec3(a.x, yMid, a.z), inward, glm::vec2(0.0f, 1.0f), 0.2f), inward);
-    };
-    wall(glm::vec3(xL, 0.0f, z0), glm::vec3(xR, 0.0f, z0), glm::vec3(0.0f, 0.0f, 1.0f));
-    wall(glm::vec3(xR, 0.0f, z1), glm::vec3(xR, 0.0f, z0), glm::vec3(-1.0f, 0.0f, 0.0f));
-    wall(glm::vec3(xR, 0.0f, z1), glm::vec3(xL, 0.0f, z1), glm::vec3(0.0f, 0.0f, -1.0f));
-    wall(glm::vec3(xL, 0.0f, z0), glm::vec3(xL, 0.0f, z1), glm::vec3(1.0f, 0.0f, 0.0f));
-
-    // black floor of the hold
-    m.kind = surface_kind::kVoid;
-    const glm::vec3 up(0.0f, 1.0f, 0.0f);
-    geo::quadFacing(m, geo::vertex(glm::vec3(xL, yBot, z0), up, glm::vec2(0.0f), 0.2f),
-                    geo::vertex(glm::vec3(xR, yBot, z0), up, glm::vec2(1.0f, 0.0f), 0.2f),
-                    geo::vertex(glm::vec3(xR, yBot, z1), up, glm::vec2(1.0f, 1.0f), 0.2f),
-                    geo::vertex(glm::vec3(xL, yBot, z1), up, glm::vec2(0.0f, 1.0f), 0.2f), up);
-    m.kind = surface_kind::kSteel;
-    if (withLadder) {
-        addLadder(m, glm::vec3(xR - 0.28f, yBot + 0.05f, kZ0 + sC - 0.9f),
-                  glm::vec3(xR - 0.28f, yDeck + height + 0.35f, kZ0 + sC - 0.9f), 0.42f, 6, wear + 0.1f);
-    }
-}
-
-// The hull cut is a few decimetres wider than the coaming (it drops whole grid quads);
-// a silted landing plate around each coaming covers the ragged edge.
+// A riveted collar rests on the plate just outside the coaming.
 void addHatchFlange(MeshData& m, float sC, float halfX, float halfS, float width, float wear) {
     const float z0 = kZ0 + sC - halfS, z1 = kZ0 + sC + halfS;
     m.kind = surface_kind::kSteel;
@@ -285,6 +219,7 @@ void addHatchFlange(MeshData& m, float sC, float halfX, float halfS, float width
 }
 void addCargoHatch(MeshData& m, float sC, float halfX, float halfS, float height, bool bent, float wear,
                    uint32_t seed) {
+    using glm::vec3;
     const float z0 = kZ0 + sC - halfS, z1 = kZ0 + sC + halfS;
     const glm::vec3 A(-halfX, 0.0f, z0), B(halfX, 0.0f, z0), C(halfX, 0.0f, z1), D(-halfX, 0.0f, z1);
     const glm::vec3 outF(0.0f, 0.0f, -1.0f), outS(1.0f, 0.0f, 0.0f), outA(0.0f, 0.0f, 1.0f), outP(-1.0f, 0.0f, 0.0f);
@@ -298,61 +233,122 @@ void addCargoHatch(MeshData& m, float sC, float halfX, float halfS, float height
         addCoamingSide(m, B, C, outS, height, 6, 0.0f, 0.0f, -1, false, wear);
         addCoamingSide(m, C, D, outA, height, 6, -0.04f, 0.26f, 2, true, wear);
         addCoamingSide(m, D, A, outP, height, 6, -0.20f, -0.16f, -1, true, wear);
-        // torn flap of the aft coaming, peeled outward where a segment let go
-        const float t0 = 2.0f / 6.0f, t1 = 3.0f / 6.0f;
-        glm::vec3 a = glm::mix(C, D, t0), b = glm::mix(C, D, t1);
-        a.y = wellDeckY(a.z - kZ0, a.x) + height - 0.04f;
-        b.y = wellDeckY(b.z - kZ0, b.x) + height - 0.04f;
-        const glm::vec3 n = glm::normalize(glm::vec3(0.0f, 0.55f, 0.84f));
-        const glm::vec3 am = glm::mix(a, b, 0.5f) + outA * 0.32f + glm::vec3(0.0f, 0.20f, 0.0f);
-        geo::quadFacing(m, geo::vertex(a, n, glm::vec2(0.0f), wear), geo::vertex(b, n, glm::vec2(1.0f, 0.0f), wear),
-                        geo::vertex(am + (b - a) * 0.5f + outA * 0.55f + glm::vec3(0.0f, 0.42f, 0.0f), n,
-                                    glm::vec2(0.6f, 1.0f), wear),
-                        geo::vertex(am, n, glm::vec2(0.3f, 0.6f), wear), n);
-        geo::quadFacing(m, geo::vertex(am, n, glm::vec2(0.3f, 0.6f), wear),
-                        geo::vertex(am + (b - a) * 0.5f + outA * 0.55f + glm::vec3(0.0f, 0.42f, 0.0f), n,
-                                    glm::vec2(0.6f, 1.0f), wear),
-                        geo::vertex(b, n, glm::vec2(1.0f, 0.0f), wear),
-                        geo::vertex(a, n, glm::vec2(0.0f), wear), n);
+        // Torn web: keep the rolled fragment attached along the root.
+        // Its edge adjoining segment 1 still follows the inclined ridge.
+        const vec3 a=glm::mix(C,D,2.f/6.f),b=glm::mix(C,D,.5f);
+        const vec3 p=onWell(sC+halfS,a.x),q=onWell(sC+halfS,b.x);
+        const vec3 e=p+vec3(0,height-.0346f,.225f);
+        const vec3 f=q+vec3(.075f,.29f,.46f);
+        const vec3 g=e+vec3(-.16f,.12f,.52f);
+        const vec3 h=f+vec3(-.11f,-.15f,.53f);
+        wreck_detail::skin(m,p,q,f,e,outA,wear);
+        wreck_detail::skin(m,e,f,h,g,{0,1,0},wear);
+        m.kind=surface_kind::kRail;
+        geo::tube(m,{e,g,h},.029f,5,.63f);
+        m.kind=surface_kind::kSteel;
     }
-    addHatchFlange(m, sC, halfX, halfS, 0.62f, wear + 0.05f);
-    // No. 2 hatch (s 48.9) is the entrance to the W3 forward cargo hold: it stays open all
-    // the way down instead of getting the 1.45 m black trunk. No. 3 keeps the trunk.
-    if (sC > 50.0f) addHatchTrunk(m, sC, halfX, halfS, height, !bent, wear);
-
-    // corner posts
-    const glm::vec3 corners[4] = {A, B, C, D};
-    for (const glm::vec3& c : corners) {
-        const float deck = wellDeckY(c.z - kZ0, c.x);
-        geo::Frame f = upright(glm::vec3(c.x, deck - 0.12f, c.z));
-        geo::box(m, f, glm::vec3(0.0f, (height + 0.26f) * 0.5f, 0.0f),
-                 glm::vec3(0.10f, (height + 0.26f) * 0.5f, 0.10f), wear + 0.1f);
+    addHatchFlange(m,sC,halfX,halfS,.48f,wear+.05f);
+    // A short return closes the gap to the ceiling. Both openings drop
+    // into the same room, including when seen from beneath the deck.
+    const vec3 corners[]={A,B,C,D};
+    const float thick=.055f;
+    for(int i=0;i<4;++i) {
+        auto trim=[&](vec3 p) {
+            p.x-=std::copysign(thick,p.x);
+            p.z-=std::copysign(thick,p.z-kZ0-sC);
+            p.y=wellDeckY(p.z-kZ0,p.x);
+            return p;
+        };
+        vec3 p=trim(corners[i]),q=trim(corners[(i+1)%4]);
+        const vec3 up(0,1,0);
+        m.kind=surface_kind::kAnchor;
+        const auto inside=glm::cross(q-p,up);
+        wreck_detail::skin(m,p-up*.124f,q-up*.124f,q+up*.008f,p+up*.008f,inside,.32f);
     }
-    (void)seed;
+    m.kind=surface_kind::kSteel;
+    geo::Rng rng(seed);
+    for(const auto& c:corners) {
+        const float station=c.z-kZ0;
+        const auto base=onWell(station,c.x,-.078f);
+        auto f=upright(base);
+        const float h=height+rng.range(.14f,.26f);
+        geo::box(m,f,{0,h*.5f,0},{.086f,h*.5f,.086f},wear+.1f);
+        m.kind=surface_kind::kShackle;
+        geo::box(m,f,{0,h-.023f,0},{.132f,.025f,.116f},.42f);
+        vec3 at=f.point({0,h,0});
+        geo::cylinder(m,at,at+f.y*.037f,.059f,.045f,6,.73f);
+        wreck_detail::whiskers(m,rng,at+vec3(0,-.036f,-.104f),.27f,2,.016f);
+        m.kind=surface_kind::kSteel;
+    }
 }
 
-void addCoverPlate(MeshData& m, const glm::vec3& centre, float yawDeg, float tiltDeg, float halfX, float halfZ,
-                   float wear, bool bentCorner) {
-    geo::Frame f = plateFrame(centre, yawDeg, tiltDeg);
-    const float th = 0.08f;
-    m.kind = surface_kind::kSteel;
-    geo::box(m, f, glm::vec3(0.0f), glm::vec3(halfX, th, halfZ), wear);
-    m.kind = surface_kind::kDeck;                 // silt has settled on the upper face only
-    geo::box(m, f, glm::vec3(0.0f, th + 0.012f, 0.0f), glm::vec3(halfX * 0.965f, 0.012f, halfZ * 0.965f), wear);
-    m.kind = surface_kind::kSteel;
-    for (int i = -1; i <= 1; ++i) {
-        geo::box(m, f, glm::vec3((float)i * halfX * 0.60f, th + 0.05f, 0.0f), glm::vec3(0.05f, 0.055f, halfZ * 0.95f),
-                 wear + 0.15f);
+// Salvage scattered by the implosion. Each transverse row records the
+// actual contact height above the local deck, including the No. 3 rim.
+struct Fold {
+    float x,s,y,width,roll;
+};
+void cover(MeshData& m,const std::vector<Fold>& folds,uint32_t seed) {
+    using glm::vec3;
+    using namespace wreck_detail;
+    geo::Rng rng(seed);
+    const float saved=m.kind;
+    const vec3 up(0,1,0);
+    const vec3 axis=glm::normalize(vec3(folds.back().x-folds.front().x,0,folds.back().s-folds.front().s));
+    const vec3 tangent=glm::normalize(glm::cross(axis,up));
+    auto at=[&](int i,float w) {
+        auto row=folds[i];
+        vec3 p=onWell(row.s,row.x,row.y)+tangent*(row.width*w);
+        p.y+=w*row.roll+.016f*std::sin(i*2.1f+w);
+        return p;
+    };
+    for(int i=1;i<int(folds.size());++i) {
+        const float age=rng.range(.31f,.73f);
+        const vec3 t=up*.045f;
+        for(int j=0;j<4;++j) {
+            const float w=-1.f+j*.5f;
+            const vec3 a=at(i-1,w),b=at(i,w),c=at(i,w+.5f),d=at(i-1,w+.5f);
+            m.kind=surface_kind::kSteel;
+            skin(m,a,b,c,d,up,age);
+            m.kind=surface_kind::kShackle;
+            skin(m,a-t,b-t,c-t,d-t,-up,age);
+            if(i==1)skin(m,a,d,d-t,a-t,-axis,age);
+            if(i+1==int(folds.size()))skin(m,b,c,c-t,b-t,axis,age);
+            if(j==0)skin(m,a,b,b-t,a-t,-tangent,age);
+            if(j==3)skin(m,d,c,c-t,d-t,tangent,age);
+            if((j==0 || j==2) && i+1!=int(folds.size())) {
+                bar(m,a,b,.052f,.065f,age,up);
+                if(i%2==0)geo::cylinder(m,b+up*.018f,b+up*.056f,.036f,.032f,6,.65f);
+            }
+        }
+        if(i%3==1) {
+            m.kind=surface_kind::kRail;
+            bar(m,at(i,-1.f)+up*.032f,at(i,1.f)+up*.032f,.045f,.066f,.57f,up);
+        }
     }
-    for (int i = -1; i <= 1; i += 2) {
-        geo::box(m, f, glm::vec3((float)i * halfX * 0.85f, th + 0.03f, halfZ * 0.80f), glm::vec3(0.06f, 0.08f, 0.06f),
-                 wear);
-    }
-    if (bentCorner) {
-        const glm::vec3 c = f.point(glm::vec3(halfX * 0.92f, 0.05f, halfZ * 0.85f));
-        geo::Frame f2 = plateFrame(c, yawDeg + 22.0f, tiltDeg + 26.0f);
-        geo::box(m, f2, glm::vec3(0.35f, 0.0f, 0.0f), glm::vec3(0.42f, 0.035f, 0.30f), wear + 0.2f);
-    }
+    auto p=at(1,-.5f);
+    m.kind=surface_kind::kShackle;
+    geo::tube(m,{p,p+up*.124f,p+axis*.28f+up*.133f,p+axis*.28f-up*.075f},.026f,6,.51f,false);
+    m.kind=saved;
+}
+
+void fallenBoards(MeshData& m) {
+    // The inboard tongue hangs below the starboard coaming. Leave the
+    // centre of both cargo openings clear of all wreckage and rigging.
+    cover(m,{{1.29f,56.04f,-.82f,.31f,.076f},{1.66f,56.03f,-.13f,.68f,-.037f},
+             {2.21f,55.99f,.51f,.73f,.058f},{2.59f,55.96f,.71f,.77f,.021f},
+             {2.78f,55.94f,.67f,.7f,.016f},{3.66f,55.88f,.22f,.69f,.057f},
+             {4.14f,55.84f,.069f,.63f,-.022f},{4.68f,55.82f,.126f,.42f,.026f}},7823u);
+    cover(m,{{3.23f,51.14f,.13f,.177f,-.058f},{3.42f,51.23f,.11f,.54f,.019f},
+             {4.09f,51.39f,.075f,.59f,.017f},{4.59f,51.51f,.13f,.62f,.072f},
+             {5.42f,51.71f,.075f,.51f,-.019f},{5.94f,51.84f,.174f,.53f,-.119f}},2291u);
+    cover(m,{{1.92f,58.37f,.215f,.64f,-.05f},{2.25f,58.42f,.126f,.75f,.049f},
+             {3.06f,58.49f,.071f,.74f,.011f},{3.92f,58.62f,.105f,.61f,.038f},
+             {4.78f,58.7f,.314f,.46f,.168f},{5.38f,58.79f,.084f,.24f,-.024f}},784u);
+    m.kind=surface_kind::kAnchor;
+    using wreck_detail::bar;
+    bar(m,onWell(48.2f,-3.38f,.115f),onWell(51.45f,-4.08f,.102f),.19f,.18f,.57f,{1,0,0});
+    bar(m,onWell(48.21f,-3.38f,.21f),onWell(51.46f,-4.08f,.19f),.32f,.033f,.49f,{1,0,0});
+    m.kind=surface_kind::kSteel;
 }
 
 // ---------------------------------------------------------------------------
@@ -496,15 +492,12 @@ void addWinch(MeshData& m, const glm::vec3& foot, float yawDeg, float scale, flo
 // ---------------------------------------------------------------------------
 void addCrowsNest(MeshData& m, const glm::vec3& centre, const glm::vec3& mastDir) {
     const glm::vec3 up(0.0f, 1.0f, 0.0f);
-    const float tilt = 48.0f * kDegToRad;      // crushed over on its side by the fall
-    // it collapsed toward the bow, so its open top faces back up at the survey lights
-    const glm::vec3 leanDir = glm::normalize(glm::vec3(0.22f, 0.0f, -1.0f));
-    const glm::vec3 n = glm::normalize(up * std::sin(tilt) + leanDir * std::cos(tilt));
+    const glm::vec3 n = glm::normalize(mastDir + glm::vec3(.31f,.25f,-.17f));
     const geo::Frame f = geo::frameFromY(centre, n, up);
     const float wear = 0.55f;
     // 2.2 m diameter platform around the mast
     m.kind = surface_kind::kSteel;
-    const std::vector<glm::vec2> plate = {{0.46f, -0.065f}, {1.10f, -0.065f}, {1.10f, 0.06f}, {0.46f, 0.06f}};
+    const std::vector<glm::vec2> plate = {{0.236f, -0.065f}, {1.10f, -0.065f}, {1.10f, 0.06f}, {0.236f, 0.06f}};
     geo::lathe(m, f, plate, 24, wear, false);
     // what is left of the canvas screen: a torn cylindrical band, open on one side
     const float panels[2][2] = {{0.60f, 2.92f}, {3.28f, 5.96f}};
@@ -568,66 +561,37 @@ void addCrowsNest(MeshData& m, const glm::vec3& centre, const glm::vec3& mastDir
 }
 
 void addForemast(MeshData& m) {
-    const float sButt = 40.1f, sTip = 60.3f;
-    auto mastX = [&](float s) {
-        const float t = clamp01((s - sButt) / (sTip - sButt));
-        return 0.55f - 2.30f * t + 0.20f * std::sin(t * 2.5f);
+    using glm::vec3;
+    using namespace wreck_detail;
+    const vec3 up(0,1,0);
+    const float sButt=well::kStepS,sTip=well::kTipS;
+    auto pointAt=well::axis;
+    auto radiusAt=well::radius;
+    auto dirAt=[&](float s) {
+        return glm::normalize(pointAt(std::min(sTip,s+.12f))-pointAt(std::max(sButt,s-.12f)));
     };
-    auto radiusAt = [&](float s) {
-        const float t = clamp01((s - sButt) / (sTip - sButt));
-        return 0.45f - 0.25f * t;
-    };
-    struct Key {
-        float s, y;
-    };
-    std::vector<Key> keys;
-    keys.push_back({sButt, wellDeckY(sButt, mastX(sButt)) + radiusAt(sButt)});
-    for (float sc : {46.75f, 51.05f}) {
-        const float r = radiusAt(sc);
-        keys.push_back({sc, wellDeckY(sc, mastX(sc)) + 0.65f + r});
-    }
-    for (float sc : {53.25f, 57.15f}) {
-        const float r = radiusAt(sc);
-        keys.push_back({sc, wellDeckY(sc, mastX(sc)) + 0.63f + r});
-    }
-    keys.push_back({sTip, wellDeckY(sTip, mastX(sTip)) + radiusAt(sTip)});
-    std::sort(keys.begin(), keys.end(), [](const Key& a, const Key& b) { return a.s < b.s; });
-
-    std::vector<glm::vec3> path;
+    std::vector<vec3> path;
     std::vector<float> radius;
-    const int samples = 14;
-    for (int i = 0; i <= samples; ++i) {
-        const float s = sButt + (sTip - sButt) * (float)i / (float)samples;
-        float y = keys.back().y;
-        for (size_t k = 0; k + 1 < keys.size(); ++k) {
-            if (s >= keys[k].s && s <= keys[k + 1].s) {
-                const float t = (s - keys[k].s) / std::max(1e-4f, keys[k + 1].s - keys[k].s);
-                y = keys[k].y + (keys[k + 1].y - keys[k].y) * t;
-                if (k == 0) y -= 0.05f * std::sin(kPi * t);     // a little sag between the step and the hatch
-                break;
-            }
-        }
-        glm::vec3 p(mastX(s), y, kZ0 + s);
-        p.x += 0.045f * std::sin(s * 0.55f);                    // the tube is bent after a century on the bottom
-        p.y += 0.02f * std::cos(s * 0.7f);
-        path.push_back(p);
+    // Exact contact stations, plus extra rings at the buckled knee.
+    for(float s:{sButt,40.74f,41.4f,42.5f,43.6f,44.8f,45.8f,46.75f,47.9f,48.9f,50.f,51.05f,
+                 51.7f,52.24f,53.25f,53.95f,54.24f,54.54f,55.7f,56.7f,57.5f,58.6f,59.7f,
+                 well::kSeatS,60.37f,61.15f,sTip}) {
+        path.push_back(pointAt(s));
         radius.push_back(radiusAt(s));
     }
-    geo::tube(m, path, radius, 14, 0.55f, true, true);
-    const glm::vec3 butt = path.front();
-    const glm::vec3 tip = path.back();
-    auto pointAt = [&](float s) {
-        const float u = clamp01((s - sButt) / (sTip - sButt)) * (float)samples;
-        const int i0 = std::min(samples - 1, std::max(0, (int)u));
-        return glm::mix(path[(size_t)i0], path[(size_t)i0 + 1], clamp01(u - (float)i0));
-    };
-    auto dirAt = [&](float s) {
-        const glm::vec3 a = pointAt(std::max(sButt, s - 0.6f));
-        const glm::vec3 b = pointAt(std::min(sTip, s + 0.6f));
-        return glm::normalize(b - a);
-    };
-    const glm::vec3 buttAxis = glm::normalize(butt - path[1]);
-    const glm::vec3 tipAxis = glm::normalize(tip - path[(size_t)samples - 1]);
+    const float saved=m.kind;
+    m.kind=surface_kind::kShackle;
+    geo::tube(m,path,radius,20,.51f,false,false);
+    const vec3 butt=path.front(),tip=path.back(),buttAxis=-dirAt(sButt),tipAxis=dirAt(sTip);
+    for(bool base:{false,true}) {
+        const auto axis=base?buttAxis:tipAxis;
+        const auto p=base?butt:tip;
+        const float r=base?radius.front():radius.back();
+        m.kind=surface_kind::kLining;
+        geo::cylinder(m,p-axis*.28f,p,r*.8f,r*.96f,16,.28f,false);
+        discFacing(m,p-axis*.27f,axis,.91f*r,16,.019f);
+        m.kind=surface_kind::kAnchor;
+    }
 
     // the mast step: a heavy cast pedestal with the foot wrenched out of it
     {
@@ -646,76 +610,68 @@ void addForemast(MeshData& m) {
     }
     // snapped tip
     addJaggedEnd(m, tip, tipAxis, glm::vec3(0.0f, 1.0f, 0.0f), radiusAt(sTip), 6, 0.45f, 0.65f, 53u);
-    // mast bands
-    for (float bs : {41.4f, 43.6f, 45.6f, 49.6f, 52.2f}) {
-        const glm::vec3 p = pointAt(bs);
-        geo::Frame rf = geo::frameFromY(p, dirAt(bs), glm::vec3(0.0f, 1.0f, 0.0f));
-        const float r = radiusAt(bs) + 0.025f;
-        geo::ring(m, rf, r, r, 0.040f, 14, 4, 0.65f);
-    }
-    // crow's nest near the outer end
-    {
-        const float nestS = 57.5f;
-        addCrowsNest(m, pointAt(nestS), dirAt(nestS));
-    }
-    // steel saddles where the fallen mast lies on the hatch coamings
-    for (float sc : {46.75f, 51.05f, 53.25f, 57.15f}) {
-        const glm::vec3 p = pointAt(sc);
-        const float top = wellDeckY(sc, p.x) + (sc < 52.0f ? 0.62f : 0.60f);
-        for (int side = -1; side <= 1; side += 2) {
-            geo::box(m, upright(glm::vec3(p.x + 0.42f * (float)side, top, p.z), 0.0f),
-                     glm::vec3(0.0f, 0.09f, 0.0f), glm::vec3(0.12f, 0.09f, 0.30f), 0.62f);
+    // Wrought mast hoops and fasteners at the coupling flanges. The
+    // collar cylinders share the local axis with the bent tube.
+    geo::Rng rng(9145u);
+    for(float s:{40.74f,41.4f,43.6f,45.6f,49.6f,52.2f,54.07f,56.42f,58.6f,60.91f}) {
+        const vec3 p=pointAt(s),axis=dirAt(s);
+        const float r=radiusAt(s);
+        const auto f=geo::frameFromY(p,axis,up);
+        const bool wide=s<41.f || (s>49.f && s<50.f) || s>60.f;
+        const float half=wide?.12f:.056f;
+        m.kind=surface_kind::kAnchor;
+        geo::cylinder(m,p-axis*half,p+axis*half,r+.033f,r+.031f,18,.55f,false);
+        m.kind=surface_kind::kRail;
+        for(float sign:{-1.f,1.f}) {
+            const vec3 edge=p+axis*(sign*half);
+            geo::cylinder(m,edge-axis*(sign*.021f),edge+axis*(sign*.023f),r+.045f,r+.008f,18,.74f,false);
         }
-    }
-    // mast coat still clinging to the foot, and the wedges that were driven under it
-    {
-        geo::Frame rf = geo::frameFromY(pointAt(40.75f), dirAt(40.75f), glm::vec3(0.0f, 1.0f, 0.0f));
-        geo::ring(m, rf, radiusAt(40.75f) + 0.055f, radiusAt(40.75f) + 0.055f, 0.050f, 14, 4, 0.75f);
-        const glm::vec3 b = pointAt(40.3f);
-        const float deck = wellDeckY(40.3f, b.x);
-        for (int side = -1; side <= 1; side += 2) {
-            geo::Frame f = upright(glm::vec3(b.x + 0.62f * (float)side, deck + 0.14f, b.z), 0.35f * (float)side);
-            geo::box(m, f, glm::vec3(0.0f), glm::vec3(0.16f, 0.14f, 0.26f), 0.7f);
+        if(wide)for(int i=0;i<10;++i) {
+            const float a=geo::kTwoPi*i*.1f;
+            const vec3 out=f.x*std::cos(a)+f.z*std::sin(a);
+            geo::cylinder(m,p+out*(r+.021f),p+out*(r+.071f),.04f,.036f,6,.6f);
         }
+        const vec3 eye=p+f.z*(r+.054f);
+        geo::box(m,f,{0,0,r+.044f},{.076f,half,.058f},.73f);
+        if(s>47.f)whiskers(m,rng,eye,.33f,3,half*.46f);
     }
-    // a deck prop block under the span between the step and the hatch
-    {
-        const glm::vec3 p = pointAt(43.0f);
-        const float r = radiusAt(43.0f);
-        const float deck = wellDeckY(43.0f, p.x);
-        geo::box(m, upright(glm::vec3(p.x, deck - 0.05f, p.z), 0.2f), glm::vec3(0.0f, 0.0f, 0.0f),
-                 glm::vec3(0.42f, std::max(0.05f, p.y - r - deck + 0.05f), 0.36f), 0.7f);
+    // The longitudinal seam and a sprung strip on the upper side of
+    // the compression buckle. Keep the strip attached at both ends.
+    std::vector<vec3> seam;
+    for(auto p:path) {
+        float s=p.z-kZ0;
+        const auto f=geo::frameFromY(p,dirAt(s),up);
+        seam.push_back(p+(f.x*.87f+f.z*.49f)*radiusAt(s));
     }
-    // snapped stays trailing with catenary sag
-    {
-        const float bs = 55.0f;
-        const float sideSign = -1.0f;
-        const float bs2 = 54.5f;
-        const glm::vec3 start = pointAt(bs) + glm::vec3(0.0f, 0.15f, 0.0f);
-        addWire(m, start,
-                glm::vec3(sideSign * (bulwarkFaceX(bs2, wellTop(bs2)) - 0.08f), wellTop(bs2) + 0.05f, kZ0 + bs2), 0.75f,
-                0.026f, 0.6f);
-        const glm::vec3 start2 = tip + glm::vec3(0.2f, 0.15f, -0.4f);
-        addWire(m, start2,
-                glm::vec3(bulwarkFaceX(57.0f, wellTop(57.0f)) - 0.10f, wellTop(57.0f) + 0.04f, kZ0 + 51.0f), 0.45f,
-                0.024f, 0.6f);
-        // a halyard that came down with the mast and is now trailing over the deck
-        std::vector<glm::vec3> trail;
-        const glm::vec3 a = pointAt(sButt + 0.32f * (sTip - sButt));
-        trail.push_back(a + glm::vec3(0.0f, -0.30f, 0.0f));
-        glm::vec3 onDeck = onWell(47.8f, 2.4f, 0.06f);
-        trail.push_back(glm::mix(a, onDeck, 0.5f) + glm::vec3(0.0f, 0.25f, 0.0f));
-        trail.push_back(glm::vec3(onDeck.x - 0.4f, onDeck.y + 0.25f, onDeck.z - 0.6f));
-        trail.push_back(onDeck);
-        trail.push_back(onWell(49.8f, 3.6f, 0.05f));
-        trail.push_back(onWell(50.8f, 4.2f, 0.05f));
-        geo::tube(m, trail, std::vector<float>(trail.size(), 0.024f), 5, 0.65f, false, false);
-        addCoil(m, onWell(51.6f, 4.6f, 0.02f), 0.9f, 0.6f, 91u);
+    m.kind=surface_kind::kRail;
+    geo::tube(m,seam,.021f,5,.67f,false);
+    for(int j=0;j<3;++j) {
+        std::vector<vec3> strip;
+        const float angle=-.92f+j*.4f;
+        for(int i=0;i<=7;++i) {
+            float t=i/7.f,s=53.48f+2.18f*t;
+            auto f=geo::frameFromY(pointAt(s),dirAt(s),up);
+            vec3 v=std::cos(angle)*f.x+std::sin(angle)*f.z;
+            float lift=std::sin(kPi*t)*(.1f+.039f*j);
+            strip.push_back(f.o+v*(radiusAt(s)+lift-.021f));
+        }
+        geo::loft(m,strip,std::vector<glm::vec2>(strip.size(),{.034f,.017f}),{1,0,0},5,.48f,true,true,4.f);
     }
+    addCrowsNest(m,pointAt(57.5f),dirAt(57.5f));
+    m.kind=surface_kind::kShackle;
+    // Tangled stays, both ends tied to real fittings. Keep the descent
+    // down the open half of No. 2 clear of the broken running rigging.
+    addWire(m,pointAt(55.3f),onWell(52.6f,-4.8f,1.1f),.44f,.026f,.6f);
+    addWire(m,pointAt(60.91f),onWell(52.6f,4.8f,2.6f),1.28f,.023f,.51f);
+    addWire(m,pointAt(60.91f),onWell(52.6f,4.8f,2.72f),1.71f,.018f,.51f);
+    addWire(m,pointAt(58.6f),onWell(57.15f,-2.65f,.59f),.49f,.021f,.55f);
+    geo::tube(m,{pointAt(49.6f),onWell(49.3f,-2.15f,.41f),onWell(49.1f,-2.75f,.70f),
+                 onWell(49.1f,-2.96f,.29f),onWell(49.24f,-3.3f,.03f),
+                 onWell(50.8f,-3.88f,.035f),onWell(51.6f,-4.6f,.05f)},.024f,5,.62f,false);
+    addCoil(m,onWell(51.6f,-4.6f,.035f),.92f,.59f,91u);
+    m.kind=saved;
 }
 
-// ---------------------------------------------------------------------------
-// well-deck bulwark freeing ports (rectangular, at the foot of the bulwark)
 // ---------------------------------------------------------------------------
 void addFreeingPort(MeshData& m, float s, float side, float wear) {
     const float y0 = wellFloor(s) + 0.10f;
@@ -783,20 +739,11 @@ MeshData build() {
     MeshData m;
     m.kind = surface_kind::kSteel;
 
-    // --- cargo hatches No. 2 and No. 3 ------------------------------------------------
-    addCargoHatch(m, 48.9f, 2.75f, 2.15f, 0.62f, false, 0.45f, 7u);
-    addCargoHatch(m, 55.2f, 2.65f, 1.95f, 0.60f, true, 0.5f, 11u);
-
-    // covers blown off / fallen
-    addCoverPlate(m, onWell(52.0f, 3.2f, 0.13f), 18.0f, 4.0f, 2.55f, 1.85f, 0.35f, true);
-    addCoverPlate(m, onWell(57.8f, 4.4f, 0.13f), -32.0f, 6.0f, 1.75f, 1.30f, 0.35f, true);
-    // one cover leaning into the No. 3 hold, aft-starboard corner
-    addCoverPlate(m, onWell(56.7f, 1.9f, 0.62f), -24.0f, 24.0f, 1.55f, 1.05f, 0.3f, false);
-    // broken hatch beam lying across the walkway
-    {
-        geo::Frame f = upright(onWell(50.2f, -3.6f, 0.10f), 0.55f);
-        geo::box(m, f, glm::vec3(0.0f), glm::vec3(1.55f, 0.10f, 0.14f), 0.55f);
+    for(int i=0;i<2;++i) {
+        const auto h=well::cargo[i];
+        addCargoHatch(m,h.center,h.halfX,h.halfS,h.height,i==1,i==0?.45f:.5f,7u+4u*i);
     }
+    fallenBoards(m);
 
     // --- cargo derricks ---------------------------------------------------------------
     addKingpost(m, 43.6f, 4.8f, 8.0f, 101u, 0.5f);
@@ -850,7 +797,7 @@ MeshData build() {
     addWinch(m, onWell(54.3f, 3.9f, 0.0f), -96.0f, 0.9f, 0.55f, 73u);
     // slack wires trailing over the deck
     addWire(m, onWell(43.6f, 4.8f, 7.6f), onWell(41.4f, 2.6f, 0.05f), 0.55f, 0.020f, 0.55f);
-    addWire(m, onWell(51.9f, 4.4f, 6.6f), onWell(49.4f, 5.9f, 0.05f), 0.70f, 0.020f, 0.55f);
+    addWire(m, onWell(52.6f, 4.8f, 6.6f), onWell(49.4f, 5.9f, 0.05f), 0.70f, 0.020f, 0.55f);
     addWire(m, onWell(45.4f, 1.0f, 0.05f), onWell(43.0f, 4.0f, 0.05f), 0.06f, 0.022f, 0.55f);
     addCoil(m, onWell(45.8f, 2.4f, 0.02f), 1.0f, 0.55f, 61u);
     addCoil(m, onWell(58.6f, -3.4f, 0.02f), 0.85f, 0.6f, 67u);

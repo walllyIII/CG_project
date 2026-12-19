@@ -8,6 +8,7 @@
 #include "scene/stern.hpp"
 #include "scene/break_plant.hpp"
 #include "scene/case_collision.hpp"
+#include "scene/rooms.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -246,20 +247,20 @@ float walkTopAt(float x, float z) {
 // passes through the opening and swims freely inside instead of being pushed out by the
 // hull solid. Room walls/floors are not collidable yet (W3 scope); groundHeight(feet)
 // reports the room floor so the ADS controller has a surface under it.
-struct CarvedRoom {
-    glm::vec3 lo{0.0f};
-    glm::vec3 hi{0.0f};           // room AABB (world)
-    glm::vec3 quad{0.0f};         // portal quad centre
-    glm::vec3 u{1.0f, 0.0f, 0.0f};  // portal frame (unit)
-    glm::vec3 v{0.0f, 1.0f, 0.0f};
-    glm::vec3 n{0.0f, 0.0f, 1.0f};
-    float halfU = 0.0f;           // in-plane half extents, inflated by the capsule radius
-    float halfV = 0.0f;
-    float floorY = 0.0f;          // walkable room floor (world Y)
-    float interiorSign = -1.0f;   // +1: the room lies along +n from the quad
+struct Passage {
+    glm::vec3 quad{0.f};
+    glm::vec3 u{1,0,0},v{0,1,0},n{0,0,1};
+    float halfU=0.f,halfV=0.f;
+    float interiorSign=-1.f;
     bool side=false;
-    bool hasFloor = true;         // false for a throat volume (portal at its bottom)
-    bool enabled = true;
+    bool hasFloor=true;
+};
+struct CarvedRoom {
+    glm::vec3 lo{0.f},hi{0.f};
+    Passage main;
+    std::vector<Passage> extra;
+    float floorY=0.f;
+    bool enabled=true;
 };
 
 std::vector<CarvedRoom> g_carved;
@@ -273,7 +274,7 @@ bool insideAabb(const glm::vec3& lo, const glm::vec3& hi, const glm::vec3& p) {
     return p.x >= lo.x && p.x <= hi.x && p.y >= lo.y && p.y <= hi.y && p.z >= lo.z && p.z <= hi.z;
 }
 
-bool inPortalPrism(const CarvedRoom& r, const glm::vec3& p) {
+bool inPassage(const Passage& r, const glm::vec3& p) {
     const glm::vec3 d = p - r.quad;
     if(r.side) {
         return std::fabs(glm::dot(d,r.u))<=r.halfU && std::fabs(glm::dot(d,r.v))<=r.halfV &&
@@ -281,6 +282,49 @@ bool inPortalPrism(const CarvedRoom& r, const glm::vec3& p) {
     }
     return std::fabs(glm::dot(d, r.u)) <= r.halfU && std::fabs(glm::dot(d, r.v)) <= r.halfV &&
            std::fabs(glm::dot(d, r.n)) <= kPortalHalfDepth;
+}
+
+bool inPortalPrism(const CarvedRoom& room,const glm::vec3& p) {
+    if(inPassage(room.main,p))return true;
+    for(const auto& extra:room.extra)if(inPassage(extra,p))return true;
+    return false;
+}
+
+Passage makePassage(glm::vec3 lo,glm::vec3 hi,const glm::vec4 portal[4]) {
+    Passage r;
+    const glm::vec3 c0(portal[0]);
+    const glm::vec3 c1(portal[1]);
+    const glm::vec3 c2(portal[2]);
+    const glm::vec3 c3(portal[3]);
+    r.quad = 0.25f * (c0 + c1 + c2 + c3);
+    const glm::vec3 du = c1 - c0;
+    const glm::vec3 dv = c3 - c0;
+    const float lenU = glm::length(du);
+    const float lenV = glm::length(dv);
+    if (lenU > 1.0e-3f && lenV > 1.0e-3f) {
+        r.u = du / lenU;
+        glm::vec3 vv = dv - r.u * glm::dot(dv, r.u);
+        const float lenVv = glm::length(vv);
+        if (lenVv > 1.0e-3f) {
+            r.v = vv / lenVv;
+            r.n = glm::normalize(glm::cross(r.u, r.v));
+            r.halfU = 0.5f * lenU + kPortalInplaneMargin;
+            r.halfV = 0.5f * lenV + kPortalInplaneMargin;
+            const glm::vec3 roomCentre = 0.5f * (lo + hi);
+            r.interiorSign = glm::dot(roomCentre - r.quad, r.n) >= 0.0f ? 1.0f : -1.0f;
+            // a real room hangs below its entrance (portal near the AABB top); a throat
+            // volume sits above its quad and must not act as a floor when descending it
+            r.side=std::abs(r.n.y)<.20f;
+            r.hasFloor = r.side || roomCentre.y < r.quad.y - 0.30f;
+            if(r.side) {
+                // A side entry is a horizontal passage, not a shaft.
+                // Leave headroom for the capsule near the uneven sill.
+                r.halfU=.5f*lenU+.03f;
+                r.halfV=.5f*lenV+.173f;
+            }
+        }
+    }
+    return r;
 }
 
 // Free space for the capsule solver: the room box or the portal prism.
@@ -297,11 +341,11 @@ bool pointCarved(const glm::vec3& p) {
 // above a room keeps using that deck instead of the room floor.
 float carvedFloorAt(const glm::vec3& feet) {
     for (const CarvedRoom& r : g_carved) {
-        if (!r.enabled || !r.hasFloor) continue;
+        if (!r.enabled || !r.main.hasFloor) continue;
         if (inPortalPrism(r, feet)) return r.floorY;
-        if(r.side && insideAabb(r.lo,r.hi,feet))return r.floorY;
+        if(r.main.side && insideAabb(r.lo,r.hi,feet))return r.floorY;
         if (!insideAabb(r.lo, r.hi, feet)) continue;
-        if (glm::dot(feet - r.quad, r.n) * r.interiorSign > kRoomEntryDepth) return r.floorY;
+        if (glm::dot(feet - r.main.quad, r.main.n) * r.main.interiorSign > kRoomEntryDepth) return r.floorY;
     }
     return -1.0e9f;
 }
@@ -426,7 +470,7 @@ void selfTest() {
         std::snprintf(buf, sizeof(buf), "%d room(s) registered, pushed=%d", (int)g_carved.size(),
                       (int)roomPushed);
         check("room: capsule not ejected", !roomPushed, buf);
-        check("room: portal column open", !insideHull(r.quad + r.n * r.interiorSign * 1.0f),
+        check("room: portal column open", !insideHull(r.main.quad + r.main.n * r.main.interiorSign * 1.0f),
               "1 m inside the portal quad");
         const float roomGround = groundHeight(centre);
         std::snprintf(buf, sizeof(buf), "ground inside=%.2f box bottom=%.2f", roomGround, r.lo.y);
@@ -553,7 +597,7 @@ bool resolveCapsule(glm::vec3& position, glm::vec3& velocity, float radius, floa
     // Without this the capsule would sink out of the carved volume and be ejected upwards
     // by the hull solid underneath the floor. Room walls stay non-collidable (W3 scope).
     for (const CarvedRoom& room : g_carved) {
-        if (!room.enabled || !room.hasFloor) continue;
+        if (!room.enabled || !room.main.hasFloor) continue;
         if (position.x < room.lo.x || position.x > room.hi.x) continue;
         if (position.z < room.lo.z || position.z > room.hi.z) continue;
         if (position.y < room.floorY && position.y > room.floorY - 2.5f) {
@@ -741,40 +785,15 @@ void addCarvedRoom(const glm::vec3& boundsMin, const glm::vec3& boundsMax, const
     r.hi = glm::max(boundsMin, boundsMax);
     r.floorY = r.lo.y + kRoomFloorLift;
     r.enabled = enabled;
-    const glm::vec3 c0(portal[0]);
-    const glm::vec3 c1(portal[1]);
-    const glm::vec3 c2(portal[2]);
-    const glm::vec3 c3(portal[3]);
-    r.quad = 0.25f * (c0 + c1 + c2 + c3);
-    const glm::vec3 du = c1 - c0;
-    const glm::vec3 dv = c3 - c0;
-    const float lenU = glm::length(du);
-    const float lenV = glm::length(dv);
-    if (lenU > 1.0e-3f && lenV > 1.0e-3f) {
-        r.u = du / lenU;
-        glm::vec3 vv = dv - r.u * glm::dot(dv, r.u);
-        const float lenVv = glm::length(vv);
-        if (lenVv > 1.0e-3f) {
-            r.v = vv / lenVv;
-            r.n = glm::normalize(glm::cross(r.u, r.v));
-            r.halfU = 0.5f * lenU + kPortalInplaneMargin;
-            r.halfV = 0.5f * lenV + kPortalInplaneMargin;
-            const glm::vec3 roomCentre = 0.5f * (r.lo + r.hi);
-            r.interiorSign = glm::dot(roomCentre - r.quad, r.n) >= 0.0f ? 1.0f : -1.0f;
-            // a real room hangs below its entrance (portal near the AABB top); a throat
-            // volume sits above its quad and must not act as a floor when descending it
-            r.side=std::abs(r.n.y)<.20f;
-            r.hasFloor = r.side || roomCentre.y < r.quad.y - 0.30f;
-            if(r.side) {
-                // A side entry is a horizontal passage, not a shaft.
-                // Leave headroom for the capsule near the uneven sill.
-                r.halfU=.5f*lenU+.03f;
-                r.halfV=.5f*lenV+.173f;
-            }
-        }
-    }
-    (void)c2;
+    r.main=makePassage(r.lo,r.hi,portal);
     g_carved.push_back(r);
+}
+
+void addCarvedRoom(const Room& room) {
+    addCarvedRoom(room.boundsMin,room.boundsMax,room.portal);
+    auto& r=g_carved.back();
+    for(const auto& extra:room.otherPortals)
+        r.extra.push_back(makePassage(r.lo,r.hi,extra.data()));
 }
 
 void clearCarvedRooms() { g_carved.clear(); manifest::setDoorContact(0.f); }

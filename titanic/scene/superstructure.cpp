@@ -1,5 +1,6 @@
 #include "scene/superstructure.hpp"
 #include "scene/rift.hpp"
+#include "scene/bridge.hpp"
 #include "scene/case_layout.hpp"
 #include "scene/promenade.hpp"
 #include "scene/geo.hpp"
@@ -577,38 +578,11 @@ void buildFrontBulkhead(MeshData& m) {
         band(m, w, cols, Height{nullptr, yc + kPHole}, Height{nullptr, kCDeckY});
         portholeRow(m, w, -halfC, halfC, centers, yc);
     }
-    // ---- B deck face: square windows -----------------------------------------
-    {
-        std::vector<float> centers;
-        for (int i = -4; i <= 4; ++i) centers.push_back((float)i * 2.4f);
-        windowTier(m, w, -bHalf(kS0), bHalf(kS0), Height{nullptr, kCDeckY}, Height{nullptr, kBDeckY}, centers,
-                   kBW, Height{nullptr, kBY0}, Height{nullptr, kBY1}, 0.18f, false);
-    }
-    // ---- A deck face: the promenade band runs across the front too -------------
-    {
-        std::vector<float> centers;
-        for (int i = -4; i <= 4; ++i) centers.push_back((float)i * 2.2f);
-        windowTier(m, w, -aHalf(kS0), aHalf(kS0), Height{nullptr, kBDeckY}, Height{nullptr, kATopY}, centers,
-                   kAW, Height{nullptr, kAY0}, Height{nullptr, kAY1}, 0.25f, true);
-    }
-    // ---- boat-deck coaming across the front -----------------------------------
-    {
-        const std::vector<float> cols = columnsBetween(-dHalf(kS0), dHalf(kS0), {}, 1.8f);
-        band(m, w, cols, Height{nullptr, kATopY}, Height{nullptr, kBoatDeckY});
-    }
-    // ---- belt courses across the front (deck-level shadow lines) ---------------
-    {
-        const Wall wf = frontWall(kFrontZ);
-        beltCourse(m, wf, -cHalf(kS0) + 0.15f, cHalf(kS0) - 0.15f, kCDeckY - 0.17f, 0.12f, 0.15f);
-        beltCourse(m, wf, -bHalf(kS0) + 0.15f, bHalf(kS0) - 0.15f, kBDeckY - 0.17f, 0.12f, 0.15f);
-        beltCourse(m, wf, -aHalf(kS0) + 0.15f, aHalf(kS0) - 0.15f, kATopY - 0.15f, 0.12f, 0.13f);
-    }
-    // ---- vertical pilasters between the front windows -------------------------
-    for (float x : {-7.7f, -3.3f, 3.3f, 7.7f}) {
-        if (std::abs(x) > halfC - 0.2f) continue;
-        boxEdges(m, glm::vec3(x - 0.10f, yBulk + 0.05f, kFrontZ), glm::vec3(0.20f, 0.0f, 0.0f),
-                 glm::vec3(0.0f, kBoatDeckY - yBulk - 0.10f, 0.0f), glm::vec3(0.0f, 0.0f, -0.10f),
-                 wearAt(x, 16.0f));
+    // Ruined B and A decks project above the intact lower porthole row.
+    bridge::forward(m,halfC,bHalf(kS0),aHalf(kS0));
+    for(float x:{-7.7f,-3.3f,3.3f,7.7f}) {
+        boxEdges(m,{x-.10f,yBulk+.05f,kFrontZ},{.20f,0,0},
+                 {0,kCDeckY-yBulk-.07f,0},{0,0,-.14f},wearAt(x,12.f));
     }
 
     // ---- bridge-wing platforms and the ruined wheelhouse stub -----------------

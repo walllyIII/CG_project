@@ -5,6 +5,8 @@
 #include "scene/argonaut.hpp"
 #include "scene/artifacts.hpp"
 #include "scene/superstructure.hpp"
+#include "scene/deckgear.hpp"
+#include "scene/well_layout.hpp"
 #include "scene/boatdeck.hpp"
 #include "scene/deckhouse_layout.hpp"
 #include "scene/interior_b64.hpp"
@@ -213,10 +215,68 @@ void checkRelic(const MeshData& shell, const MeshData& trim, const MeshData& oxi
     require(maxTurn<2.8f && maxJump<.01f,"B-64 camera or handoff discontinuity");
 }
 
+void checkWell(const MeshData& bow,const Room& hold) {
+    auto gear=deckgear::build();
+    geometry(gear,"well-deck structure and rigging");
+    require(gear.triangles()<57000,"over budget on well deck");
+    require(hold.otherPortals.size()==1,"missing second cargo entrance");
+    const auto& second=hold.otherPortals.front();
+    const vec3 center=.5f*(vec3(second[0])+vec3(second[2]));
+    require(std::abs(center.z-49.2f)<.01f,"No. 3 is not over the cargo room");
+    const vec3 down(0,-1,0);
+    for(float s:well::kLips) {
+        const vec3 p=well::seat(s);
+        require(hit(gear,surface_kind::kAnchor,p-down*.04f,down,.032f,.049f),
+                "the coaming missed its bearing point");
+        const float r=well::radius(s);
+        require(hit(gear,surface_kind::kShackle,well::axis(s),down,r-.022f,r+.028f),
+                "the mast is floating above a hatch");
+    }
+    collision::clearCarvedRooms();
+    collision::addCarvedRoom(hold);
+    float floor;
+    // Sample a 1.2 metre wide vertical corridor, not just a single ray
+    // through the portal metadata. All three real meshes must be open.
+    for(vec3 mid:{vec3(0,9,42.9f),vec3(.35f,9,42.1f),center}) {
+        for(int i=0;i<=8;++i) {
+            const float angle=i*.78539816f;
+            const auto start=mid+vec3(std::cos(angle),0,std::sin(angle))*(i==8?0.f:.60f)+vec3(0,4.9f,0);
+            require(!hit(gear,-1,start,down,0,8.4f),"mast/rigging blocks the cargo entrance");
+            require(!hit(hold.mesh,-1,start,down,0,8.4f),"cargo ceiling not open");
+            require(!hit(bow,-1,start,down,0,8.4f),"well floor not open");
+        }
+        require(collision::roomFloorAt(mid+vec3(0,1,0),floor) && floor<0.f,"missing cargo portal prism");
+    }
+    require(!collision::roomFloorAt({0,10,46.1f},floor),"two portals accidentally merged");
+    require(hit(hold.mesh,-1,{0,10,46.1f},down,0,1.4f) && hit(bow,-1,{0,10,46.1f},down,0,1.4f),
+            "deck strip missing between cargo openings");
+    vec3 p=center+vec3(0,3.2f,0);
+    Rov rov;
+    rov.setPose(p,0,-55);
+    for(int leg=0;leg<2;++leg) {
+        PilotInput pilot;
+        pilot.heave=leg?1.f:-1.f;
+        for(int i=0;i<400;++i) {
+            vec3 velocity(0,2.f*pilot.heave,0);
+            p.y+=velocity.y/120.f;
+            require(!collision::resolveCapsule(p,velocity,.6f,2.1f,.35f,1.f/120.f),"suit blocked at No. 3");
+        }
+        for(int i=0;i<1400;++i) {
+            rov.update(1.f/120.f,pilot);
+            auto q=rov.state().position;
+            require(std::abs(q.z-center.z)<.015f && std::abs(q.x)<.015f,"ROV displaced at No. 3");
+            if(leg?q.y>12.f:q.y<6.f)break;
+        }
+        require(leg?rov.state().position.y>12.f:rov.state().position.y<6.f,"ROV blocked at No. 3");
+    }
+    collision::clearCarvedRooms();
+    std::printf("PASS No. 2 and 3 cargo mouths, three load seats, clear ceiling, suit and ROV round trip\n");
+}
+
 void checkPortal(const Room& r) {
     geometry(r.mesh,r.name);
     collision::clearCarvedRooms();
-    collision::addCarvedRoom(r.boundsMin,r.boundsMax,r.portal);
+    collision::addCarvedRoom(r);
     vec3 center=(vec3(r.portal[0])+vec3(r.portal[1])+vec3(r.portal[2])+vec3(r.portal[3]))*.25f;
     float start=center.y+3.1f;
     auto preset=fixedView(r.roomId==4?25:r.roomId==5?24:20+r.roomId);
@@ -475,7 +535,7 @@ void fracture(const MeshData& mesh) {
 
 void trailChecks() {
     using namespace manifest;
-    auto add=[](const Room& room){collision::addCarvedRoom(room.boundsMin,room.boundsMax,room.portal);};
+    auto add=[](const Room& room){collision::addCarvedRoom(room);};
     collision::clearCarvedRooms();
     add(interior_cargo::build());add(interior_b64::build());add(interior_marconi::build());
     for(int i=0;i<parts;++i) {
@@ -815,7 +875,11 @@ int main() {
         geometry(a,"torn break");
         fracture(a);
         require(a.indices==b.indices,"nondeterministic break");
-        checkPortal(interior_cargo::build());
+        {
+            const Room cargo=interior_cargo::build();
+            checkWell(m,cargo);
+            checkPortal(cargo);
+        }
         checkPortal(interior_stairs::build());
         checkPortal(interior_boiler::build());
         checkPortal(interior_marconi::build());

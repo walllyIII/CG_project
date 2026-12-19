@@ -80,6 +80,7 @@ private:
     };
     std::vector<InView> m_inView;
     std::vector<size_t> m_visible;
+    std::vector<uint8_t> m_roomVisible;
     int m_width = 0, m_height = 0;
 
     GLuint m_sceneColor = 0, m_sceneDepth = 0;

@@ -2,12 +2,16 @@
 #include "scene/mesh_data.hpp"
 #include "engine/math.hpp"
 
-// An interior space (v2 M4). Built in world space as one mesh; the only opening is the
-// portal quad, so the renderer can cull the whole room when the quad is off-screen and the
-// camera is outside the room bounds (portal culling).
+#include <array>
+#include <vector>
+
+// A room can have multiple entrances. Keep the primary portal as the
+// navigation target. Visibility and collision use all of the openings.
 struct Room {
-    MeshData mesh;               // world space, closed except for the portal
-    glm::vec4 portal[4]{};       // entrance quad corners (world), wound like the wall
+    MeshData mesh;
+    glm::vec4 portal[4]{};
+    using Opening=std::array<glm::vec4,4>;
+    std::vector<Opening> otherPortals;
     glm::vec3 boundsMin{0.0f};   // room AABB (without the portal opening)
     glm::vec3 boundsMax{0.0f};
     const char* name = "";

@@ -5,6 +5,7 @@
 // interior rooms. Shared by the ADS controller (walk/swim), interaction raycasts and the
 // scene (which registers the carved rooms after building them).
 // Frame: metres, bow -Z, world z = kZ0 + s, +X starboard, +Y up.
+struct Room;
 namespace collision {
 
 // Walkable sediment surface height (metres) at (x,z), including silt deformation and the
@@ -43,6 +44,7 @@ float raycast(const glm::vec3& origin, const glm::vec3& dir, float maxDist, glm:
 //     by a few metres along its normal, so crossing between inside and outside is allowed;
 //   * everywhere else the collision behaves exactly as before.
 // clearCarvedRooms() drops them all (scene rebuild / tests).
+void addCarvedRoom(const Room& room);
 void addCarvedRoom(const glm::vec3& boundsMin, const glm::vec3& boundsMax, const glm::vec4 portal[4],
                    bool enabled = true);
 void clearCarvedRooms();

@@ -571,38 +571,34 @@ void Renderer::opaquePass(const Scene& scene, const RenderParams& params, float 
 }
 
 void Renderer::selectItems(const Scene& scene) {
-    // Portal culling for the W3 interiors: a room is drawn only when the camera is inside
-    // its bounds or its entrance quad intersects the view frustum. Rooms are just a few
-    // draw items, so a linear lookup is fine.
-    const auto& roomItems = scene.roomItemIndices();
-    const auto& rooms = scene.rooms();
-    auto roomVisible = [&](const Room& room) {
-        const glm::vec3 cam = m_camera.position;
-        if (glm::all(glm::greaterThanEqual(cam, room.boundsMin - 0.2f)) &&
-            glm::all(glm::lessThanEqual(cam, room.boundsMax + 0.2f))) {
-            return true;
+    // Use a conservative frustum test for each entrance, once per room.
+    // Case props and structural geometry share the same result.
+    auto portalVisible=[&](const glm::vec4* quad) {
+        // Each bit is a clipping plane. Reject only if all four corners
+        // are outside the same plane, including views across the near plane.
+        unsigned outside=63u;
+        for(int k=0;k<4;++k) {
+            const auto c=m_viewProj*quad[k];
+            unsigned mask=(c.x<-c.w?1u:0u) | (c.x>c.w?2u:0u) |
+                          (c.y<-c.w?4u:0u) | (c.y>c.w?8u:0u) |
+                          (c.z<-c.w?16u:0u) | (c.z>c.w?32u:0u);
+            outside&=mask;
+            if(!outside)return true;
         }
-        glm::vec4 clip[4];
-        for (int k = 0; k < 4; ++k) clip[k] = m_viewProj * room.portal[k];
-        for (int plane = 0; plane < 6; ++plane) {
-            bool outside = true;
-            for (int k = 0; k < 4; ++k) {
-                const glm::vec4& c = clip[k];
-                float d = 0.0f;
-                switch (plane) {
-                    case 0: d = c.x + c.w; break;
-                    case 1: d = c.w - c.x; break;
-                    case 2: d = c.y + c.w; break;
-                    case 3: d = c.w - c.y; break;
-                    case 4: d = c.z + c.w; break;
-                    default: d = c.w - c.z; break;
-                }
-                if (d > 0.0f) { outside = false; break; }
-            }
-            if (outside) return false;
-        }
-        return true;
+        return false;
     };
+    auto roomVisible=[&](const Room& room) {
+        const auto cam=m_camera.position;
+        if(glm::all(glm::greaterThanEqual(cam,room.boundsMin-.20f)) &&
+           glm::all(glm::lessThanEqual(cam,room.boundsMax+.20f)))return true;
+        if(portalVisible(room.portal))return true;
+        for(const auto& extra:room.otherPortals)if(portalVisible(extra.data()))return true;
+        return false;
+    };
+    const auto& roomItems=scene.roomItemIndices();
+    const auto& rooms=scene.rooms();
+    m_roomVisible.resize(rooms.size());
+    for(size_t r=0;r<rooms.size();++r)m_roomVisible[r]=roomVisible(rooms[r]);
     auto itemInRoom = [&](size_t index) {
         for (size_t r = 0; r < roomItems.size() && r < rooms.size(); ++r) {
             if ((size_t)roomItems[r] == index) return (int)r;
@@ -614,7 +610,7 @@ void Renderer::selectItems(const Scene& scene) {
     auto visibleItem = [&](size_t i, int roomIndex) {
         const DrawItem& item = items[i];
         return item.mesh && item.mesh->valid() &&
-               (roomIndex < 0 || roomVisible(rooms[size_t(roomIndex)]));
+               (roomIndex < 0 || m_roomVisible[size_t(roomIndex)]);
     };
     m_visible.clear();
     if(m_inView.size()<items.size())m_inView.resize(items.size());
