@@ -18,7 +18,7 @@ void LightEnv::bind(Shader& shader) const {
         color[i] = glm::vec4(light.intensity, light.enabled ? 1.0f : 0.0f);
         cone[i] = glm::vec4(light.cosInner, light.cosOuter, light.nearZ, light.farZ);
         viewProj[i] = light.viewProj;
-        shadow[i] = light.shadowStrength;
+        shadow[i] = light.shadowStrength > 0.f ? float(layer(i) + 1) : 0.f;
     }
     shader.setVec4Array("uLightPosRadius[0]", posRadius, kMaxLights);
     shader.setVec4Array("uLightDirTan[0]", dirTan, kMaxLights);

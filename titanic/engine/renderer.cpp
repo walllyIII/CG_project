@@ -105,17 +105,19 @@ bool Renderer::init(int width, int height) {
     if (!m_surfaceShader.load("surface.vert", "surface.frag")) return false;
     if (!m_temporalShader.load("fullscreen.vert", "taa.frag")) return false;
 
-    // --- shadow maps: one array texture, one layer per light ------
+    // --- shadow maps: one layer per lamp that casts shadows ------
     m_shadowValid.fill(false);
     glCreateTextures(GL_TEXTURE_2D_ARRAY, 1, &m_shadowArray);
-    glTextureStorage3D(m_shadowArray, 1, GL_DEPTH_COMPONENT32F, kShadowMapSize, kShadowMapSize, kMaxLights);
+    glTextureStorage3D(m_shadowArray, 1, GL_DEPTH_COMPONENT32F, kShadowMapSize, kShadowMapSize, LightEnv::kShadowLayers);
     glTextureParameteri(m_shadowArray, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTextureParameteri(m_shadowArray, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTextureParameteri(m_shadowArray, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTextureParameteri(m_shadowArray, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     for (int i = 0; i < kMaxLights; ++i) {
+        const auto layer = LightEnv::layer(i);
+        if (layer < 0) continue;
         m_shadowFbo[i].create();
-        glNamedFramebufferTextureLayer(m_shadowFbo[i].fbo, GL_DEPTH_ATTACHMENT, m_shadowArray, 0, i);
+        glNamedFramebufferTextureLayer(m_shadowFbo[i].fbo, GL_DEPTH_ATTACHMENT, m_shadowArray, 0, layer);
         glNamedFramebufferDrawBuffer(m_shadowFbo[i].fbo, GL_NONE);
         glNamedFramebufferReadBuffer(m_shadowFbo[i].fbo, GL_NONE);
         m_shadowFbo[i].width = kShadowMapSize;
@@ -163,7 +165,7 @@ bool Renderer::init(int width, int height) {
     particles::init();
 
     logger::info("renderer ready: %dx%d RGBA16F scene + temporal history, %d shadow layers (%dx%d, PCSS)",
-                 width, height, kMaxLights, kShadowMapSize, kShadowMapSize);
+                 width, height, LightEnv::kShadowLayers, kShadowMapSize, kShadowMapSize);
     return true;
 }
 
@@ -445,7 +447,7 @@ void Renderer::shadowPass(const Scene& scene) {
     glDisable(GL_CULL_FACE);      // open shells and thin strands: rasterise both faces
     m_shadowShader.use();
     for (int i = 0; i < kMaxLights; ++i) {
-        if (!m_lights[i].enabled || m_lights[i].shadowStrength <= 0.0f) continue;
+        if (!m_lights[i].enabled || LightEnv::layer(i)<0 || m_lights[i].shadowStrength <= 0.0f) continue;
         const auto clip = casterClip(m_lights[i]);
         if (m_shadowValid[i] && m_shadowMatrices[i] == m_lights[i].viewProj && m_casterClip[i] == clip) continue;
         m_shadowFbo[i].bindForDraw();
