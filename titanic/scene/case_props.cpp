@@ -8,44 +8,82 @@ using namespace surface_kind;
 using geo::Frame;
 Frame moved(Frame f,V p) {f.o=f.point(p);return f;}
 
-// Small cast face plates and the paper tape use raised strokes in world
-// space. The characters still catch the diver's lamp when the HUD is off.
-unsigned glyph(char c) {
+// One set of cast figures for the cabin, luggage and strongbox. A very
+// shallow impression of the same type is used on the Marconi message.
+// Keep the text in the scene, so hiding the HUD never hides a clue.
+void figure(MeshData& m,const Frame& f,float h,char c) {
+    using P=glm::vec2;
+    auto stroke=[&](std::initializer_list<P> path,float thickness=.052f) {
+        std::vector<V> centre;
+        for(auto p:path) centre.push_back(f.point({h*p.x,h*p.y,.001f}));
+        geo::tube(m,centre,h*thickness,6,.17f);
+    };
     switch(c) {
-        case '0':return 63; case '1':return 6; case '2':return 91;
-        case '3':return 79; case '4':return 102; case '5':return 109;
-        case '6':return 125; case '7':return 7; case '8':return 127;
-        case '9':return 111; case '-':return 64; case 'B':return 127;
-        default:return 0;
+    case 'B':
+        stroke({{-.235f,-.472f},{-.235f,.472f}},.074f);
+        for(float sign:{1.f,-1.f}) {
+            stroke({{-.354f,.465f*sign},{.011f,.465f*sign},{.174f,.425f*sign},
+                    {.252f,.328f*sign},{.252f,.18f*sign},{.15f,.061f*sign},{.04f,0},{-.26f,0}});
+        }
+        break;
+    case '-':stroke({{-.198f,0},{.198f,0}});break;
+    case '0':
+        stroke({{0,.476f},{-.16f,.406f},{-.252f,.225f},{-.273f,0},{-.252f,-.225f},
+                {-.16f,-.406f},{0,-.476f},{.16f,-.406f},{.252f,-.225f},{.273f,0},
+                {.252f,.225f},{.16f,.406f},{0,.476f}});
+        break;
+    case '1':
+        stroke({{-.17f,.341f},{.048f,.48f},{.048f,-.45f}},.064f);
+        stroke({{-.18f,-.46f},{.26f,-.46f}},.038f);
+        break;
+    case '2':
+        stroke({{-.278f,.241f},{-.223f,.366f},{-.104f,.453f},{.052f,.466f},
+                {.194f,.396f},{.247f,.287f},{.23f,.133f},{.131f,-.027f},{-.288f,-.446f}},.060f);
+        stroke({{-.298f,-.444f},{.229f,-.444f}},.069f);
+        stroke({{.208f,-.465f},{.275f,-.294f}},.043f);
+        break;
+    case '3':
+        stroke({{-.264f,.304f},{-.123f,.449f},{.078f,.457f},{.224f,.388f},{.245f,.223f},
+                {.16f,.1f},{-.064f,.009f},{.116f,-.012f},{.248f,-.114f},{.258f,-.282f},
+                {.167f,-.42f},{-.026f,-.474f},{-.181f,-.43f},{-.265f,-.33f}});
+        break;
+    case '4':
+        stroke({{.127f,-.476f},{.127f,.491f}},.066f);
+        stroke({{.135f,.465f},{-.321f,-.15f}},.045f);
+        stroke({{-.34f,-.142f},{.323f,-.142f}},.054f);
+        stroke({{-.055f,-.466f},{.29f,-.466f}},.036f);
+        break;
+    case '5':
+        stroke({{.235f,.448f},{-.174f,.448f}},.07f);
+        stroke({{-.171f,.48f},{-.237f,.03f},{-.088f,.102f},{.105f,.075f},{.236f,-.05f},
+                {.257f,-.26f},{.138f,-.427f},{-.053f,-.469f},{-.195f,-.421f},{-.29f,-.31f}});
+        break;
+    case '6': case '9': {
+        float s=c=='6'?1.f:-1.f;
+        stroke({{.192f*s,.489f*s},{-.077f*s,.338f*s},{-.219f*s,.125f*s},{-.27f*s,-.117f*s},
+                {-.222f*s,-.34f*s},{-.103f*s,-.457f*s},{.089f*s,-.46f*s},{.232f*s,-.36f*s},
+                {.267f*s,-.173f*s},{.2f*s,.007f*s},{.04f*s,.086f*s},{-.118f*s,.066f*s},{-.26f*s,-.044f*s}});
+        break;
+    }
+    case '7':
+        stroke({{-.31f,.256f},{-.256f,.478f}},.043f);
+        stroke({{-.277f,.425f},{.297f,.425f}},.071f);
+        stroke({{.278f,.444f},{.088f,.092f},{-.048f,-.242f},{-.102f,-.491f}},.062f);
+        break;
+    case '8':
+        for(float s:{-1.f,1.f})
+            stroke({{0,0},{-.183f,.089f*s},{-.247f,.249f*s},{-.186f,.396f*s},{0,.463f*s},
+                    {.186f,.396f*s},{.247f,.249f*s},{.183f,.089f*s},{0,0}});
+        break;
     }
 }
 } // namespace
 
 void stamp(MeshData& mesh,Frame f,const char* text,float height,float material){
     mesh.kind=material;
-    const float pitch=height*.765f;
+    const float pitch=height*.786f;
     float left=-pitch*(float(std::strlen(text))-1.f)*.5f;
-    for(const char* p=text;*p;++p,left+=pitch) {
-        if(*p=='B'){
-            const V offset{left,0,.002f};
-            auto stroke=[&](std::vector<V> points) {
-                for(V& v:points)v=f.point(offset+v*height);
-                geo::tube(mesh,points,height*.051f,6,.17f);
-            };
-            stroke({{-.25f,-.49f,0},{-.25f,.49f,0}});
-            for(float y:{.47f,-.47f})stroke({{-.25f,y,0},{.08f,y,0},{.21f,y*.85f,0},{.248f,y*.45f,0},
-                         {.188f,y*.134f,0},{.078f,0,0},{-.25f,0,0}});
-            continue;
-        }
-        const unsigned bits=glyph(*p);
-        for(int k=0;k<7;++k) if(bits&(1u<<k)) {
-            const bool v=k==1 || k==2 || k==4 || k==5;
-            const float x=v?(k<3?.26f:-.26f):0.f;
-            const float y=v?(k==1||k==5?.235f:-.235f):(k==6?0.f:(k==0?.47f:-.47f));
-            geo::box(mesh,f,{left+x*height,y*height,.002f},
-                     {(v?.048f:.253f)*height,(v?.218f:.048f)*height,.0023f},.15f);
-        }
-    }
+    for(const char* p=text;*p;++p,left+=pitch) figure(mesh,moved(f,{left,0,0}),height,*p);
 }
 
 namespace {
@@ -132,7 +170,16 @@ struct Metalwork {
             for(int i=0;i<16;++i)stud({-.225f+.03f*i,.092f*s,-.004f},.004f,.002f,kShackle,.59f,6);
             plate({s*.237f,.004f,.001f},{.009f,.114f,.008f},kBronze);
         }
-        stamp(m,moved(root,{.014f,0,-.002f}),code,.136f,kVoid);
+        // Flatten the type onto the paper, keeping the ink just above
+        // its face instead of casting a centimetre-deep brass shadow.
+        size_t first=m.vertices.size();
+        stamp(m,moved(root,{.006f,0,-.0033f}),code,.136f,kVoid);
+        for(size_t i=first;i<m.vertices.size();++i) {
+            auto& v=m.vertices[i];
+            float d=glm::dot(v.position-root.o,root.z)+.0033f;
+            v.position-=.877f*d*root.z;
+            v.normal=glm::normalize(v.normal+7.13f*glm::dot(v.normal,root.z)*root.z);
+        }
         tube({{-.192f,-.087f,-.021f},{-.233f,-.25f,-.088f},{-.2f,-.38f,-.19f}},.009f,kLinen);
     }
     void strongbox(){

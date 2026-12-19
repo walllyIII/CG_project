@@ -537,6 +537,21 @@ void main() {
             albedo=mix(vec3(.265,.234,.182),vec3(.066,.048,.036),damage);
             rough=mix(.36,.81,damage);
             f0=.046;
+            if(uRoomId==5 && vWear<.21) {
+                // The tape message is skewed in world space. Local metric
+                // coordinates keep bloom from the metal clips at the margins.
+                vec2 uv=abs(vUv)/vec2(.259,.115);
+                float edge=max(uv.x,uv.y);
+                float pulp=fbm3(P*vec3(11.,37.,18.),3);
+                float rot=smoothstep(.36,.78,.39*pore+.53*pulp+.2*scuff+.22*edge);
+                float tide=smoothstep(.66,1.15,edge+.53*(pulp-.46));
+                albedo=mix(vec3(.133,.102,.06),vec3(.058,.041,.021),.68*rot);
+                albedo*=1.-.65*tide;
+                height=.00014*pulp;
+                rough=.89;
+                f0=.012;
+                dust*=.5;
+            }
             if(uRoomId==5 && vWear>.57) {
                 float leak=fbm3(P*vec3(28.,12.,19.),3);
                 float dirt=smoothstep(.24,.75,.49*leak+.28*scuff+.17*pore+.15*vWear);
