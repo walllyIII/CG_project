@@ -1,4 +1,5 @@
 #include "scene/anchors.hpp"
+#include "scene/oxide.hpp"
 #include "scene/geo.hpp"
 #include "scene/hull.hpp"
 
@@ -47,6 +48,22 @@ void addStocklessAnchor(MeshData& m, const geo::Frame& f, float k, const glm::ve
                       P(.805f*sx,.92f,.124f),P(.765f*sx,1.54f,.012f)},
                   {glm::vec2(.092f,.076f)*k,glm::vec2(.08f,.055f)*k,
                    glm::vec2(.061f,.041f)*k,glm::vec2(.028f,.032f)*k},f.x,10,.66f,false,true);
+        // The sheltered inner arris retains more scale than the exposed
+        // cutting edge. Follow the ridge as the casting tapers into the tip.
+        if(!shackle) {
+            geo::Rng rust(seed+uint32_t(133+side));
+            auto rib=[&](float t) {
+                return P(sx*(.654f+.107f*t),.046f+t*1.31f,.203f-.139f*t+.047f*std::sin(t*4.19f));
+            };
+            for(int j=0;j<8;++j) {
+                if(rust.next()>.77f) continue;
+                float a=j*.115f, b=a+rust.range(.064f,.184f);
+                oxide::seam(&m,rust,rib(a),rib(b),f.z,rust.range(.038f,.093f));
+                if(j%3==0) oxide::margin(&m,rust,rib(a),rib(a)+f.x*sx*.078f,
+                                        f.z,.061f,rust.range(.19f,.68f));
+            }
+            oxide::margin(&m,rust,P(.54f*sx,-.29f,.28f),P(.67f*sx,-.26f,.264f),f.z,.082f,.77f);
+        }
         geo::Rng rng(seed+uint32_t(3+side));
         for(int j=0;j<52;++j) {
             float t=rng.next(), r=rng.range(.008f,.032f);

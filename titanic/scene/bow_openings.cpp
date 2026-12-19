@@ -1,6 +1,7 @@
 #include "scene/bow_openings.hpp"
 #include "scene/geo.hpp"
 #include "scene/hull.hpp"
+#include "scene/oxide.hpp"
 #include "engine/log.hpp"
 #include <array>
 #include <cmath>
@@ -175,6 +176,18 @@ void socket(MeshData& m,const Opening& hole,float hand) {
         float r=hawse?.035f:.015f;
         geo::cylinder(m,p-f.z*.009f,p+f.z*r,r,r*.91f,6,.62f);
     }
+    if(hole.sideHawse) {
+        geo::Rng rust(hand<0?8283u:21942u);
+        for(int i=0;i<36;++i) {
+            float u=geo::kTwoPi*i/36.f,v=geo::kTwoPi*(i+1)/36.f;
+            int k=rust.next()>.37f?5:2;
+            const auto p=point(rings[k],u),q=point(rings[k],v);
+            if(i>16 && rust.next()>.26f)
+                oxide::margin(&m,rust,p,q,f.z,.077f,rust.range(.23f,.84f));
+            else if(rust.next()>.22f)
+                oxide::seam(&m,rust,p,q,f.z,rust.range(.036f,.11f));
+        }
+    }
     if(!hawse) {
         geo::box(m,f,{.0f,.287f,.068f},{.11f,.041f,.04f},.52f);
         geo::cylinder(m,f.point({-.14f,.29f,.1f}),f.point({.14f,.29f,.1f}),.036f,.036f,8,.41f);
@@ -183,20 +196,31 @@ void socket(MeshData& m,const Opening& hole,float hand) {
 // Reconstruction of the central cable eye and anchor pocket. Their
 // dimensions are fitted to this hull, not survey measurements.
 void stemEye(MeshData& m) {
-    const vec3 front(0,0,-1), up(0,1,0);
+    const vec3 front(0,0,-1);
     const vec3 o(0,kStemEyeY,kZ0+stemS(kStemEyeY)+.115f);
-    // Thick oval casting narrows aft into the dark cable passage.
-    const std::array<Rim,9> form={{{.37f,.615f,-.96f},{.36f,.525f,-.31f},{.345f,.446f,-.038f},
-        {.346f,.408f,.056f},{.309f,.365f,.12f},{.263f,.316f,.142f},{.212f,.257f,.09f},
-        {.195f,.238f,-.048f},{.17f,.179f,-1.15f}}};
+    // A forged bell seated on a broad saddle, with a narrower worn throat.
+    // The saddle straddles the stem. Its lower skirt reaches down the rake
+    // while the lip rolls back into the actual cut through the hull.
+    const std::array<Rim,12> form={{{.402f,.728f,-1.05f},{.402f,.669f,-.51f},
+        {.375f,.541f,-.21f},{.351f,.48f,-.084f},{.326f,.408f,-.042f},
+        {.34f,.408f,.034f},{.33f,.389f,.092f},{.30f,.359f,.131f},
+        {.262f,.315f,.132f},{.215f,.265f,.092f},{.195f,.238f,-.048f},{.17f,.179f,-1.15f}}};
     auto at=[&](const Rim& r,float a) {
-        return o+vec3(r.w*std::cos(a),r.h*std::sin(a),-r.offset-.087f*r.h*std::sin(a)
-            +.13f*std::abs(std::cos(a))*(1.f-glm::smoothstep(.0f,.13f,r.offset)));
+        float c=std::cos(a),s=std::sin(a);
+        const float seat=glm::smoothstep(.4f,.66f,r.h);
+        const float exposed=glm::smoothstep(-.53f,.12f,r.offset);
+        const float lump=exposed*(.013f*std::sin(3*a-.89f)+.006f*std::sin(8*a+4*r.offset)
+                     +.0045f*std::sin(17*a+9*r.h)+.002f*std::sin(31*a));
+        float y=(r.h+lump)*s-seat*.25f*s*s;
+        float z=-r.offset-.087f*y+.142f*std::abs(c)*(1.f-glm::smoothstep(-.064f,.135f,r.offset));
+        return o+vec3((r.w+lump)*c,y,z+lump*.72f);
     };
-    for(int i=0;i<48;++i) {
-        float u=geo::kTwoPi*i/48.f,v=geo::kTwoPi*(i+1)/48.f;
+    constexpr int count=80;
+    geo::Rng rust(9821u);
+    for(int i=0;i<count;++i) {
+        float u=geo::kTwoPi*i/count,v=geo::kTwoPi*(i+1)/count;
         for(int k=1;k<int(form.size());++k) {
-            m.kind=k==8?surface_kind::kVoid:(k<=3?surface_kind::kSteel:surface_kind::kShackle);
+            m.kind=k==int(form.size())-1?surface_kind::kVoid:(k<=5?surface_kind::kSteel:surface_kind::kShackle);
             auto a=form[k-1],b=form[k];
             auto vert=[&](Rim r,float t) {
                 vec3 normal=glm::normalize(glm::cross(at(b,t)-at(a,t),at(r,t+.01f)-at(r,t-.01f)));
@@ -208,17 +232,36 @@ void stemEye(MeshData& m) {
         m.kind=surface_kind::kVoid;
         geo::triFacing(m,geo::vertex(at(form.back(),u),front,{0,0},0),
             geo::vertex(at(form.back(),v),front,{1,0},0),geo::vertex(o+vec3(0,0,1.15f),front,{.5f,1},0),front);
-        if(i%4==0) {
+        // Fastener remnants and patches of delamination share the actual
+        // casting profile. Keep the flaking and long growth off the bore.
+        const vec3 radial(std::cos(u),std::sin(u),0);
+        const vec3 face=glm::normalize(front+.55f*radial);
+        if(i%8==2 && i!=26 && i!=58) {
             m.kind=surface_kind::kSteel;
-            vec3 p=at(form[4],u);
-            geo::cylinder(m,p-front*.028f,p+front*.029f,.023f,.021f,6,.69f);
+            vec3 p=at(form[6],u);
+            float r=rust.range(.021f,.032f);
+            geo::cylinder(m,p-face*.019f,p+face*.013f,r*1.49f,r*1.21f,9,.67f);
+            geo::cylinder(m,p+face*.011f,p+face*rust.range(.018f,.042f),r,.83f*r,6,.59f);
         }
-        if(i>24 && geo::hash1(i*3.8f)>.29f) {
-            vec3 p=at(form[2],u);
-            m.kind=surface_kind::kRusticle;
-            float h=.11f+.36f*geo::hash1(i+.31f);
-            geo::tube(m,{p,p+front*.032f-up*h*.25f,p-up*h*.74f,p+vec3(.012f,-h,.015f)},
-                      {.024f,.029f,.015f,.002f},5,.6f,false,true,true);
+        if(i%2) continue;
+        const float t=u+geo::kTwoPi*2.0f/count;
+        if(rust.next()<.56f)
+            oxide::seam(&m,rust,at(form[6],u),at(form[7],t),face,rust.range(.022f,.056f));
+        if(i>=count/2) {
+            oxide::margin(&m,rust,at(form[7],u),at(form[7],t),face,.048f,rust.range(.17f,.73f));
+            if(i%4==0)
+                oxide::margin(&m,rust,at(form[3],u),at(form[3],t),front,.062f,rust.range(.23f,.91f));
+        }
+        if(std::abs(radial.x)>.61f && rust.next()<.55f) {
+            // Pick short arcs at different depths on the supporting cheeks.
+            // Keep a few smooth patches between vertical runs of corrosion.
+            const vec3 out=glm::normalize(vec3(radial.x,.17f*radial.y,-.26f));
+            int k=1+int(rust.next()*3.f);
+            float s=rust.next();
+            auto edge=[&](float a){return glm::mix(at(form[k],a),at(form[k+1],a),s);};
+            oxide::seam(&m,rust,edge(u),edge(t+.27f),out,rust.range(.036f,.084f));
+            if(radial.y<.36f)
+                oxide::margin(&m,rust,edge(u),edge(t),out,.054f,rust.range(.34f,1.02f));
         }
     }
 }

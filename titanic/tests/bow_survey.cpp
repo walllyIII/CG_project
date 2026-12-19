@@ -83,7 +83,11 @@ bool hit(const MeshData& m,float material,vec3 origin,vec3 dir,float nearT,float
 }
 void apertures(const MeshData& m) {
     vec3 axis={0,bow_openings::kStemEyeY,kZ0-2.f};
-    require(!hit(m,-1,axis,{0,0,1},0,2.66f),"blocked stem cable eye");
+    for(vec3 offset:{vec3(0),vec3(.13f,0,0),vec3(-.13f,0,0),vec3(0,.15f,0),vec3(0,-.15f,0)})
+        require(!hit(m,-1,axis+offset,{0,0,1},0,2.66f),"blocked stem cable eye");
+    for(float hand:{-1.f,1.f})
+        require(hit(m,surface_kind::kShackle,axis+vec3(hand*.265f,0,0),{0,0,1},0,2.4f),
+                "missing rolled lip on cable eye");
     vec3 well={.63f,14,kZ0+bow_openings::kCradleS};
     require(!hit(m,surface_kind::kDeck,well,{0,-1,0},0,4),"blocked centre anchor pocket");
     require(hit(m,surface_kind::kDeck,well+vec3(1.04f,0,0),{0,-1,0},0,4),"anchor pocket boundary missing");

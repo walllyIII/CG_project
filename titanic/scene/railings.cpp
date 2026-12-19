@@ -1,6 +1,7 @@
 #include "scene/railings.hpp"
 #include "scene/geo.hpp"
 #include "scene/hull.hpp"
+#include "scene/oxide.hpp"
 
 #include <cmath>
 #include <vector>
@@ -55,7 +56,7 @@ bool present(float s, float side) {
 MeshData build() {
     MeshData m;
     m.kind = surface_kind::kRail;
-    geo::Rng patina(4107u);
+    geo::Rng patina(4107u), rust(31142u);
 
     for (int sideIndex = 0; sideIndex < 2; ++sideIndex) {
         const float side = sideIndex == 0 ? 1.0f : -1.0f;      // +1 starboard, -1 port
@@ -78,6 +79,15 @@ MeshData build() {
                 auto axis=glm::normalize(top-foot);
                 float r=j==kCourses-1?.044f:.038f;
                 geo::cylinder(m,q-axis*.039f,q+axis*.018f,r,r*.93f,8,.57f);
+                if(s<12.f && rust.next()>.32f) {
+                    glm::vec3 out=glm::normalize(glm::vec3(side,-.09f,-.47f));
+                    glm::vec3 along=glm::normalize(glm::cross(out,axis));
+                    glm::vec3 ledge=q+out*(.67f*r)-.014f*axis;
+                    oxide::margin(&m,rust,ledge-along*.035f,ledge+along*.035f,out,
+                                  .029f,rust.range(.09f,.37f));
+                    if(rust.next()<.56f)
+                        oxide::seam(&m,rust,ledge,ledge-.18f*axis-.016f*out,out,.037f);
+                }
                 if(patina.next()<.6f) {
                     for(int k=0;k<3;++k) {
                         glm::vec3 o=q+glm::vec3(side*.027f,patina.range(-.074f,.015f),patina.signedUnit()*.022f);
@@ -131,26 +141,32 @@ MeshData build() {
         }
     }
 
-    // The rail closes around the stem head in a tight curve.
+    // Each curved bar passes through the same centre post, even when
+    // irregular lean at the first port and starboard stations differs.
+    const glm::vec3 foot(0.f,fcTop(.2f)-.02f,kZ0+.16f);
+    const glm::vec3 up(0,1,0);
+    const glm::vec3 front(0,0,-1);
     for (int course = 0; course < kCourses; ++course) {
         const glm::vec3 port = railPoint(kFirstS, -1.0f, course);
         const glm::vec3 starboard = railPoint(kFirstS, 1.0f, course);
-        const glm::vec3 nose(0.0f, 0.5f * (port.y + starboard.y), kZ0 + 0.20f);
+        const glm::vec3 nose=foot+(kCourseHeight[course]+.032f)*up;
+        const glm::vec3 control=2.f*nose-.5f*(port+starboard);
+        geo::cylinder(m,nose-.036f*up,nose+.028f*up,.051f,.043f,9,.66f);
+        oxide::margin(&m,rust,nose+.03f*front-glm::vec3(.037f,0,0),
+                      nose+.03f*front+glm::vec3(.037f,0,0),front,.042f,.18f);
+        oxide::seam(&m,rust,nose+.025f*front,nose+.027f*front-.216f*up,front,.036f);
         std::vector<glm::vec3> path;
         const int steps = 8;
         for (int i = 0; i <= steps; ++i) {
             const float t = (float)i / (float)steps;
             // quadratic Bezier port -> nose -> starboard
-            const glm::vec3 control = nose + (nose - 0.5f * (port + starboard)) * 0.9f;
             path.push_back((1.0f - t) * (1.0f - t) * port + 2.0f * t * (1.0f - t) * control + t * t * starboard);
         }
         geo::tube(m, path, course == kCourses - 1 ? kTopRailRadius : kBarRadius, 5, 0.4f, false);
     }
     // Stem-head stanchion (the "king post" of the famous bow shot).
-    {
-        const glm::vec3 foot(0.0f, fcTop(0.2f) - 0.02f, kZ0 + 0.16f);
-        geo::cylinder(m, foot, foot + glm::vec3(0.0f, kCourseHeight[kCourses - 1] + 0.05f, 0.0f), 0.034f, 0.030f, 6, 0.4f);
-    }
+    geo::cylinder(m,foot,foot+up*(kCourseHeight[kCourses-1]+.096f),.034f,.030f,8,.4f);
+    geo::cylinder(m,foot-.022f*up,foot+.126f*up,.080f,.049f,9,.6f);
     return m;
 }
 
