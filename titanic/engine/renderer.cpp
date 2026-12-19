@@ -309,7 +309,7 @@ void Renderer::reloadShaders() {
 }
 
 // The 6-light rig of v2 section 6.1:
-//   0/1  ARGONAUT down-lights   - key: the明暗 structure of the shot
+//   0/1  ARGONAUT down-lights   - key: the tonal structure of the shot
 //   2/3  ARGONAUT side lights   - wide rim light that makes the vehicle visible
 //   4/5  helmet lamps           - follow the gaze; 5 becomes the aimable hand lamp
 // Argus light arrives from far off the lens axis, so it lights the subject without
@@ -324,10 +324,7 @@ void Renderer::updateLights(const FrameInput& frame, const RenderParams& params)
     // Argus frame: the bank hangs above, nosing down at the subject.
     glm::vec3 argusDir = frame.argusTarget - frame.argusPosition;
     argusDir = glm::dot(argusDir, argusDir) > 1e-4f ? glm::normalize(argusDir) : glm::vec3(0.0f, -1.0f, 0.0f);
-    const glm::vec3 argusUpHint = std::abs(glm::dot(argusDir, glm::vec3(0.0f, 1.0f, 0.0f))) > 0.95f
-                                      ? glm::vec3(0.0f, 0.0f, 1.0f)
-                                      : glm::vec3(0.0f, 1.0f, 0.0f);
-    const glm::vec3 argusRight = glm::normalize(glm::cross(argusUpHint, -argusDir));
+    const glm::vec3 argusRight = work_lamps::floodAxis(argusDir);
     const glm::vec3 argusUp = glm::normalize(glm::cross(-argusDir, argusRight));
     const bool argusOn = params.argusOn && params.argusIntensity > 0.0f;
     const glm::vec3 argusColor = kelvinRgb(5600.0f);

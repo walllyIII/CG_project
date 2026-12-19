@@ -694,6 +694,11 @@ void main() {
                     dust=.1*damage;
                 }
             }
+            if(uRoomId==1) {
+                float wet=smoothstep(.29,.71,.53*scuff+.31*pore+.33*damage);
+                albedo*=mix(vec3(.91,.88,.77),vec3(.41,.38,.35),wet);
+                dust*=.43;
+            }
             bool leather=uRoomId==1 && vWear<.32;
             f0=leather?.036:.019;
             rough=leather?.67:.91;
@@ -717,7 +722,7 @@ void main() {
             height*=.29;
         }
         if(kind==KIND_BRASS && uRoomId==1 && vWear>.37) {
-            float dirt=smoothstep(.24,.72,.68*scuff+.24*pore+.16*damage);
+            float dirt=smoothstep(.21,.67,.68*scuff+.24*pore+.16*damage);
             albedo=mix(albedo*.51,vec3(.022,.034,.025),.74*dirt);
             f0=min(f0,.069)*(1.-.56*dirt);
             rough=max(.55,rough+.09*dirt);
@@ -758,8 +763,8 @@ void main() {
         height=.00065*vnoise3(P*55.)*nearFade;
         if(uRoomId==1 && vWear>.47) {
             float run=fbm3(P*vec3(17.41,5.34,12.8),3);
-            float tarnish=smoothstep(.41,.75,.59*run+.23*roughCast+.2*bloom);
-            albedo=mix(albedo*.76,vec3(.016,.023,.017),.67*tarnish);
+            float tarnish=smoothstep(.33,.68,.59*run+.23*roughCast+.2*bloom);
+            albedo=mix(albedo*.64,vec3(.016,.023,.017),.85*tarnish);
             f0*=.61-.33*tarnish;
             rough=mix(rough,.84,.24+.53*tarnish);
         }
@@ -929,7 +934,7 @@ void main() {
         if (max(E.r, max(E.g, E.b)) < 1e-7) continue;
         E *= waterTransmittance(lightDist + viewDist);
         if (uRoomId>0) {
-            if(i<2) E*=.53;
+            if(i<2) E*=uRoomId==1?.38:.53;
             // The pair of work lights is offset from the lens. Keep a
             // stronger key on one side so the shadows model the subject.
             else {
@@ -970,9 +975,6 @@ void main() {
         vec3 mouth = uRoomId==1 ? vec3(0,8.98,42.9) : uRoomId==2 ? vec3(0,21.19,84.) :
                      uRoomId==3 ? vec3(0,18.98,95.) : (uRoomId==4 ? vec3(12.56,15.64,115.3) : vec3(0,23.1,130.8));
         vec3 d = mouth - P;
-        // The two independent cargo mouths both admit scattered light.
-        // Use the closest opening, avoiding a crossed beam on the centre web.
-        if(uRoomId==1 && P.z>46.05) d=vec3(0,8.995,49.2)-P;
         vec2 radius = uRoomId==2 ? vec2(4.8,5.1) : (uRoomId==5 ? vec2(1.97,1.84) : vec2(2.97,2.5));
         float key=exp(-length(d.xz/(radius+.20*abs(d.y))))*exp(-.073*abs(d.y));
         if (uRoomId==4) {
@@ -982,6 +984,15 @@ void main() {
         float bounce=.22+.78*facing;
         interiorAmbient=vec3(.008,.017,.021)*(.38+.62*max(Ng.y,0.)) +
             vec3(.032,.115,.17)*key*bounce;
+        if(uRoomId==1) {
+            // Sum two soft solid angles. Switching to the closer opening
+            // makes the fill on a rib step discontinuously at mid-span.
+            vec3 other=vec3(0,8.995,49.2)-P;
+            float gain=exp(-length(other.xz/(vec2(2.82,2.29)+.20*abs(other.y)))-.073*abs(other.y));
+            float w=.22+.78*max(0.,dot(Ng,other/max(.05,length(other))));
+            interiorAmbient+=vec3(.032,.115,.17)*gain*w;
+            interiorAmbient*=.84;
+        }
         interiorAmbient*=waterTransmittance(viewDist);
     } else if (kind==KIND_STEEL || kind==KIND_DECK || kind==KIND_SUIT_AMBER) {
         interiorAmbient=vec3(.012,.022,.024)*uInteriorFill;

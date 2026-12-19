@@ -532,6 +532,20 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
             if(tube)flake*=.63;
             base=mix(base,flake,(promenade?.54:.71)*well);
             base*=1.-.48*contact;
+            if(promenade && P.z>52.) {
+                // Salt and mud track vertical rivet runs. The rolled
+                // bridge edge sheds sediment much faster than a deck.
+                float front=well*(1.-smoothstep(55.4,57.,P.z));
+                float line=fbm2(vec2(11.7*P.x+.32*chip+.53*tide,.91*P.y),3);
+                float tear=smoothstep(.33,.7,.31*line+.35*pinhole+.24*score+.23*rust);
+                float lip=smoothstep(15.,18.,P.y);
+                float track=exp(-6.*abs(fract((P.x+1.25)*.4)-.5));
+                float run=exp(-abs(12.55-P.y)*.97)*track*(.25+1.23*line);
+                base*=1.-front*(.11+.47*tear+.21*run);
+                base=mix(base,ore*(.23+4.6*pore+pit*1.3),
+                         front*(lip*.52+.14)*smoothstep(.36,.77,.24*coarse+.62*line+.18*pinhole));
+                bump+=.011*close*front*(.62*line+.62*pinhole-.47);
+            }
             slope+=well*(1.24*flakes.slope+oxidation.slope*.97);
             f0=mix(f0,.011,well*.93);
             rough=mix(rough,.947-.11*score,well);
@@ -546,6 +560,7 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
             float deposit = smoothstep(.31,.89,n.y) * smoothstep(.35,.66,
                 .43*coarse+.26*chip+.29*gritL+(deck?.022:.008)+.042*(1.-wear));
             deposit*=timber?.28:(deck?.68:(kind==KIND_SHACKLE?.29:.65));
+            if(well>0. && promenade)deposit*=1.-.86*well;
             if(castIron) deposit*=.45;
             if(tube) deposit*=.32;
             vec3 dust=mix(vec3(.064,.046,.030),vec3(.235,.194,.143),smoothstep(.24,.74,coarse));
@@ -596,7 +611,7 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
                 }
                 if(iron) {
                     float ash=smoothstep(.36,.78,.45*chip+.32*coarse+.22*gritL+.14*chipMask);
-                    float load=(tube?.17:.54)*well*space*ash;
+                    float load=(promenade?.105:(tube?.17:.54))*well*space*ash;
                     base=mix(base,vec3(.165,.141,.102)*(.24+2.5*gritL),load);
                     slope=mix(slope,grit.slope,load);
                 }
@@ -723,7 +738,30 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
             }
             if (tube && uRoomId==1) {
                 float scar=smoothstep(.50,.82,.55*tooth+.24*weep+.26*freckles+.37*ageZone);
-                base=mix(base,.51*streak,.64*scar);
+                // Chipped, dull paint clinging to the curved mudguards
+                // and the bonnet. Use the existing measured relief field.
+                float patina=smoothstep(.28,.68,.28*freckles+.38*raking+.24*chip+.32*tooth);
+                float tear=smoothstep(.34,.79,.46*tooth+.29*freckles+.17*runoff+.32*gr);
+                vec3 paint=mix(vec3(.006,.011,.010),vec3(.016,.039,.032),aged);
+                vec3 coat=mix(paint,.71*streak,patina);
+                coat=mix(coat,vec3(.124,.046,.014)*(.52+1.7*gr),tear);
+                base=mix(base,coat,.73+.21*scar);
+                base*=.29+.54*chip+1.68*gr+.29*tooth;
+                slope+=transpose(rot)*fines.slope*1.31;
+                bump+=.0036*close*(tear+tooth-.50);
+                rough=.82+.14*patina;
+                f0=.012+.006*tear;
+            }
+            if(uRoomId==1 && y<.4 && n.y>.27) {
+                // A porous grey layer builds above the folded sheet, not
+                // on its underside. Leave narrow paint islands visible.
+                float crust=smoothstep(.32,.66,.32*freckles+.31*chip+.25*ageZone+.21*tooth);
+                float ooze=smoothstep(.27,.81,n.y)*(.18+.67*crust);
+                vec3 clay=mix(vec3(.044,.036,.021),vec3(.132,.110,.075),crust);
+                base=mix(base,clay*(.23+3.52*gr+.22*chip),ooze);
+                rough=mix(rough,.96,ooze);
+                f0=mix(f0,.006,ooze);
+                bump+=.0027*close*crust;
             }
             if(kind==KIND_SHACKLE) base=mix(base,metal*.69,.44*side);
             slope+=transpose(rot)*fines.slope*2.6;

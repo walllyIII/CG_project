@@ -437,10 +437,31 @@ void App::updateArgus(float dt, bool snap) {
     envNumber("TITANIC_ARGUSH", height);     // dev: placement experiments
     envNumber("TITANIC_ARGUSLEAD", lead);
     lead *= 1.f - .76f*bay;
+    // Stay to port of the well on the run past the foremast. Rake across
+    // the bent plates, then hold above No. 3 instead of following the ROV
+    // down through the roof. The recovery station has priority above.
+    const float wellPass=m_freecam ?
+        glm::smoothstep(25.f,32.f,cam.position.z)*(1.f-glm::smoothstep(52.f,59.f,cam.position.z))*
+        (1.f-glm::smoothstep(10.4f,16.f,std::abs(cam.position.x)))*
+        (1.f-glm::smoothstep(19.f,26.f,cam.position.y)) : 0.f;
     const glm::vec3 subject = cam.position + viewForward * range;
+    const float brow=glm::smoothstep(38.f,44.f,cam.position.z)*
+                     glm::smoothstep(-.19f,.14f,viewForward.y)*glm::smoothstep(.4f,.8f,viewForward.z);
+    lead+=(.18f-.28f*brow)*wellPass*glm::smoothstep(4.f,14.f,range);
     const float horizontal = range * std::sqrt(std::max(0.0f, 1.0f - viewForward.y * viewForward.y));
     glm::vec3 wantPosition = cam.position + levelForward * (lead * horizontal);
     wantPosition.y = std::max(cam.position.y, subject.y) + height;
+    if (wellPass>0.f) {
+        const float under=1.f-glm::smoothstep(8.3f,13.8f,cam.position.y);
+        const float rake=glm::smoothstep(2.f,10.f,range);
+        glm::vec3 over=wantPosition;
+        over.x-=(2.4f-1.41f*brow)*rake+.51f;
+        over.y=std::max(18.6f,over.y+(.41f+1.19f*brow)*rake);
+        over.z=std::min(51.5f,over.z);
+        const float along=glm::smoothstep(43.3f,48.7f,cam.position.z);
+        const glm::vec3 hover(1.25f,18.6f,glm::mix(42.9f,49.2f,along));
+        wantPosition=glm::mix(wantPosition,glm::mix(over,hover,under),wellPass);
+    }
     const glm::vec3 wantTarget = subject;
 
     using namespace hull::shape;

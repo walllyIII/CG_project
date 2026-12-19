@@ -857,6 +857,19 @@ int main() {
             using namespace work_lamps;
             require(target(.42f)==1.f && target(2.f)==0.f && target(0.f)==0.f,"arm limits");
             require(extend(.12f,1.f)==.12f && extend(.85f,1.f)<.15f,"inboard lamps");
+            for(int a=0;a<12;++a) {
+                const float yaw=a*.52359878f;
+                vec3 last;
+                for(int j=-90;j<=90;++j) {
+                    const float t=j*.01745329f;
+                    vec3 aim(std::sin(t)*std::cos(yaw),-std::cos(t),std::sin(t)*std::sin(yaw));
+                    const auto right=floodAxis(aim);
+                    require(finite(right) && std::abs(glm::length(right)-1.f)<.0001f &&
+                            std::abs(glm::dot(aim,right))<.0001f,"invalid flood basis");
+                    require(j==-90 || glm::dot(last,right)>.9998f,"key and fill changed sides");
+                    last=right;
+                }
+            }
             DepthPatch d;
             d.fill(1.f);
             d[4]=.8f;

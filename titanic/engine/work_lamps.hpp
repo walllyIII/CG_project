@@ -1,10 +1,20 @@
 #pragma once
 
+#include "engine/math.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
 
 namespace work_lamps {
+// Minimal rotation taking straight down onto the unit aim vector. Keep
+// the hot side of the bar on the same physical arm through a vertical
+// pass. World-up cross aim would swap the key and fill at the pole.
+// An upside-down cut (outside the working hemisphere) needs its own seed.
+inline glm::vec3 floodAxis(glm::vec3 d) {
+    if(d.y>.9999f) return glm::normalize(glm::cross(glm::vec3(0,0,1),d));
+    return glm::normalize(glm::vec3(-1,0,0)+(d+glm::vec3(0,-1,0))*(d.x/(1.f-d.y)));
+}
+
 // The same depth readback drives the range display and the folding arms.
 // Return metres along the lens axis. Zero means the ray reached open water.
 inline float metres(float depth,float nearZ,float farZ) {
