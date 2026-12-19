@@ -216,6 +216,49 @@ void checkRelic(const MeshData& shell, const MeshData& trim, const MeshData& oxi
     require(maxTurn<2.8f && maxJump<.01f,"B-64 camera or handoff discontinuity");
 }
 
+// Independently sample every tenth of a second. Check the swept optical
+// centre against the real triangles, and a pilot takeover against the
+// coarser manoeuvring volumes. A path can pass one test and fail the other.
+void checkKeel(const MeshData& bow,const MeshData& gear,const Room& hold,vec3 center) {
+    require(nextTourShot(kKeelShot)==kKeelShot && rovOnly(kKeelShot),"cargo loop");
+    ViewPose prev=fixedView(kKeelShot);
+    const int samples=10*tourSeconds(kKeelShot);
+    float arc=0.f,maxJump=0.f,maxTurn=0.f;
+    int entries=0;
+    for(int i=0;i<=samples;++i) {
+        auto pose=tourPose(kKeelShot,float(i)/samples);
+        auto p=pose.position;
+        auto move=p-prev.position;
+        const float distance=glm::length(move);
+        require(finite(p) && std::isfinite(pose.pitchDeg) && std::isfinite(pose.yawDeg) &&
+                std::abs(pose.pitchDeg)<84.f && distance<.185f &&
+                (i?distance>1.e-5f:distance<1.e-5f),"cargo path speed or opening pose");
+        const float turn=std::hypot(std::remainder(pose.yawDeg-prev.yawDeg,360.f),pose.pitchDeg-prev.pitchDeg);
+        maxTurn=std::max(maxTurn,turn);
+        if(i)for(auto part:{&gear,&hold.mesh,&bow})
+            require(!hit(*part,-1,prev.position,move/distance,0,distance),
+                    "cargo camera intersects wreck at "+std::to_string(i));
+        if(p.y<center.y && prev.position.y>=center.y) {
+            ++entries;
+            require(glm::length(p-center)<.78f,"camera missed No. 3");
+        }
+        Rov pilot;
+        pilot.setPose(p,pose.yawDeg,pose.pitchDeg);
+        pilot.update(1.f/60.f,PilotInput{});
+        auto jump=glm::length(pilot.state().position-p);
+        if(jump>.01f && jump>maxJump)
+            std::fprintf(stderr,"cargo handoff %d (%.2f %.2f %.2f) moved %.4f\n",i,p.x,p.y,p.z,jump);
+        maxJump=std::max(maxJump,jump);
+        arc+=distance;
+        prev=pose;
+    }
+    float floor;
+    require(arc>35.f && entries==1 && collision::roomFloorAt(prev.position,floor) &&
+            prev.position.y>floor+.85f && prev.position.y<1.f,"cargo end");
+    std::printf("PASS Keel: %d samples, %.2fm, max turn %.2f deg, hand-off %.5fm\n",samples,arc,maxTurn,maxJump);
+    require(maxTurn<2.8f && maxJump<.01f,"cargo camera or handoff discontinuity");
+}
+
 void checkWell(const MeshData& bow,const Room& hold) {
     auto gear=deckgear::build();
     geometry(gear,"well-deck structure and rigging");
@@ -280,6 +323,7 @@ void checkWell(const MeshData& bow,const Room& hold) {
         }
         require(leg?rov.state().position.y>12.f:rov.state().position.y<6.f,"ROV blocked at No. 3");
     }
+    checkKeel(bow,gear,hold,center);
     collision::clearCarvedRooms();
     std::printf("PASS No. 2 and 3 cargo mouths, three load seats, clear ceiling, suit and ROV round trip\n");
 }

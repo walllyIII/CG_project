@@ -48,7 +48,12 @@ ViewPose riftTourPose(float u);
 constexpr int kRelicShot = 28;
 constexpr int kRelicSeconds = 36;
 ViewPose relicTourPose(float u);
-constexpr bool rovOnly(int shot) { return shot==kStandOffShot || shot==kRelicShot; }
+
+// Descend past the folded bridge into the hold through No. 3.
+constexpr int kKeelShot = 29;
+constexpr int kKeelSeconds = 44;
+ViewPose keelTourPose(float u);
+constexpr bool rovOnly(int shot) { return shot==kStandOffShot || shot==kRelicShot || shot==kKeelShot; }
 
 // Five interior inspection shots, sharing their numbers with fixed views.
 // These are cuts between rooms, separate from the continuous recovery route.
@@ -61,3 +66,7 @@ constexpr int nextTourShot(int shot) {
     return isCabinShot(shot) ? (shot==kCabinLast?kCabinFirst:shot+1) : shot%kSurveyShots+1;
 }
 ViewPose cabinTourPose(int shot, float u);
+
+// Interactive tours, the benchmark and the recorder all follow the same rail.
+int tourSeconds(int shot);
+ViewPose tourPose(int shot, float u);

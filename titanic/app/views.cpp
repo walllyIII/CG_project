@@ -50,6 +50,7 @@ ViewPose fixedView(int index) {
     switch (index) {
         case kStandOffShot: return standOffPose(0.f);
         case kRelicShot: return relicTourPose(0.f);
+        case kKeelShot: return keelTourPose(0.f);
         case 0:
             // Keep this historic view in the descent path and on the 1 key.
             return makeView("near survey", glm::vec3(12.0f, 15.0f, -22.0f), glm::vec3(0.0f, 10.5f, -2.0f),
@@ -316,11 +317,26 @@ ViewPose riftTourPose(float u) {
                     catmullRom(a.aim,b.aim,c.aim,d.aim,t),kLampsOut);
 }
 
+namespace {
+struct TrackingKey { glm::vec3 eye, aim; };
+
+// Use physical targets to avoid interpolating wrapped headings. Knot
+// spacing contracts for the close view at the end of each descent.
+template <std::size_t N>
+ViewPose trackingShot(float u, const char* name, const TrackingKey (&k)[N]) {
+    constexpr int last=int(N)-1;
+    u=clampf(u,0.f,1.f);
+    float scaled=last*(.77f*u+.23f*smoothstep01(u));
+    int i=std::min(int(scaled),last-1);
+    float t=scaled-i;
+    const auto &a=k[std::max(0,i-1)], &b=k[i], &c=k[i+1], &d=k[std::min(i+2,last)];
+    return makeView(name,catmullRom(a.eye,b.eye,c.eye,d.eye,t),
+                    catmullRom(a.aim,b.aim,c.aim,d.aim,t),kLampsOut);
+}
+} // namespace
+
 ViewPose relicTourPose(float u) {
-    // Interpolate physical targets rather than wrapped headings. Knot spacing
-    // contracts inside the stateroom for a slow, close look at the key.
-    struct Key { glm::vec3 eye, aim; };
-    static const Key k[]={
+    static const TrackingKey k[]={
         {{18.970f,13.760f,135.340f},{11.910f,15.660f,130.550f}},
         {{17.600f,14.430f,134.120f},{11.310f,15.970f,130.230f}},
         {{16.330f,15.220f,132.670f},{11.240f,15.900f,130.090f}},
@@ -347,14 +363,48 @@ ViewPose relicTourPose(float u) {
         {{8.460f,15.940f,114.980f},{7.280f,15.266f,114.820f}},
         {{8.310f,15.860f,114.980f},{7.280f,15.266f,114.820f}}
     };
-    constexpr int last=int(sizeof(k)/sizeof(k[0]))-1;
-    u=clampf(u,0.f,1.f);
-    float scaled=last*(.77f*u+.23f*smoothstep01(u));
-    int i=std::min(int(scaled),last-1);
-    float t=scaled-i;
-    const auto &a=k[std::max(0,i-1)], &b=k[i], &c=k[i+1], &d=k[std::min(i+2,last)];
-    return makeView("B-64 relic",catmullRom(a.eye,b.eye,c.eye,d.eye,t),
-                    catmullRom(a.aim,b.aim,c.aim,d.aim,t),kLampsOut);
+    return trackingShot(u,"B-64 relic",k);
+}
+
+ViewPose keelTourPose(float u) {
+    // Pass the winch, rise over the collapsed derrick and the three
+    // load seats. Pivot around the mast and slip down No. 3 to the car.
+    static const TrackingKey k[]={
+        {{-4.250f,16.260f,29.620f},{-0.400f,10.920f,48.970f}},
+        {{-4.660f,14.960f,30.330f},{-0.720f,10.730f,45.700f}},
+        {{-4.820f,13.450f,31.200f},{-1.890f,10.090f,40.410f}},
+        {{-4.520f,12.180f,32.360f},{-2.770f,9.670f,37.070f}},
+        {{-3.820f,11.420f,33.270f},{-3.060f,9.750f,36.350f}},
+        {{-2.840f,11.220f,33.840f},{-3.230f,9.690f,36.400f}},
+        {{-1.990f,11.360f,34.270f},{-3.130f,9.780f,36.580f}},
+        {{-1.460f,11.810f,34.760f},{-2.410f,9.950f,37.820f}},
+        {{-1.120f,12.380f,35.480f},{-0.800f,10.480f,40.200f}},
+        {{-0.720f,12.930f,36.710f},{-0.120f,10.760f,43.420f}},
+        {{-0.250f,13.320f,38.210f},{-0.350f,11.180f,47.730f}},
+        {{0.580f,13.610f,39.940f},{-0.600f,12.150f,51.740f}},
+        {{1.660f,13.770f,41.530f},{-0.640f,13.860f,53.910f}},
+        {{2.560f,14.070f,42.880f},{-1.000f,15.700f,54.770f}},
+        {{3.040f,14.390f,43.970f},{-1.580f,16.160f,54.760f}},
+        {{2.930f,14.340f,44.980f},{-1.730f,15.300f,54.130f}},
+        {{2.550f,13.940f,45.870f},{-1.680f,13.230f,52.180f}},
+        {{2.100f,13.300f,46.470f},{-1.540f,11.950f,51.350f}},
+        {{1.640f,12.890f,46.940f},{-0.690f,10.310f,50.670f}},
+        {{1.150f,12.510f,47.540f},{-0.370f,8.060f,49.750f}},
+        {{0.720f,11.950f,48.130f},{-0.670f,5.810f,49.340f}},
+        {{0.490f,11.070f,48.570f},{-1.040f,3.530f,49.180f}},
+        {{0.400f,9.860f,48.830f},{-1.180f,2.220f,48.850f}},
+        {{0.420f,8.470f,48.920f},{-1.080f,1.150f,48.320f}},
+        {{0.620f,7.060f,48.970f},{-0.740f,0.410f,47.920f}},
+        {{1.100f,5.830f,48.930f},{-0.440f,-0.180f,47.970f}},
+        {{1.750f,4.520f,48.340f},{-0.170f,-0.480f,47.930f}},
+        {{2.180f,3.290f,47.570f},{0.080f,-0.660f,47.990f}},
+        {{2.280f,2.180f,46.670f},{0.070f,-0.780f,47.940f}},
+        {{2.100f,1.200f,46.020f},{-0.190f,-0.810f,47.760f}},
+        {{1.620f,0.500f,45.610f},{-0.370f,-0.890f,47.350f}},
+        {{1.110f,0.100f,45.140f},{-0.520f,-0.990f,47.010f}},
+        {{0.880f,-0.120f,44.860f},{-0.610f,-1.050f,46.820f}}
+    };
+    return trackingShot(u,"Foremast to cargo",k);
 }
 
 ViewPose cabinTourPose(int shot, float u) {
@@ -404,4 +454,31 @@ ViewPose cabinTourPose(int shot, float u) {
     const Point &a=k[i>0?i-1:0], &b=k[i], &c=k[i+1], &d=k[i<3?i+2:4];
     return makeView("cabin",catmullRom(a.eye,b.eye,c.eye,d.eye,t),
                     catmullRom(a.look,b.look,c.look,d.look,t),kLampsOut);
+}
+
+int tourSeconds(int shot) {
+    switch(shot) {
+        case kStandOffShot: return kStandOffSeconds;
+        case kRelicShot: return kRelicSeconds;
+        case kKeelShot: return kKeelSeconds;
+        case kRiftShot: return kRiftSeconds;
+        case kPromenadeShot: return kPromenadeSeconds;
+        case kFractureShot: return kFractureSeconds;
+        default: return isCabinShot(shot) ? kCabinSeconds : kSurveySeconds;
+    }
+}
+
+ViewPose tourPose(int shot, float u) {
+    switch(shot) {
+        case kStandOffShot: return standOffPose(u);
+        case kRelicShot: return relicTourPose(u);
+        case kKeelShot: return keelTourPose(u);
+        case kRiftShot: return riftTourPose(u);
+        case kPromenadeShot: return promenadeTourPose(u);
+        case kFractureShot: return fractureTourPose(u);
+        default:
+            if(isCabinShot(shot)) return cabinTourPose(shot,u);
+            if(shot>=1 && shot<=kSurveyShots) return bowTourPose(shot,u);
+            return recordPathPose(u);
+    }
 }

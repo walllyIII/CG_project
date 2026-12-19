@@ -1002,11 +1002,13 @@ void App::handleHotkeys(bool keyboard) {
     }
     if (m_freecam && (input.pressed(GLFW_KEY_Y) || input.pressed(GLFW_KEY_U) ||
                       input.pressed(GLFW_KEY_HOME) || input.pressed(GLFW_KEY_F10) ||
-                      input.pressed(GLFW_KEY_END) || input.pressed(GLFW_KEY_PAGE_DOWN))) {
+                      input.pressed(GLFW_KEY_END) || input.pressed(GLFW_KEY_PAGE_DOWN) ||
+                      input.pressed(GLFW_KEY_PAGE_UP))) {
         const bool promenade=input.pressed(GLFW_KEY_HOME);
         const bool cabin=input.pressed(GLFW_KEY_U);
         const bool fracture=input.pressed(GLFW_KEY_F10);
-        const int start=input.pressed(GLFW_KEY_PAGE_DOWN)?kRelicShot:
+        const int start=input.pressed(GLFW_KEY_PAGE_UP)?kKeelShot:
+                        input.pressed(GLFW_KEY_PAGE_DOWN)?kRelicShot:
                         input.pressed(GLFW_KEY_END)?kRiftShot:promenade?kPromenadeShot:
                         fracture?kFractureShot:cabin?kCabinFirst:1;
         const bool sameTour=m_surveyShot==start || (cabin && isCabinShot(m_surveyShot)) ||
@@ -1250,7 +1252,7 @@ void App::drawUi(float dt) {
                 "Shift          thruster boost   Alt        fine control\n"
                 "ROV: Q / E  down / up   RMB  zoom    wheel  thruster gain\n"
                 "ROV: F4  45m   Y  bow   U  cabins   F10  fracture   I  hatch   J  room\n"
-                "Home  promenade   End  ascent   PgDn  torn side to B-64 key (ROV)\n"
+                "Home  promenade   End  ascent   PgDn  B-64 key   PgUp  mast to hold\n"
                 "Suit: F  track salvage / B-64   J  dive log   Q  bearing   E  inspect\n"
                 "Suit: I  refit   L  lights    MMB  aim work lamp    RMB  clear silt\n"
                 "Z  depth hold    X  level the camera    K  scaling lasers\n"
@@ -1296,13 +1298,13 @@ void App::runInteractive() {
     // Hold the entry pose while the driver specializes its first draws.
     // Do this once before starting the tour clock, never on user input or
     // when looping. Don't advance the mission, update inputs or swap buffers.
-    if (m_freecam && m_surveyShot == kRelicShot) {
+    if (m_freecam && (m_surveyShot == kRelicShot || m_surveyShot == kKeelShot)) {
         const double begin = m_window->time();
         for (int i = 0; i < 4; ++i)
             renderFrame(m_time, 1.0f / 60.0f, i == 0, false, false);
         m_cameraCut = false;
         glFinish();
-        logger::info("Relic: settled opening pose in %.1f ms before movement",
+        logger::info("ROV: settled opening pose in %.1f ms before movement",
                      1000.0 * (m_window->time() - begin));
     }
     double last = m_window->time();
@@ -1390,13 +1392,8 @@ void App::runInteractive() {
         if (m_freecam && m_surveyShot) {
             readPilot(false);  // discard accumulated mouse deltas
             const bool cabin=isCabinShot(m_surveyShot);
-            const bool fracture=m_surveyShot==kFractureShot;
             const bool remote=m_surveyShot==kStandOffShot;
-            const bool promenade=m_surveyShot==kPromenadeShot;
-            const bool rift=m_surveyShot==kRiftShot;
-            const bool relic=m_surveyShot==kRelicShot;
-            const float duration=relic ? kRelicSeconds : rift ? kRiftSeconds : remote ? kStandOffSeconds : promenade ? kPromenadeSeconds :
-                                 fracture ? kFractureSeconds : cabin ? kCabinSeconds : kSurveySeconds;
+            const float duration=tourSeconds(m_surveyShot);
             if(m_surveyElapsed>=duration) {
                 m_surveyElapsed-=duration;
                 m_surveyShot=nextTourShot(m_surveyShot);
@@ -1404,9 +1401,7 @@ void App::runInteractive() {
             }
             if(cabin) m_viewIndex=m_surveyShot;
             const float t=m_surveyElapsed/duration;
-            const auto pose=relic ? relicTourPose(t) : rift ? riftTourPose(t) : remote ? standOffPose(t) : promenade ? promenadeTourPose(t) :
-                            fracture ? fractureTourPose(t) :
-                            cabin ? cabinTourPose(m_surveyShot,t) : bowTourPose(m_surveyShot,t);
+            const auto pose=tourPose(m_surveyShot,t);
             m_rov.setPose(pose.position,pose.yawDeg,pose.pitchDeg,remote);
             if(!m_timeFrozen && !m_panelVisible) m_surveyElapsed+=dt;
         } else if (m_freecam) {
@@ -1677,13 +1672,7 @@ void App::setPathPose(int frame, int totalFrames) {
     }
     const float u = totalFrames > 1 ? (float)frame / (float)(totalFrames - 1) : 0.0f;
     // The benchmark and recorder must see the same pose and light rig.
-    const ViewPose p = m_pathShot==kRelicShot ? relicTourPose(u)
-                     : m_pathShot==kRiftShot ? riftTourPose(u)
-                     : m_pathShot==kPromenadeShot ? promenadeTourPose(u)
-                     : m_pathShot==kFractureShot ? fractureTourPose(u)
-                     : isCabinShot(m_pathShot) ? cabinTourPose(m_pathShot, u)
-                     : m_pathShot >= 1 && m_pathShot <= kSurveyShots ? bowTourPose(m_pathShot, u)
-                     : recordPathPose(u);
+    const ViewPose p = m_pathShot ? tourPose(m_pathShot,u) : recordPathPose(u);
     if (m_freecam) m_rov.setPose(p.position, p.yawDeg, p.pitchDeg);
     else setActivePose(p.position, p.yawDeg, p.pitchDeg);
     m_params.lightSeparation = m_freecam && m_pathShot == 0 ? kLampsOut : p.lightSeparation;
