@@ -153,7 +153,12 @@ bool Renderer::init(int width, int height) {
 
     material_noise::init(m_noisePlane, m_noiseVolume);
     glCreateBuffers(1, &m_rangePbo);
-    glNamedBufferData(m_rangePbo, sizeof(work_lamps::DepthPatch), nullptr, GL_STREAM_READ);
+    // Only nine floats. A coherent mapping avoids a fresh synchronous
+    // buffer read while the next frame's scene is already in flight.
+    constexpr GLbitfield access=GL_MAP_READ_BIT|GL_MAP_PERSISTENT_BIT|GL_MAP_COHERENT_BIT;
+    glNamedBufferStorage(m_rangePbo,sizeof(work_lamps::DepthPatch),nullptr,access);
+    m_rangeMapped=glMapNamedBufferRange(m_rangePbo,0,sizeof(work_lamps::DepthPatch),access);
+    if(!m_rangeMapped) logger::warn("range mapping unavailable, using buffered depth reads");
 
     if (!createTargets(width, height)) return false;
 
@@ -270,6 +275,7 @@ void Renderer::shutdown() {
     if (m_shadowCompareSampler) { glDeleteSamplers(1, &m_shadowCompareSampler); m_shadowCompareSampler = 0; }
     if (m_shadowRawSampler) { glDeleteSamplers(1, &m_shadowRawSampler); m_shadowRawSampler = 0; }
     resetCenterRange();
+    if (m_rangeMapped) { glUnmapNamedBuffer(m_rangePbo); m_rangeMapped=nullptr; }
     if (m_rangePbo) { glDeleteBuffers(1, &m_rangePbo); m_rangePbo = 0; }
     tex::destroy(m_noisePlane);
     tex::destroy(m_noiseVolume);
@@ -702,19 +708,27 @@ void Renderer::resetCenterRange() {
     m_lampRange = m_lampFold = 0.f;
 }
 
-void Renderer::updateCenterRange(bool interactive) {
-    if (m_width<3 || m_height<3) return;
-    if (m_rangeFence) {
-        // Offline frames require deterministic one-frame latency. In play,
-        // keep the last reading if the previous depth pass is still in flight.
-        if (interactive && glClientWaitSync(m_rangeFence, 0, 0) == GL_TIMEOUT_EXPIRED) return;
-        glDeleteSync(m_rangeFence);
-        work_lamps::DepthPatch d{};
-        glGetNamedBufferSubData(m_rangePbo, 0, sizeof(d), d.data());
-        m_centerRange=work_lamps::metres(d[4],m_rangeNear,m_rangeFar);
-        m_lampRange=work_lamps::median(d,m_rangeNear,m_rangeFar);
-        m_lampSample=true;
-    }
+void Renderer::readCenterRange(bool interactive) {
+    if (!m_rangeFence) return;
+    // Never overwrite an unread patch in play. Offline frames always use
+    // their immediate predecessor so consecutive exports remain identical.
+    const GLenum state=glClientWaitSync(m_rangeFence,interactive ? 0 : GL_SYNC_FLUSH_COMMANDS_BIT,
+                                       interactive ? 0 : GL_TIMEOUT_IGNORED);
+    if (state==GL_TIMEOUT_EXPIRED) return;
+    glDeleteSync(m_rangeFence);
+    m_rangeFence=nullptr;
+    work_lamps::DepthPatch d{};
+    if(m_rangeMapped && state!=GL_WAIT_FAILED)
+        std::memcpy(d.data(),m_rangeMapped,sizeof(d));
+    else
+        glGetNamedBufferSubData(m_rangePbo,0,sizeof(d),d.data());
+    m_centerRange=work_lamps::metres(d[4],m_rangeNear,m_rangeFar);
+    m_lampRange=work_lamps::median(d,m_rangeNear,m_rangeFar);
+    m_lampSample=true;
+}
+
+void Renderer::submitCenterRange() {
+    if (m_rangeFence || m_width<3 || m_height<3) return;
     glBindFramebuffer(GL_READ_FRAMEBUFFER, m_sceneFbo.fbo);
     glBindBuffer(GL_PIXEL_PACK_BUFFER, m_rangePbo);
     glReadPixels(m_width/2-1, m_height/2-1, 3, 3, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
@@ -784,6 +798,9 @@ void Renderer::render(const FrameInput& frame, const Scene& scene, const RenderP
     } else if (m_lampSample) {
         m_lampFold=work_lamps::follow(m_lampFold,m_lampRange,frame.dt);
     }
+    // Keep the original one-tick lag between range display and lamp arms.
+    // Consume the old patch before queuing any new shadow or surface work.
+    readCenterRange(frame.interactive);
     updateLights(frame,params);
     bakeProbes(params);
 
@@ -809,7 +826,7 @@ void Renderer::render(const FrameInput& frame, const Scene& scene, const RenderP
     // 2. opaque surfaces
     opaquePass(scene, params, frame.time);
     m_timers.mark(PassTimers::Surfaces);
-    updateCenterRange(frame.interactive);
+    submitCenterRange();
 
     // 2a. deferred decals: rust run-off, silt piles, drag grooves, footprints. They
     // multiply the lit colour, so they inherit the local lighting and vanish in the dark.
