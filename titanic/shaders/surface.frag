@@ -537,6 +537,15 @@ void main() {
             albedo=mix(vec3(.265,.234,.182),vec3(.066,.048,.036),damage);
             rough=mix(.36,.81,damage);
             f0=.046;
+            if(uRoomId==1 && vWear>.7) {
+                // Opaque mineral residue on the remaining glass fragments.
+                float crust=smoothstep(.32,.68,.6*scuff+.21*pore+.31*damage);
+                albedo=mix(vWear>.9?vec3(.071,.094,.076):vec3(.186,.146,.075),vec3(.012,.018,.016),crust);
+                rough=.31+.51*crust;
+                f0=.071-.043*crust;
+                dust*=.23;
+                height*=.22;
+            }
             if(uRoomId==2) {
                 // The remaining prisms are cloudy and the old dial has
                 // picked up water stains under its missing crystal.
@@ -623,6 +632,32 @@ void main() {
             float weave=.5+.5*sin(dot(P,vec3(461.,320.,207.)));
             albedo=mix(vec3(.19,.158,.108),vec3(.053,.058,.048),clamp(.48*vWear+.52*damage,0.,1.));
             albedo*=.86+.14*weave*nearFade;
+            if(uRoomId==1) {
+                float stain=fbm3(P*vec3(5.61,8.32,6.26),3);
+                float water=smoothstep(.29,.71,.55*stain+.29*scuff+.22*pore);
+                if(vWear>.70) {
+                    // Sacking, with a pair of broken woven selvage stripes
+                    // going around each bag. UV follows every gathered neck.
+                    float band=abs(vUv.y-.312);
+                    float dye=1.-smoothstep(.006,.017,min(band,abs(band-.044)));
+                    float fold=sin(56.5487*vUv.x+.84*sin(23.*vUv.y)+.71*scuff);
+                    float furrow=smoothstep(.46,.94,fold)*smoothstep(.19,.74,vUv.y);
+                    float grain=.5+.5*cos(802.*vUv.x)*cos(423.*vUv.y);
+                    float fibres=fadeOut(.0012,.0047,px);
+                    float cuff=smoothstep(.51,.78,vUv.y);
+                    albedo=mix(vec3(.135,.092,.045),vec3(.018,.022,.016),water);
+                    albedo=mix(albedo,vec3(.014,.021,.018),dye*.66);
+                    albedo*=(.74+.39*scuff+.24*(grain-.5)*fibres)*(1.-.27*furrow-.12*cuff);
+                    height+=.008*furrow+.0011*grain*fibres;
+                } else if(vWear<.32) {
+                    // Soft, nearly black leather over the surviving springs.
+                    float seam=1.-smoothstep(.002,.022,abs(vUv.x-.25));
+                    albedo=mix(vec3(.068,.018,.006),vec3(.016,.009,.006),water);
+                    albedo*=.63+.53*pore+.27*seam;
+                    height+=.001*seam+.00048*pore;
+                } else albedo*=.26;
+                dust*=.64;
+            }
             if(uRoomId==5) {
                 float blot=fbm3(P*vec3(8.3,6.78,8.1),3);
                 albedo=mix(vec3(.094,.076,.038),vec3(.015,.015,.011),smoothstep(.21,.78,.29*scuff+.69*blot));
@@ -658,8 +693,9 @@ void main() {
                     dust=.1*damage;
                 }
             }
-            f0=.019;
-            rough=.91;
+            bool leather=uRoomId==1 && vWear<.32;
+            f0=leather?.036:.019;
+            rough=leather?.67:.91;
         } else if(kind==KIND_GARNET) {
             // Facet-dependent absorption. Keep the polished crown free of patina.
             albedo=mix(vec3(.241,.003,.012),vec3(.030,.001,.005),clamp(vWear+.14*scuff,0.,1.));
@@ -678,6 +714,12 @@ void main() {
             rough=mix(.50,.90,clamp(.46*eroded+.63*patina,0.,1.));
             dust=.04*patina;
             height*=.29;
+        }
+        if(kind==KIND_BRASS && uRoomId==1 && vWear>.37) {
+            float dirt=smoothstep(.24,.72,.68*scuff+.24*pore+.16*damage);
+            albedo=mix(albedo*.51,vec3(.022,.034,.025),.74*dirt);
+            f0=min(f0,.069)*(1.-.56*dirt);
+            rough=max(.55,rough+.09*dirt);
         }
         if(kind==KIND_BRASS && uRoomId==4 && vWear>=.31) {
             float stain=fbm3(P*vec3(6.,2.,6.)+vWear,2);
@@ -713,6 +755,13 @@ void main() {
         f0=mix(.113,.021,bloom);
         rough=mix(.46,.86,bloom);
         height=.00065*vnoise3(P*55.)*nearFade;
+        if(uRoomId==1 && vWear>.47) {
+            float run=fbm3(P*vec3(17.41,5.34,12.8),3);
+            float tarnish=smoothstep(.41,.75,.59*run+.23*roughCast+.2*bloom);
+            albedo=mix(albedo*.76,vec3(.016,.023,.017),.67*tarnish);
+            f0*=.61-.33*tarnish;
+            rough=mix(rough,.84,.24+.53*tarnish);
+        }
         if(uRoomId==4) {
             float scale=smoothstep(.31,.72,.55*roughCast+.37*vnoise3(P*67.)+.23*bloom);
             albedo=mix(albedo,vec3(.016,.031,.021),.66*scale);

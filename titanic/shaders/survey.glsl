@@ -563,11 +563,18 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
                     f0=.032;
                 }
             }
-            if (uRoomId==1 && tube) base=mix(base,vec3(.028,.041,.026),.48*patina);
             if (kind==KIND_SHACKLE) base*=.55+.23*chip;
             if (uRoomId==5 && tube) base*=.4;
             if(uRoomId==1 && !tube && kind==KIND_SHACKLE) base*=.67;
-            if(uRoomId==1 && tube) base*=1.24;
+            if(uRoomId==1 && tube) {
+                float corrosion=smoothstep(.42,.81,.37*chip+.39*runoff+.43*patina+.18*relief);
+                vec3 paint=mix(vec3(.011,.021,.017),vec3(.028,.058,.044),aged);
+                vec3 exposed=mix(vec3(.043,.016,.005),vec3(.18,.057,.018),chip);
+                base=mix(base,mix(paint,exposed,corrosion),.71)*(.49+.49*chip);
+                rough=.57+.31*corrosion;
+                f0=.038-.016*corrosion;
+                bump+=.0015*corrosion;
+            }
             if(uRoomId==2 && kind==KIND_SHACKLE) base*=1.82;
             if(uRoomId==3) base*=1.+.52*smoothstep(10.15,11.1,y);
             // Real relief at two scales masks the broad value noise.
@@ -602,7 +609,7 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
             }
             if (tube && uRoomId==1) {
                 float scar=smoothstep(.50,.82,.55*tooth+.24*weep+.26*freckles+.37*ageZone);
-                base=mix(base,streak,.65*scar);
+                base=mix(base,.51*streak,.64*scar);
             }
             if(kind==KIND_SHACKLE) base=mix(base,metal*.69,.44*side);
             slope+=transpose(rot)*fines.slope*2.6;
@@ -646,11 +653,22 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
             f0=.006; rough=.96;
         }
         if (drift && uRoomId==1) {
-            float seat=length((P.xz-vec2(.32,47.94))/vec2(1.67,2.24));
+            vec2 origin=P.xz-vec2(.2,48.);
+            vec2 car=mat2(.829,.559,-.559,.829)*origin;
+            float seat=length(car/vec2(1.34,2.18));
             float embankment=abs(P.x)*.14+abs(P.z-44.)*.032;
             float filth=clamp(.82-.68*seat+.57*embankment+.35*raking-.18*chip,0.,1.);
             base*=vec3(.96,.81,.68)*(.89-.47*filth);
             base*=.49+.89*aged;
+            vec2 delta=abs(car-vec2(0.,.026))-vec2(.70,.976);
+            float contact=length(delta/vec2(.174,.352));
+            float radius=smoothstep(.31,1.27,seat+.22*(chip-.45));
+            float leak=exp(-length((car-vec2(.217,-1.14))/vec2(.47,.63)));
+            base*=.47+.53*radius;
+            base*=1.-.62*exp(-1.71*contact);
+            base=mix(base,vec3(.027,.012,.003),.74*leak);
+            float axle=abs(length(car-vec2(1.22,.25))-.417);
+            base*=1.-.385*exp(-axle*18.);
             float crushed=fbm2(vec2(P.x*12.+P.z*.74,P.z*9.15),2);
             bump+=.013*close*crushed;
             rough=.97;
@@ -666,6 +684,12 @@ void surveyWeather(vec3 P, vec3 n, int kind, float distanceToEye, float wear, fl
                 base=mix(base*vec3(.59,.42,.34),fibre,.36+.33*wear);
                 base*=.61+1.01*aged-.31*decay;
                 base*=.43+.67*chip+.48*runoff;
+                if(uRoomId==1) {
+                    float softRot=smoothstep(.33,.77,.28*chip+.28*aged+.4*runoff+.23*relief);
+                    vec3 oak=mix(vec3(.019,.01,.004),vec3(.107,.055,.022),split);
+                    base=mix(base,oak,.62)*(.766-.41*softRot);
+                    bump+=.0015*softRot;
+                }
                 if(uRoomId==2) {
                     float channel=fbm2(uv*vec2(53.,3.1)+vec2(1.37*aged,2.4*runoff),3);
                     float openPore=smoothstep(.33,.78,.47*channel+.32*chip+.36*runoff+.18*relief);

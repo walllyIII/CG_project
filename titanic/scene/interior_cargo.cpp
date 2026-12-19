@@ -1,6 +1,7 @@
 ﻿#include "scene/interior_cargo.hpp"
 #include "scene/case_layout.hpp"
 #include "scene/geo.hpp"
+#include "scene/coachwork.hpp"
 #include "scene/hull.hpp"
 #include "engine/log.hpp"
 
@@ -589,8 +590,9 @@ void addCrate(MeshData& m, const glm::vec3& centre, float yawDeg, float rollDeg,
     m.kind = surface_kind::kTimber;
     const float th = 0.030f;
     auto face = [&](int axis, int sgn, int planks) {
-        const float L = (axis == 0 ? half.y : (axis == 1 ? half.x : half.x)) * 2.0f;
-        const float W = (axis == 0 ? half.z : (axis == 1 ? half.z : half.y)) * 2.0f;
+        // Horizontal covers run fore and aft, end planks run vertically.
+        const float L = (axis==1?half.z:half.y)*2.f;
+        const float W = (axis==0?half.z:half.x)*2.f;
         const float halfTh = (axis == 0 ? half.x : (axis == 1 ? half.y : half.z));
         for (int p = 0; p < planks; ++p) {
             const float t = ((float)p + 0.5f) / (float)planks;
@@ -624,8 +626,10 @@ void addCrate(MeshData& m, const glm::vec3& centre, float yawDeg, float rollDeg,
     if (state == 2) {
         for (int p = 0; p < 3; ++p) {
             const float t = ((float)p + 0.5f) / 3.0f;
-            geo::box(m, f, glm::vec3(-half.x + 2.0f * half.x * t, 0.0f, half.z + 0.25f + 0.12f * rng.next()),
-                     glm::vec3(half.x / 3.0f - 0.02f, half.y * 0.5f, th * 0.5f), 0.7f);
+            const float x=-half.x+2.f*half.x*t;
+            geo::Frame splinter=tiltedFrame(f.point({x,-half.y*.47f,half.z+.055f}),yawDeg,rollDeg,
+                                             pitchDeg+rng.range(8.f,26.f));
+            geo::box(m,splinter,{},glm::vec3(half.x/3.f-.02f,half.y*.64f,th*.5f),.7f);
         }
     } else {
         face(2, 1, 4);
@@ -639,7 +643,14 @@ void addCrate(MeshData& m, const glm::vec3& centre, float yawDeg, float rollDeg,
         }
     for (int st = 0; st < 2; ++st) {
         const float yy = -half.y + 2.0f * half.y * (0.28f + 0.44f * (float)st);
-        geo::box(m, f, glm::vec3(0.0f, yy, 0.0f), glm::vec3(half.x + 0.025f, 0.026f, half.z + 0.025f), 0.62f);
+        for(float s:{-1.f,1.f}) {
+            geo::box(m,f,{0,yy,s*(half.z+.021f)},{half.x+.027f,.026f,.008f},.62f);
+            geo::box(m,f,{s*(half.x+.021f),yy,0},{.008f,.026f,half.z+.027f},.62f);
+            for(float t:{-1.f,1.f}) {
+                auto a=f.point({t*(half.x-.038f),yy,s*(half.z+.019f)});
+                geo::cylinder(m,a,a+s*.022f*f.z,.012f,.009f,5,.41f);
+            }
+        }
     }
 }
 
@@ -652,24 +663,28 @@ void buildCrates(MeshData& m) {
     const Crate cs[] = {
         {41.6f, -3.9f, 12.0f, 0.0f, 0.0f, 0.62f, 0.46f, 0.55f, 0.0f, 0},
         {41.8f, -2.6f, -6.0f, 0.0f, 0.0f, 0.55f, 0.40f, 0.48f, 0.0f, 0},
-        {42.9f, -3.6f, 25.0f, 0.0f, 0.0f, 0.50f, 0.36f, 0.44f, 0.95f, 1},
+        {41.69f, -3.85f, 18.0f, 0.0f, 0.0f, 0.50f, 0.36f, 0.44f, 0.923f, 1},
         {43.4f, -2.2f, -18.0f, 0.0f, 0.0f, 0.45f, 0.34f, 0.40f, 0.0f, 0},
         {44.3f, -3.8f, 38.0f, 3.0f, -2.0f, 0.58f, 0.42f, 0.50f, 0.0f, 2},
         {44.7f, -2.4f, 8.0f, 0.0f, 0.0f, 0.44f, 0.33f, 0.42f, 0.0f, 0},
         {45.2f, 3.5f, -14.0f, 0.0f, 0.0f, 0.55f, 0.42f, 0.50f, 0.0f, 1},
         {45.5f, 2.2f, 6.0f, 0.0f, 0.0f, 0.48f, 0.36f, 0.44f, 0.0f, 0},
-        {46.9f, 3.9f, 30.0f, 2.0f, 1.0f, 0.50f, 0.38f, 0.46f, 0.80f, 1},
+        {45.27f, 3.58f, -3.0f, 0.0f, 0.0f, 0.50f, 0.38f, 0.46f, 0.836f, 1},
         {46.3f, 4.2f, -8.0f, 0.0f, 0.0f, 0.40f, 0.30f, 0.36f, 0.0f, 2},
         {55.3f, -4.2f, 20.0f, 0.0f, 0.0f, 0.56f, 0.40f, 0.48f, 0.0f, 0},
         {56.1f, -3.4f, -12.0f, 0.0f, 0.0f, 0.50f, 0.36f, 0.44f, 0.0f, 1},
         {56.6f, -4.4f, 44.0f, 4.0f, -3.0f, 0.46f, 0.34f, 0.40f, 0.0f, 2},
         {55.9f, 4.5f, 32.0f, 0.0f, 0.0f, 0.58f, 0.42f, 0.52f, 0.0f, 0},
         {58.9f, 1.4f, -24.0f, 0.0f, 0.0f, 0.44f, 0.32f, 0.38f, 0.0f, 0},
-        {58.4f, 1.5f, 10.0f, 1.0f, 0.0f, 0.42f, 0.30f, 0.38f, 0.70f, 1},
+        {58.94f, 1.45f, -13.0f, 0.0f, 0.0f, 0.42f, 0.30f, 0.38f, 0.638f, 1},
         {50.2f, -2.4f, 40.0f, 8.0f, 4.0f, 0.52f, 0.38f, 0.44f, 0.0f, 2},
     };
     for (const Crate& c : cs) {
-        const float y = kSiltTop + c.hy + c.lift;
+        // Base crates settle into the local silt, paired lids share the
+        // height of the lower footprint even where the bank undulates.
+        float bed=bankY(c.s,c.x);
+        if(c.lift>0.f)bed=c.s<44?bankY(41.6f,-3.9f):(c.s<48?bankY(45.2f,3.5f):bankY(58.9f,1.4f));
+        const float y=bed-.062f+c.hy+c.lift;
         addCrate(m, glm::vec3(c.x, y, kZ0w + c.s), c.yaw, c.roll, c.pitch, glm::vec3(c.hx, c.hy, c.hz),
                  (uint32_t)(c.s * 37.0f + c.x * 11.0f + 7.0f), c.state);
     }
@@ -678,50 +693,34 @@ void buildCrates(MeshData& m) {
 // ===========================================================================
 // mail sacks
 // ===========================================================================
-void addSack(MeshData& m, const glm::vec3& centre, float yawDeg, float scale, uint32_t seed, float squash) {
-    m.kind = surface_kind::kRock;
-    const float yaw = yawDeg * kDeg;
-    geo::Rng rng(seed);
-    const glm::vec3 radii(0.50f * scale, 0.30f * scale * squash, 0.38f * scale);
-    const glm::vec3 c = centre + glm::vec3(rng.signedUnit() * 0.04f, 0.0f, rng.signedUnit() * 0.04f);
-    geo::blob(m,c,radii,.21f,seed,8,14,.18f+.12f*rng.next());
-    const glm::vec3 neck = c + glm::vec3(std::cos(yaw) * radii.x * 0.95f, radii.y * 0.15f,
-                                         -std::sin(yaw) * radii.x * 0.95f);
-    m.kind=surface_kind::kShackle;
-    geo::cylinder(m, neck, neck + glm::vec3(std::cos(yaw) * 0.10f, 0.05f, -std::sin(yaw) * 0.10f),
-                  0.09f, 0.05f, 5, 0.5f);
-}
-
 void buildMail(MeshData& m) {
-    struct Pile {
-        float s, x;
-        int count;
-        float spreadS, spreadX;
-        uint32_t seed;
-        float layerHeight;
-    };
-    const Pile piles[] = {
-        {42.0f, -2.6f, 5, 1.5f, 0.9f, 11u, 0.30f},
-        {43.7f, -1.9f, 4, 1.2f, 0.8f, 23u, 0.28f},
-        {46.2f, -2.2f, 5, 1.6f, 0.9f, 37u, 0.30f},
-        {53.6f, 2.9f, 4, 1.2f, 0.8f, 41u, 0.26f},
-        {55.1f, 1.8f, 5, 1.5f, 0.9f, 53u, 0.28f},
-        {57.1f, -1.8f, 3, 1.0f, 0.7f, 67u, 0.24f},
-    };
-    for (const Pile& p : piles) {
+    // The second layer is tied to the lower row, not a separate scatter.
+    // Leave the ladder, the car and the safe's swing arc free.
+    struct Pile { float s,x,yaw; unsigned seed; };
+    const Pile piles[]={{42.04f,-1.17f,77.f,11u},{46.24f,-3.87f,85.f,23u},
+                        {46.31f,-1.71f,-51.f,37u},{54.02f,3.09f,95.f,41u},
+                        {56.32f,2.71f,68.f,53u},{57.42f,-1.78f,-91.f,67u}};
+    for(const auto& p:piles) {
         geo::Rng rng(p.seed);
-        for (int i = 0; i < p.count; ++i) {
-            const float s = p.s + rng.signedUnit() * p.spreadS;
-            const float x = p.x + rng.signedUnit() * p.spreadX;
-            const int layer = (i < p.count - 2) ? 0 : 1;
-            const float y = kSiltTop + 0.26f + p.layerHeight * (float)layer + 0.05f * (float)layer;
-            addSack(m, glm::vec3(x, y, kZ0w + s), rng.range(0.0f, 360.0f), rng.range(0.85f, 1.15f),
-                    p.seed + (uint32_t)i * 7u, rng.range(0.85f, 1.05f));
+        auto root=tiltedFrame({p.x,0,kZ0w+p.s},p.yaw,0,0);
+        float y[3]={};
+        for(int i=0;i<5;++i) {
+            const bool above=i>2;
+            const float z=(above?i-3.5f:i-1.f)*.596f;
+            const float scale=rng.range(.87f,1.07f);
+            auto pos=root.point({rng.range(-.154f,.166f),0,z});
+            float yaw=p.yaw+rng.range(-10.f,12.f)+(i%2?180.f:0.f);
+            float pitch=rng.range(-6.f,6.f);
+            if(above)pos.y=(y[i-3]+y[i-2])*.5f+.269f;
+            else pos.y=y[i]=bankY(pos.z-kZ0w,pos.x)+.133f*scale;
+            auto pose=tiltedFrame(pos,yaw,rng.range(-6.f,7.f),pitch);
+            coachwork::mail(m,pose,scale,rng.range(.74f,.869f),p.seed+i*7u);
         }
     }
-    for (int i = 0; i < 4; ++i) {
-        addSack(m, glm::vec3(4.35f, kSiltTop + 0.26f, kZ0w + 49.5f + 0.85f * (float)i),
-                80.0f + 17.0f * (float)i, 0.95f, 71u + (uint32_t)i, 0.95f);
+    for(int i=0;i<4;++i) {
+        float s=49.03f+.793f*i;
+        auto pose=tiltedFrame({4.33f,bankY(s,4.33f)+.139f,kZ0w+s},80.f+i*17.f,0,0);
+        coachwork::mail(m,pose,.95f,.87f,71u+i);
     }
 }
 
@@ -804,17 +803,16 @@ void addCar(MeshData& m) {
     addWheel(m, f, f.point(glm::vec3(-0.70f, 0.42f, -0.95f)), true, false);
     addWheel(m, f, f.point(glm::vec3(0.70f, 0.42f, -0.95f)), false, false);
     addWheel(m, f, f.point(glm::vec3(0.70f, 0.42f, 1.00f)), false, false);
-    addWheel(m, f, f.point(glm::vec3(1.15f, 0.055f, 0.35f)), false, true);
+    // The detached fourth wheel lies in the sediment, no longer tilted
+    // at the same camber as the three wheels on the car.
+    auto dropped=f.point({1.22f,0,.25f});
+    dropped.y=bankY(dropped.z-kZ0w,dropped.x)+.015f;
+    addWheel(m,tiltedFrame(dropped,14.f,-2.f,3.f),dropped,true,true);
 
     m.kind=surface_kind::kRail;
     geo::box(m, f, glm::vec3(0.0f, 1.00f, -1.05f), glm::vec3(0.33f, 0.26f, 0.42f), 0.42f);
     geo::box(m, f, glm::vec3(0.0f, 1.24f, -1.05f), glm::vec3(0.26f, 0.05f, 0.44f), 0.36f);
-    for (int side = -1; side <= 1; side += 2) {
-        for (int l = 0; l < 4; ++l) {
-            geo::box(m, f, glm::vec3(0.335f * (float)side, 1.02f - 0.05f * (float)l, -1.05f),
-                     glm::vec3(0.012f, 0.012f, 0.34f), 0.5f);
-        }
-    }
+    // Individual vent flutes and latch clips are fitted below.
     geo::box(m, f, glm::vec3(0.0f, 0.95f, -1.50f), glm::vec3(0.34f, 0.34f, 0.05f), 0.4f);
     m.kind=surface_kind::kSteel;
     for (int g = -3; g <= 3; ++g) {
@@ -868,10 +866,11 @@ void addCar(MeshData& m) {
         geo::ring(m,shade,.124f,.124f,.012f,22,6,.37f);
         m.kind=surface_kind::kVoid;
         geo::cylinder(m,shade.o+.059f*shade.z,shade.o+.041f*shade.z,.095f,.094f,18,0);
+        coachwork::optic(m,shade,sg>0);
         if(sg>0) {
             m.kind=surface_kind::kSteel;
             for(int k=0;k<3;++k) {
-                Vec p=shade.o+shade.y*(.043f*(k-1));
+                Vec p=shade.o+shade.y*(.043f*(k-1))-.022f*shade.z;
                 geo::cylinder(m,p-.114f*shade.x,p+.114f*shade.x,.005f,.005f,4,.43f);
             }
         }
@@ -889,12 +888,8 @@ void addCar(MeshData& m) {
     rod({-.53f,1.64f,-.31f},{.49f,1.64f,-.31f},.024f,.53f);
     rod({-.51f,1.21f,-.53f},{.51f,1.21f,-.53f},.023f,.46f);
     rod({-.52f,.69f,-.83f},{-.52f,1.21f,-.53f},.014f,.58f);
-    m.kind=surface_kind::kTimber;
-    for(int i=0;i<6;++i) {
-        float x=-.447f+.179f*i;
-        geo::box(m,f,{x,.946f,.31f},{.076f,.175f,.029f},.47f+.03f*i);
-    }
-    m.kind=surface_kind::kShackle;
+    // The salvaged seat has sprung flutes, with three missing rolls.
+    m.kind=surface_kind::kRail;
     for(int sg:{-1,1}) {
         const float x=.534f*sg;
         rod({x,.83f,.22f},{x,1.245f,.28f},.017f,.62f);
@@ -921,38 +916,34 @@ void addCar(MeshData& m) {
         wf.z = glm::normalize(b - a);
         wf.x = glm::normalize(glm::cross(wf.z, f.y));
         wf.y = glm::cross(wf.z, wf.x);
-        geo::ring(m, wf, 0.20f, 0.20f, 0.020f, 12, 4, 0.55f);
+        m.kind=surface_kind::kTimber;
+        geo::ring(m,wf,.20f,.20f,.019f,32,7,.64f);
+        m.kind=surface_kind::kBronze;
+        geo::cylinder(m,b-wf.z*.044f,b+wf.z*.043f,.044f,.036f,12,.51f);
         for (int sp = 0; sp < 3; ++sp) {
             const float ang = geo::kTwoPi * (float)sp / 3.0f;
             geo::cylinder(m, wf.o, wf.o + wf.x * (std::cos(ang) * 0.19f) + wf.y * (std::sin(ang) * 0.19f),
                           0.012f, 0.010f, 4, 0.5f);
         }
     }
+    m.kind=surface_kind::kTimber;
     geo::box(m, f, glm::vec3(0.0f, 0.85f, 1.12f), glm::vec3(0.52f, 0.28f, 0.42f), 0.45f);
     for (int side = -1; side <= 1; side += 2) {
+        m.kind=surface_kind::kShackle;
         geo::box(m, f, glm::vec3(0.78f * (float)side, 0.52f, 0.15f), glm::vec3(0.13f, 0.025f, 0.85f), 0.5f);
+        m.kind=surface_kind::kRail;
         geo::box(m, f, glm::vec3(0.55f * (float)side, 1.0f, 0.55f), glm::vec3(0.020f, 0.24f, 0.30f), 0.55f);
     }
-    for (int side = -1; side <= 1; side += 2) {
-        for (int ax = -1; ax <= 1; ax += 2) {
-            if (side < 0 && ax < 0) continue;
-            std::vector<glm::vec3> path;
-            for (int i = 0; i <= 7; ++i) {
-                const float t = (float)i / 7.0f;
-                const float a = 0.25f + 2.0f * t;
-                const float zc = ax < 0 ? -0.95f : 1.0f;
-                path.push_back(f.point(glm::vec3(0.80f * (float)side, 0.42f + std::sin(a) * 0.50f,
-                                                 zc + std::cos(a) * 0.48f)));
-            }
-            geo::tube(m, path, 0.030f, 5, 0.55f, false);
-        }
-    }
+    // The bent fenders are fitted with the body and door below.
     geo::tube(m, {f.point(glm::vec3(0.45f, 0.30f, 1.02f)), f.point(glm::vec3(0.55f, 0.24f, 1.40f)),
                   f.point(glm::vec3(0.80f, 0.22f, 1.55f))}, 0.030f, 5, 0.5f, true);
     {
-        const glm::vec3 c = f.point(glm::vec3(1.0f, 0.55f, 0.2f));
-        const geo::Frame df = tiltedFrame(c, 10.0f, 66.0f, 4.0f);
-        geo::box(m, df, glm::vec3(0.0f), glm::vec3(0.55f, 0.012f, 0.42f), 0.6f);
+        glm::vec3 c = f.point({1.024f,.55f,.20f});
+        c.y=bankY(c.z-kZ0w,c.x)+.479f;
+        const auto df = tiltedFrame(c,10.f,66.f,4.f);
+        m.kind=surface_kind::kTimber;
+        geo::box(m,df,{},glm::vec3(.55f,.016f,.42f),.6f);
+        coachwork::carriage(m,f,df);
     }
 }
 
@@ -1004,10 +995,11 @@ void buildRubble(MeshData& m) {
         m.kind=surface_kind::kTimber;
         const glm::vec3 c(-3.2f, kSiltTop + 0.25f, kZ0w + 47.9f);
         for (int i = 0; i < 6; ++i) {
-            geo::Frame f = tiltedFrame(c + glm::vec3(rng.signedUnit() * 0.7f, rng.range(-0.1f, 0.35f),
-                                                     rng.signedUnit() * 0.7f),
-                                       rng.range(0.0f, 360.0f), rng.signedUnit() * 25.0f, rng.signedUnit() * 20.0f);
-            geo::box(m, f, glm::vec3(0.0f), glm::vec3(rng.range(0.35f, 0.6f), 0.025f, 0.11f), 0.6f);
+            const float x=c.x+rng.signedUnit()*.7f,z=c.z+rng.signedUnit()*.7f;
+            const float h=rng.range(.35f,.6f), tilt=rng.signedUnit()*16.f;
+            const float y=bankY(z-kZ0w,x)+h*std::abs(std::sin(kDeg*tilt))*.74f;
+            auto f=tiltedFrame({x,y,z},rng.range(0.f,360.f),tilt,rng.signedUnit()*4.f);
+            geo::box(m,f,{},glm::vec3(h,.025f,.11f),.6f);
         }
     }
 }

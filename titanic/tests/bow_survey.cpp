@@ -232,6 +232,25 @@ void checkPortal(const Room& r) {
         last=now;
     }
     std::printf("PASS interior tour %d: %.2f m, 90 unobstructed camera segments\n",shot,arc);
+    if(r.roomId==1) {
+        require(r.mesh.triangles()>60000 && r.mesh.triangles()<119000,"cargo detail budget");
+        const vec3 eye(3.f,-.22f,50.72f);
+        const vec3 dir=manifest::lock-eye;
+        require(!hit(r.mesh,-1,eye,glm::normalize(dir),.04f,glm::length(dir)-.04f),
+                "cargo blocks safe on approach");
+        size_t canvas=0;
+        float clearance=1e5f;
+        for(auto& v:r.mesh.vertices)if(v.kind==surface_kind::kLinen && v.wear>.7f) {
+            ++canvas;
+            for(float x:{-3.4f,3.4f})for(float z:{37.2f,47.f}) {
+                glm::vec2 d=glm::vec2(v.position.x-x,v.position.z-z);
+                clearance=std::min(clearance,glm::length(d));
+            }
+        }
+        require(clearance>.224f,"canvas intersects a hold pillar");
+        require(canvas>4000,"cargo mail detail missing");
+        std::printf("PASS cargo dressing leaves lock visible, %zu canvas vertices\n",canvas);
+    }
     if(r.roomId==2) {
         require(r.mesh.triangles()>60000 && r.mesh.triangles()<108000,"landing detail budget");
         const auto bell=interior_stairs::keyItemPosition();
