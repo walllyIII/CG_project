@@ -5,6 +5,7 @@
 #include "scene/deformation.hpp"
 #include "engine/texture.hpp"
 #include "engine/material_noise.hpp"
+#include "engine/work_lamps.hpp"
 #include "scene/talus.hpp"
 
 #include <algorithm>
@@ -152,7 +153,7 @@ bool Renderer::init(int width, int height) {
 
     material_noise::init(m_noisePlane, m_noiseVolume);
     glCreateBuffers(1, &m_rangePbo);
-    glNamedBufferData(m_rangePbo, sizeof(float), nullptr, GL_STREAM_READ);
+    glNamedBufferData(m_rangePbo, sizeof(work_lamps::DepthPatch), nullptr, GL_STREAM_READ);
 
     if (!createTargets(width, height)) return false;
 
@@ -380,14 +381,9 @@ void Renderer::updateLights(const FrameInput& frame, const RenderParams& params)
         float offset = params.lightSeparation;
         float rise = 0.06f;
         if (frame.rovRig) {
-            const float arm = clampf(params.lightSeparation, 0.0f, 1.0f);
-            // Fold the booms as the camera gets close to the washstand.
-            // Otherwise the parallel cones miss the centre below one metre.
-            float desk=glm::smoothstep(112.4f,114.04f,lens.z)*(1.f-glm::smoothstep(115.88f,117.f,lens.z))*
-                       (1.f-glm::smoothstep(.78f,1.66f,std::abs(lens.y-15.48f)))*
-                       glm::smoothstep(6.5f,7.18f,lens.x)*(1.f-glm::smoothstep(8.01f,9.1f,lens.x));
-            offset = 0.16f + arm * 0.45f*(1.f-.65f*desk);
-            rise += arm * params.lampRise * .50f*(1.f-.79f*desk);
+            const float arm = work_lamps::extend(clampf(params.lightSeparation, 0.f, 1.f), m_lampFold);
+            offset = 0.16f + arm * 0.45f;
+            rise += arm * params.lampRise * .50f;
         }
         light.position = lens + right * (side * offset) + up * rise - forward * 0.08f;
         light.direction = hand ? glm::normalize(frame.handLampDir) : forward;
@@ -533,6 +529,48 @@ void Renderer::opaquePass(const Scene& scene, const RenderParams& params, float 
                                       deformation::worldSize()));
     s.setInt("uDeformOn", deformTex != 0 ? 1 : 0);
 
+    const auto& items=scene.opaqueItems();
+    const auto& rooms=scene.rooms();
+    static const bool earlyDepth = [] {
+        const char* value = std::getenv("TITANIC_PREPASS");
+        return !value || *value != '0';
+    }();
+    selectItems(scene);
+    if (earlyDepth) {
+        // A single unit *behind* the surface keeps GL_LESS and the original
+        // tie order, even for coplanar rivets. The expensive weathering and
+        // shadow lookups now skip fragments hidden by other parts of the ship.
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(0.0f, 1.0f);
+        drawDepth(scene,time);
+        glDisable(GL_POLYGON_OFFSET_FILL);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        s.use();
+    }
+    m_timers.mark(PassTimers::Depth);
+    int boundMaterial = -1;
+    for (size_t itemIndex : m_visible) {
+        const DrawItem& item = items[itemIndex];
+        const int roomIndex = m_inView[itemIndex].room;
+        s.setMat4("uModel", item.model);
+        s.setInt("uSurveyReady", params.surveyOn && scene.materials().surveyColor() != 0 &&
+                                 (roomIndex >= 0 || scene.weatherable(itemIndex)));
+        s.setInt("uMovingCase", scene.movingCase(itemIndex) || item.sourceRoom>=0);
+        s.setFloat("uResidue",item.residue);
+        s.setInt("uRoomId", roomIndex >= 0 ? rooms[size_t(roomIndex)].roomId : std::max(0,item.sourceRoom));
+        if (boundMaterial != item.material) {
+            const Material& material = scene.materials().get(item.material);
+            s.setFloat("uTiling", material.tiling);
+            glBindTextureUnit(2, material.albedoTex ? material.albedoTex : m_whiteTexture);
+            glBindTextureUnit(3, material.normalTex ? material.normalTex : m_flatNormalTexture);
+            boundMaterial = item.material;
+        }
+        item.mesh->draw(m_inView[itemIndex].ranges);
+    }
+}
+
+void Renderer::selectItems(const Scene& scene) {
     // Portal culling for the W3 interiors: a room is drawn only when the camera is inside
     // its bounds or its entrance quad intersects the view frustum. Rooms are just a few
     // draw items, so a linear lookup is fine.
@@ -573,10 +611,6 @@ void Renderer::opaquePass(const Scene& scene, const RenderParams& params, float 
     };
 
     const auto& items = scene.opaqueItems();
-    static const bool earlyDepth = [] {
-        const char* value = std::getenv("TITANIC_PREPASS");
-        return !value || *value != '0';
-    }();
     auto visibleItem = [&](size_t i, int roomIndex) {
         const DrawItem& item = items[i];
         return item.mesh && item.mesh->valid() &&
@@ -591,50 +625,55 @@ void Renderer::opaquePass(const Scene& scene, const RenderParams& params, float 
         items[i].mesh->select(m_viewProj*items[i].model,cmd.ranges);
         if(!cmd.ranges.empty())m_visible.push_back(i);
     }
-    if (earlyDepth) {
-        // A single unit *behind* the surface keeps GL_LESS and the original
-        // tie order, even for coplanar rivets. The expensive weathering and
-        // shadow lookups now skip fragments hidden by other parts of the ship.
-        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-        glEnable(GL_POLYGON_OFFSET_FILL);
-        glPolygonOffset(0.0f, 1.0f);
-        Shader& d = m_prepassShader;
-        d.use();
-        d.setMat4("uViewProj", m_viewProj);
-        d.setFloat("uWaterTime", time);
-        d.setInt("uDeformOn", deformTex != 0 ? 1 : 0);
-        d.setInt("uDeformTex", 15);
-        d.setVec4("uDeformRect", glm::vec4(deformOrigin.x, deformOrigin.y, deformation::worldSize(),
-                                           deformation::worldSize()));
-        for (size_t i : m_visible) {
-            const DrawItem& item = items[i];
-            d.setMat4("uModel", item.model);
-            item.mesh->draw(m_inView[i].ranges);
-        }
-        glDisable(GL_POLYGON_OFFSET_FILL);
-        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-        s.use();
+}
+
+void Renderer::drawDepth(const Scene& scene,float time) {
+    const auto& items=scene.opaqueItems();
+    const auto deformTex=deformation::texture();
+    const auto deformOrigin=deformation::uvOrigin();
+    Shader& d = m_prepassShader;
+    d.use();
+    d.setMat4("uViewProj", m_viewProj);
+    d.setFloat("uWaterTime", time);
+    d.setInt("uDeformOn", deformTex != 0 ? 1 : 0);
+    d.setInt("uDeformTex", 15);
+    d.setVec4("uDeformRect", glm::vec4(deformOrigin.x, deformOrigin.y, deformation::worldSize(),
+                                       deformation::worldSize()));
+    for (size_t i : m_visible) {
+        const DrawItem& item = items[i];
+        d.setMat4("uModel", item.model);
+        item.mesh->draw(m_inView[i].ranges);
     }
-    m_timers.mark(PassTimers::Depth);
-    int boundMaterial = -1;
-    for (size_t itemIndex : m_visible) {
-        const DrawItem& item = items[itemIndex];
-        const int roomIndex = m_inView[itemIndex].room;
-        s.setMat4("uModel", item.model);
-        s.setInt("uSurveyReady", params.surveyOn && scene.materials().surveyColor() != 0 &&
-                                 (roomIndex >= 0 || scene.weatherable(itemIndex)));
-        s.setInt("uMovingCase", scene.movingCase(itemIndex) || item.sourceRoom>=0);
-        s.setFloat("uResidue",item.residue);
-        s.setInt("uRoomId", roomIndex >= 0 ? rooms[size_t(roomIndex)].roomId : std::max(0,item.sourceRoom));
-        if (boundMaterial != item.material) {
-            const Material& material = scene.materials().get(item.material);
-            s.setFloat("uTiling", material.tiling);
-            glBindTextureUnit(2, material.albedoTex ? material.albedoTex : m_whiteTexture);
-            glBindTextureUnit(3, material.normalTex ? material.normalTex : m_flatNormalTexture);
-            boundMaterial = item.material;
-        }
-        item.mesh->draw(m_inView[itemIndex].ranges);
-    }
+}
+
+// A converged still must use the same lighting for every subpixel sample,
+// even at one sample per pixel. Only offline captures take this synchronous
+// 3x3 probe. Play and video keep their existing asynchronous PBO pipeline.
+void Renderer::measureStill(const Scene& scene,float time) {
+    if (m_width<3 || m_height<3) return;
+    const auto x=m_width/2-1, y=m_height/2-1;
+    m_sceneFbo.bindForDraw();
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(x,y,3,3);
+    glClearDepth(1.0);
+    glDepthMask(GL_TRUE);
+    glClear(GL_DEPTH_BUFFER_BIT);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    glDisable(GL_CULL_FACE);
+    glColorMask(GL_FALSE,GL_FALSE,GL_FALSE,GL_FALSE);
+    glBindTextureUnit(15,deformation::texture());
+    selectItems(scene);
+    drawDepth(scene,time);
+    glDisable(GL_SCISSOR_TEST);
+    glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,m_sceneFbo.fbo);
+    work_lamps::DepthPatch d{};
+    glReadPixels(x,y,3,3,GL_DEPTH_COMPONENT,GL_FLOAT,d.data());
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,0);
+    m_centerRange=work_lamps::metres(d[4],m_camera.nearZ,m_camera.farZ);
+    m_lampRange=work_lamps::median(d,m_camera.nearZ,m_camera.farZ);
+    m_lampSample=true;
 }
 
 void Renderer::temporalPass(int mode) {
@@ -666,27 +705,26 @@ void Renderer::resetCenterRange() {
     if (m_rangeFence) glDeleteSync(m_rangeFence);
     m_rangeFence = nullptr;
     m_centerRange = 0.0f;
+    m_lampSample = false;
+    m_lampRange = m_lampFold = 0.f;
 }
 
 void Renderer::updateCenterRange(bool interactive) {
+    if (m_width<3 || m_height<3) return;
     if (m_rangeFence) {
         // Offline frames require deterministic one-frame latency. In play,
         // keep the last reading if the previous depth pass is still in flight.
         if (interactive && glClientWaitSync(m_rangeFence, 0, 0) == GL_TIMEOUT_EXPIRED) return;
         glDeleteSync(m_rangeFence);
-        float depth = 1.0f;
-        glGetNamedBufferSubData(m_rangePbo, 0, sizeof(float), &depth);
-        if (depth >= 0.9999995f || !std::isfinite(depth)) {
-            m_centerRange = 0.0f;
-        } else {
-            const float ndc = depth * 2.0f - 1.0f;
-            const float n = m_rangeNear, f = m_rangeFar;
-            m_centerRange = 2.0f * n * f / (f + n - ndc * (f - n));
-        }
+        work_lamps::DepthPatch d{};
+        glGetNamedBufferSubData(m_rangePbo, 0, sizeof(d), d.data());
+        m_centerRange=work_lamps::metres(d[4],m_rangeNear,m_rangeFar);
+        m_lampRange=work_lamps::median(d,m_rangeNear,m_rangeFar);
+        m_lampSample=true;
     }
     glBindFramebuffer(GL_READ_FRAMEBUFFER, m_sceneFbo.fbo);
     glBindBuffer(GL_PIXEL_PACK_BUFFER, m_rangePbo);
-    glReadPixels(m_width / 2, m_height / 2, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+    glReadPixels(m_width/2-1, m_height/2-1, 3, 3, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
     m_rangeFence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
@@ -729,8 +767,6 @@ void Renderer::render(const FrameInput& frame, const Scene& scene, const RenderP
     if (!frame.still) m_stillSamples = 0;
 
     m_water.update(params.cdom, params.turbidity, kWhiteBalanceReference);
-    updateLights(frame, params);
-    bakeProbes(params);
 
     // --- camera matrices, sub-pixel jitter for the temporal filter -----------------
     const glm::mat4 view = m_camera.view();
@@ -747,6 +783,16 @@ void Renderer::render(const FrameInput& frame, const Scene& scene, const RenderP
     m_viewProj = projJittered * view;
     m_invViewProj = glm::inverse(m_viewProj);
     if (!m_historyValid) m_prevViewProjNoJitter = m_viewProjNoJitter;
+
+    if (frame.still && frame.cameraCut) measureStill(scene,frame.time);
+    if (!frame.rovRig || !params.lampAuto) m_lampFold=0.f;
+    else if (frame.still) {
+        if (frame.cameraCut) m_lampFold=work_lamps::target(m_lampRange);
+    } else if (m_lampSample) {
+        m_lampFold=work_lamps::follow(m_lampFold,m_lampRange,frame.dt);
+    }
+    updateLights(frame,params);
+    bakeProbes(params);
 
     // The camera re-balances continuously (the app steers the distance it balances for),
     // so the gains come straight from the transmittance table, not from the cached LUT build.

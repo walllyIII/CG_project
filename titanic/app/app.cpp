@@ -1162,7 +1162,7 @@ void App::drawPanel() {
     ImGui::Checkbox("Argus flood (G)", &m_params.argusOn);
     ImGui::SameLine();
     ImGui::Checkbox("Shadows (H)", &m_params.shadowsOn);
-    ImGui::Checkbox("Auto lamp dimmer (backscatter control)", &m_params.lampAuto);
+    ImGui::Checkbox("Auto dimmer and close-range ROV arms", &m_params.lampAuto);
     ImGui::SliderFloat("Lamp intensity", &m_params.lampIntensity, 1.0f, 40.0f, "%.1f", ImGuiSliderFlags_Logarithmic);
     ImGui::SliderFloat("Argus intensity", &m_params.argusIntensity, 10.0f, 1500.0f, "%.0f", ImGuiSliderFlags_Logarithmic);
     if (ImGui::SliderFloat("Lamp offset from lens (m)", &m_params.lightSeparation, 0.05f, 1.5f, "%.2f")) {

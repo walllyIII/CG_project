@@ -33,6 +33,7 @@
 #include "app/rov.hpp"
 #include "app/views.hpp"
 #include "engine/noise.hpp"
+#include "engine/work_lamps.hpp"
 #include <cstdio>
 #include <cmath>
 #include <stdexcept>
@@ -710,6 +711,27 @@ void track() {
 }
 int main() {
     try {
+        {
+            using namespace work_lamps;
+            require(target(.42f)==1.f && target(2.f)==0.f && target(0.f)==0.f,"arm limits");
+            require(extend(.12f,1.f)==.12f && extend(.85f,1.f)<.15f,"inboard lamps");
+            DepthPatch d;
+            d.fill(1.f);
+            d[4]=.8f;
+            require(median(d,.1f,100.f)==0.f,"single close pixel moves arm");
+            d[1]=d[3]=d[5]=d[7]=.8f;
+            const float near=median(d,.1f,100.f);
+            require(near>.48f && near<.51f,"near plate missed");
+            float folds[3]{};
+            for(int k=0;k<3;++k) {
+                const int hz=30<<k;
+                for(int j=0;j<hz/2;++j) folds[k]=follow(folds[k],.73f,1.f/hz);
+                require(folds[k]>.87f && std::abs(folds[k]-folds[0])<.001f,"frame-dependent light");
+                float back=folds[k];
+                for(int j=0;j<hz*3;++j) back=follow(back,0.f,1.f/hz);
+                require(back==0.f,"arm not at rest");
+            }
+        }
         geometry(ads_gear::build(),"helmet and jet");
         {
             Ads lit, dark;

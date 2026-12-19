@@ -68,6 +68,9 @@ private:
     void opaquePass(const Scene& scene, const RenderParams& params, float time);
     void temporalPass(int mode);
     void updateCenterRange(bool interactive);
+    void measureStill(const Scene& scene, float time);
+    void selectItems(const Scene& scene);
+    void drawDepth(const Scene& scene, float time);
     void resetCenterRange();
 
     PassTimers m_timers;
@@ -109,6 +112,8 @@ private:
     GLsync m_rangeFence = nullptr;
     float m_rangeNear = 0.0f, m_rangeFar = 0.0f;
     float m_centerRange = 0.0f;
+    float m_lampRange = 0.f, m_lampFold = 0.f;
+    bool m_lampSample = false;
 
     Shader m_shadowShader;
     Shader m_prepassShader;
