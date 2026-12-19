@@ -21,7 +21,8 @@ $settings=@{
     TITANIC_LASER='0'; TITANIC_NOHUD='0'; TITANIC_GEAR='1'; TITANIC_INFINITE='0'
     TITANIC_CAM=$null; TITANIC_O2=$null; TITANIC_BAT=$null; TITANIC_AUTOPLAY=$null
     TITANIC_UI='0'; TITANIC_FLYBY='0'; TITANIC_DIG=$null
-    WL_DIVE_PREVIEW=$null; WL_DIVE_FILM=$null; WL_VERIFY_ROUTE=$null; WL_SIM_HZ=$null
+    WL_DIVE_PREVIEW=$null; WL_DIVE_FILM=$null; WL_DIVE_VIDEO=$null
+    WL_VERIFY_ROUTE=$null; WL_SIM_HZ=$null
 }
 # A null argument to the .NET string overload can become an empty variable
 # in PowerShell. API callers using getenv would still see that variable.

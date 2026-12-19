@@ -27,7 +27,35 @@ $env:TITANIC_FLYBY='1'
 Remove-Item Env:TITANIC_FREECAM, Env:TITANIC_NOHUD, Env:TITANIC_FLYBY
 ```
 
-To distribute a Windows build with its textures, run **.\titanic\tools\package.ps1**. The ZIP in **build/dist/** has nine numbered launchers. Use `05_Manifest.cmd` to play B-64 or `06_Demo.cmd` to present it with unlimited resources and F3 stops.
+To distribute a Windows build with its textures, run **.\titanic\tools\package.ps1**. The ZIP in **build/dist/** has eleven numbered launchers. Use `05_Manifest.cmd` to play B-64 or `06_Demo.cmd` to present it with unlimited resources and F3 stops.
+
+### Relic • from the starboard breach into B-64
+
+![The collapsed gallery with hanging rust and a fallen window frame, captured in OpenGL](titanic/docs/relic/gallery.jpg)
+
+| 10_Relic.cmd | 11_Relic_Balanced.cmd | 05_Manifest.cmd |
+| --- | --- | --- |
+| 36 s close inspection at 1920 × 1080 | Same path at 1600 × 900 with fewer shadow, AO and fog samples | Play the timed investigation in the suit |
+
+Use **Page Down** in the ROV to toggle the continuous flight. **P** pauses it. Use **WASD** to take over. **J** visits each room. The tour ends at the key. Item recovery, the safe and delivery require the diving suit. Press **F8** to switch modes.
+
+| Rust and sediment around a detached pipe | The B-64 stateroom and washstand |
+| --- | --- |
+| ![Detached pipe and folded frame](titanic/docs/relic/seabed.jpg) | ![B-64 in the work lights](titanic/docs/relic/cabin.jpg) |
+
+These in-engine captures use the four bundled CC0 material sets. The wreck, rooms and clues are artistic reconstructions for the game. The program builds chipped surfaces, gravity-aligned rusticles, the opened furnace doors, clockwork, radio controls and the car in the hold from geometry. The geometric details contribute to the depth and shadow passes. Moving close to an object retracts the ROV lamps using a 3 × 3 depth reading. Toggle this aid in **F1**. The [Chinese guide](titanic/FREE_BOW.md) includes the controls, implementation notes and reproducible measurements.
+
+To start this shot, export a silent H.264 clip or time a full pass, run one of these commands from the repository root. Install FFmpeg with libx264 on PATH for video. Use even image dimensions for `--video-only`.
+
+```powershell
+.\build\titanic.exe --windowed --view 28 --width 1920 --height 1080
+.\build\titanic.exe --record build\relic-video --view 28 --video-only --seconds 36 --fps 30 --width 1920 --height 1080
+.\build\titanic.exe --benchmark build\relic.csv --view 28 --benchmark-path --width 1920 --height 1080 --warmup 120 --frames 2160
+```
+
+Compare at the same resolution by appending `--balanced` and changing the output filename. For a separate profiling run, add `--gpu-timings` to measure ten GPU stages. GPU queries add overhead. Use uninstrumented runs to compare frame rates. The new path has no direct counterpart before this branch. For a matched comparison, set `$env:TITANIC_TOUR='10'`, `$env:TITANIC_FREECAM='1'`, use `--view 10` and measure 1440 frames. Use 11 for both view and tour with 2160 frames for the ascent. Clear both environment variables afterward.
+
+### More ROV routes
 
 Open `09_Rift.cmd` for a 36-second ascent from a fallen five-window section to the torn starboard gallery, then over the deck to the third funnel casing. Press **End** to toggle it in free flight, **P** to pause or **WASD** to take over. The second funnel still leads to the boiler room. The invented damage, debris and clues are part of the game. The [survey guide](titanic/FREE_BOW.md) covers the geometry checks and recording commands.
 
@@ -35,7 +63,7 @@ Open `08_Promenade.cmd` for a 24-second ROV trip past the recessed starboard win
 
 Open `07_StandOff.cmd` or launch `titanic.exe --view 27` for the 20-second ROV loop. The camera stays 45 m from the stem head with a 24° vertical field of view. The floodlight carrier holds position near the bow. Press **G** to compare the lighting, **P** to pause, and **F4** to toggle the loop. The original view 0 remains on the descent path. See [capture and benchmark commands](titanic/FREE_BOW.md).
 
-For Windows, extract the game to a writable directory. UTF-8 names are supported for assets, shaders, logs, F12 screenshots and command-line output. Press **F12** to save a PNG next to the executable in the screenshots folder. To test the packaged build in a fresh directory with non-ASCII characters, spaces and punctuation, run the following command in PowerShell. Add `-WithVideo` if FFmpeg and FFprobe are on PATH to check two recordings in the same directory.
+For Windows, extract the game to a writable directory. UTF-8 names are supported for assets, shaders, logs, F12 screenshots and command-line output. Press **F12** to save a PNG next to the executable in the screenshots folder. To test the packaged build in a fresh directory with non-ASCII characters, spaces and punctuation, run the following command in PowerShell. Add `-WithVideo` if FFmpeg and FFprobe are on PATH to check the PNG sequence and direct video paths in the same directory.
 
 ```powershell
 .\titanic\tools\verify_paths.ps1 -Zip .\build\dist\TitanicROV.zip

@@ -17,6 +17,8 @@
 | 07_StandOff.cmd | 45 米船艏远景 | F4 开关，P 暂停，WASD 接管。仅限 ROV |
 | 08_Promenade.cmd | 右舷窗列至 B-64 客舱 | Home 开关，P 暂停，WASD 接管。仅限 ROV |
 | 09_Rift.cmd | 断窗、右舷缺口和艇甲板 | End 开关，P 暂停，WASD 接管。仅限 ROV |
+| 10_Relic.cmd | 右舷到钥匙，1920×1080 | Page Down 开关，P 暂停，WASD 接管。仅限 ROV |
+| 11_Relic_Balanced.cmd | 同一条镜头，1600×900 均衡画质 | 操作同 10 |
 
 ### 第一次下潜
 
@@ -60,6 +62,44 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\titanic\tools\verify_dive.
 manifest、salvage、safe、both 和 joint 分别检查断口支线、原主线、先到保险柜、先交主线再交支线和一次交回两组物品。guide、guide-main、bow-side、break-main 依次从断口跟随支线、从船艏跟随主线，以及换起点后的导航。脚本使用控制器的移动、转向、冲沙和交互，导航检查使用与 HUD 相同的目标计算。refit 检查带线索返航、取消请求、换罐后继续消耗。reserve 将首罐余量缩短至半秒，检查应急、超时、重开和成功获救。上述 11 种路线各运行 30、60、120 Hz 三档仿真时间步。demo 在 60 Hz 下向 GLFW 回调送入按键和鼠标操作，包括错误密码、取消和两种数字键。共 34 项程序驱动的检查。人工试玩和渲染性能另行评估。
 
 导出断口路线的实际画面可在空目录中设置环境变量 WL_VERIFY_ROUTE=manifest、WL_SIM_HZ=60、TITANIC_GEAR=1、TITANIC_FREECAM=0、TITANIC_NOHUD=0、TITANIC_LASER=0，然后设置 WL_DIVE_PREVIEW=1 生成关键帧或 WL_DIVE_FILM=1 生成每秒 30 张的动作片段。运行 titanic.exe --capture frames --view 26 --width 1920 --height 1080。只导出关键动作，过场仍按正常移动规则模拟。不要同时设置两种导出方式。完成后关闭该终端，或清除这些临时变量。视频会显示谜底。
+
+## 从右舷到钥匙的连续巡航
+
+选 `10_Relic.cmd` 看 36 秒的完整镜头，或选 `11_Relic_Balanced.cmd` 在 1600×900 窗口里观看。**Page Down** 在 ROV 模式启动或终止这条路线，**P** 暂停，**WASD** 接管，**O** 切换界面，**F12** 截图。要拾取钥匙、开箱和交付，请用 05 或 06。ROV 用于观察，潜水服负责交互。
+
+| 大致时间 | 观察位置 | 可验证的变化 |
+| --- | --- | --- |
+| 0–11 秒 | 右舷塌陷处 | 卷边与锈挂相交，移动时前后轮廓会错开。暂停后按 **H** 检查阴影，**V** 检查光束中的散射 |
+| 11–21 秒 | 窗柱与破口 | 按 **M** 观察扫描材质层，按 **F7** 看法线，按 **F5** 恢复。材质开关保留实体锈挂 |
+| 21–29 秒 | B-64 内 | 地上的抽屉、砂砾、垂布和电线帮助判断空间深度。床头、桌面、水罐与碎瓷有独立轮廓 |
+| 29–36 秒 | 梳妆台近景 | 看钥匙、怀表和瓷器的光泽差异。相机靠近时灯臂回收，降低两盏灯之间的暗区 |
+
+![船板卷边和下悬锈挂](docs/relic/gallery.jpg)
+
+切换 **U** 查看五个舱室。货舱汽车有仪表、破灯和座椅。楼梯钟面缺口能看到齿轮。锅炉舱六个敞开的炉口能看到内衬、炉排和煤块。无线电室、电报纸带和保险柜用于寻宝。B-64 的钥匙在桌上、手中和锁孔使用同一套造型。舱室、机关、锈蚀和残骸分布为课程创作，局部装饰物沿用简化碰撞。
+
+### 制作方法和性能检查
+
+- `scene/oxide.cpp` 在甲板变形后确定附着点，再沿重力方向生成成片剥落和分叉锈挂。艏部导缆孔保留贯通空间，栏杆转角穿过中心立柱。视线检测覆盖中央和四个偏移位置。
+- 海床从实际钢构件位置生成接触纹理，叠加泥沙暗痕和锈色。局部碎片和沉积物随冲沙变形。网格按距离变换精度，后台生成数据，绘制线程上传。快速换位时先保留覆盖，再补齐细节。
+- ROV 的 HUD 读中心深度，灯臂取 3×3 深度中值。0.45–1.86 米平滑过渡，回收快于展开。**F1** 取消 Auto dimmer 可以关掉自动收臂和调光。**B** 切换手动灯位，**N** 切换悬浮颗粒。
+- 渲染器按光束范围剔除投影物，预先计算可见区间，深度预处理和着色共享结果。六盏灯中四盏使用 2048² 深度图，深度数组从六层降到四层。这一项节省 32 MiB，新增网格和纹理另有开销。
+- `--balanced` 只调整软阴影、环境遮蔽、体积雾的采样数。若要单独比较画质档，保持宽高和渲染比例一致。11 号入口还同时降低了窗口分辨率，不能用它直接估算采样优化的收益。
+- 启动阶段可以设置 `TITANIC_LOAD_THREADS=0` 检查串行加载，海床可设置 `TITANIC_STREAM_THREADS=0` 关闭后台生成。排查投影范围可用 `TITANIC_BEAM_CULL=0`。默认配置适合正常游玩。
+
+从工程根目录运行下列命令。开新终端，避免继承之前的调试开关。录制需要 PATH 中的 FFmpeg 支持 libx264。使用偶数宽高，输出为静音 MP4。直接导出省去 PNG 序列，保留默认的 `--record` 可以逐帧检查。
+
+```powershell
+.\build\titanic.exe --windowed --view 28 --width 1920 --height 1080
+.\build\titanic.exe --record build\relic-video --video-only --view 28 --seconds 36 --fps 30 --width 1920 --height 1080
+.\build\titanic.exe --benchmark build\full.csv --view 28 --benchmark-path --warmup 120 --frames 2160 --width 1920 --height 1080
+.\build\titanic.exe --benchmark build\balanced.csv --view 28 --benchmark-path --warmup 120 --frames 2160 --width 1920 --height 1080 --balanced
+.\build\titanic.exe --benchmark build\gpu.csv --view 28 --benchmark-path --warmup 120 --frames 2160 --width 1920 --height 1080 --gpu-timings
+```
+
+每趟计时都让相机和灯光通过完整轨迹。记录关闭垂直同步、每帧执行 glFinish 的墙钟时间，关注平均 FPS、p95 和 p99 毫秒。GPU 分段计时会增加开销，用于定位瓶颈。新镜头 28 只有本版提供。与 Rift 旧版比较时，用相同的 10 号长廊或 11 号上浮路径，分别设定 TITANIC_TOUR 和 --view 为 10 或 11，打开 TITANIC_FREECAM=1。长廊按 1440 帧、上浮按 2160 帧测量，统一预热 120 帧。
+
+寻宝路线还可设置 `WL_DIVE_VIDEO=1` 直接导出 MP4，按上文步骤使用 `WL_VERIFY_ROUTE=manifest` 和 `WL_SIM_HZ=60`。与 WL_DIVE_PREVIEW、WL_DIVE_FILM 只能选其一。此模式由程序控制角色输入并摘录关键动作，含谜底。
 
 ## 从海床断窗上浮到艇甲板
 
@@ -138,7 +178,7 @@ Remove-Item Env:TITANIC_NOHUD, Env:TITANIC_LASER
 
 ## 运行
 
-工作目录设在工程根。需要支持 OpenGL 4.6 的 Windows 显卡驱动、CMake、Ninja 和 C++17 工具链。本机使用 MinGW-w64。建议选择纯英文路径编译。试玩包有九个编号入口。`01_Survey.cmd` 巡航船艏，`02_Explore.cmd` 进入寻物，`03_Cabins.cmd` 巡航五舱，`04_Fracture.cmd` 靠近断口。`05_Manifest.cmd` 正常游玩，`06_Demo.cmd` 课堂演示，`07_StandOff.cmd` 观察 45 米远景，`08_Promenade.cmd` 从右舷进入 B-64，`09_Rift.cmd` 从海床升到艇甲板。
+工作目录设在工程根。需要支持 OpenGL 4.6 的 Windows 显卡驱动、CMake、Ninja 和 C++17 工具链。本机使用 MinGW-w64。建议选择纯英文路径编译。试玩包有十一个编号入口。`01_Survey.cmd` 巡航船艏，`02_Explore.cmd` 进入寻物，`03_Cabins.cmd` 巡航五舱，`04_Fracture.cmd` 靠近断口。`05_Manifest.cmd` 正常游玩，`06_Demo.cmd` 课堂演示，`07_StandOff.cmd` 观察 45 米远景，`08_Promenade.cmd` 从右舷进入 B-64，`09_Rift.cmd` 从海床升到艇甲板。`10_Relic.cmd` 和 `11_Relic_Balanced.cmd` 进入 B-64，分别使用完整画质和均衡画质。
 
 ```powershell
 # Git 版按需取得固定版本的 GLM 和 ImGui。整套离线源码已经包含它们。

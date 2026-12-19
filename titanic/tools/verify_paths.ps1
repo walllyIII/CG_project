@@ -66,8 +66,14 @@ try {
     if (((Get-Content -LiteralPath $csv) -match '^\d+,').Count -ne 24) { throw 'Missing CSV frame rows' }
     if ($WithVideo) {
         $movie=Join-Path $art "record $sample"
-        foreach ($fps in 8,6) {
-            Invoke-WrecklightPathTest 'record' 'record OK:' (@('--record',$movie,'--seconds','1','--fps',"$fps") + $view)
+        foreach ($fps in 8,6,5) {
+            $options=@('--record',$movie,'--seconds','1','--fps',"$fps")
+            if ($fps -eq 5) {
+                $options+=@('--video-only','--balanced','--view','28','--width','640','--height','360')
+            } else {
+                $options+=$view
+            }
+            Invoke-WrecklightPathTest 'record' 'record OK:' $options
             $count = & ffprobe.exe -v error -select_streams v:0 -show_entries stream=nb_frames -of csv=p=0 (Join-Path $movie 'titanic_teaser.mp4')
             if ($LASTEXITCODE -ne 0 -or [int]$count -ne $fps) { throw "Expected $fps frames, got $count" }
         }

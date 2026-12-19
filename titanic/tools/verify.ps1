@@ -18,7 +18,10 @@ function Invoke-TitanicCheck([string]$Name, [string[]]$Options, [string]$Expecte
 Invoke-TitanicCheck "path-mode" @("--benchmark-path") "requires --benchmark" 2
 Invoke-TitanicCheck "scale" @("--scale", "nan") "argument error" 2
 Invoke-TitanicCheck "survey-mode" @("--guided-demo", "--view", "27") "cannot be combined" 2
-foreach ($mode in "fixed", "path", "remote") {
+Invoke-TitanicCheck "timings-mode" @("--gpu-timings") "requires --benchmark" 2
+Invoke-TitanicCheck "video-mode" @("--video-only") "requires --record" 2
+Invoke-TitanicCheck "odd-video" @("--record", "unused", "--width", "961", "--video-only") "even dimensions" 2
+foreach ($mode in "fixed", "path", "remote", "relic") {
     $csv = Join-Path $OutDir "$mode.csv"
     $options = @("--benchmark", $csv, "--frames", "24", "--warmup", "0", "--width", "961", "--height", "541")
     $view = "1"
@@ -30,11 +33,32 @@ foreach ($mode in "fixed", "path", "remote") {
         $options += @("--view", "27", "--benchmark-path")
         $view = "path"
     }
+    if ($mode -eq "relic") {
+        $options += @("--view", "28", "--benchmark-path", "--balanced", "--gpu-timings")
+        $view = "path"
+    }
     Invoke-TitanicCheck $mode $options "average FPS"
     $lines = Get-Content -LiteralPath $csv
     if (!($lines -match "resolution=961x541 frames=24 warmup=0 view=$view$") -or
         ($lines -match '^\d+,').Count -ne 24 -or !($lines -match '^# p95_ms=')) {
         throw "Invalid benchmark output in $csv"
+    }
+    if ($mode -eq "relic") {
+        if (!($lines -match '^# sampling=balanced preset=28 tour=28$') -or
+            !($lines -match '^frame,ms,shadow_ms,prepass_ms,surface_ms,range_decals_ms,ao_ms,ssr_ms,water_ms,taa_ms,particles_ms,post_ms$')) {
+            throw "Missing Relic path, balanced preset or GPU columns in $csv"
+        }
+        $samples = @($lines | Where-Object { $_ -notmatch '^#' } | ConvertFrom-Csv)
+        foreach ($sample in $samples) {
+            foreach ($field in $sample.PSObject.Properties) {
+                $value = [double]::Parse($field.Value, [System.Globalization.CultureInfo]::InvariantCulture)
+                if ([double]::IsNaN($value) -or [double]::IsInfinity($value) -or $value -lt 0) {
+                    throw "Invalid $($field.Name) in $csv"
+                }
+            }
+        }
+    } elseif (!($lines -match '^frame,ms$')) {
+        throw "GPU timings should be opt-in in $csv"
     }
 }
 
