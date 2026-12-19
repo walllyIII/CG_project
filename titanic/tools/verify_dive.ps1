@@ -1,11 +1,12 @@
 # Exercise the regular pressure suit and rendering context on Windows.
 # Use -Rate 60 for a quicker pass or choose a single -Route.
+# The additional -Route streaming checks GPU grid uploads after rapid position changes.
 [CmdletBinding()]
 param(
     [string]$Exe = 'build/titanic.exe',
     [string]$OutDir = 'build/route-checks',
     [ValidateSet(30,60,120)][int[]]$Rate = @(30,60,120),
-    [ValidateSet('manifest','salvage','safe','both','joint','guide','guide-main','bow-side','break-main','refit','reserve','demo')]
+    [ValidateSet('manifest','salvage','safe','both','joint','guide','guide-main','bow-side','break-main','refit','reserve','demo','streaming')]
     [string[]]$Route = @('manifest','salvage','safe','both','joint','guide','guide-main','bow-side','break-main','refit','reserve','demo')
 )
 $ErrorActionPreference='Stop'
@@ -42,7 +43,7 @@ try {
     foreach($mode in $Route) {
         $env:WL_VERIFY_ROUTE=$mode
         $rates=$Rate
-        if($mode -eq 'demo') { $rates=@(60) }
+        if($mode -in 'demo','streaming') { $rates=@(60) }
         $view=1
         if($mode -in 'manifest','guide','break-main','refit','demo') { $view=26 }
         if($mode -eq 'reserve') { $env:TITANIC_O2='0.5' } else { $env:TITANIC_O2=$null }

@@ -12,4 +12,5 @@ const std::vector<DrawItem>& items();
 unsigned revision();                          // bumps when the chunk set/LODs change
 float heightAt(float x, float z);             // noise + deformation, CPU collision query
 bool ready();
+bool verifyStreaming();                       // optional GL consistency and residency checks
 }

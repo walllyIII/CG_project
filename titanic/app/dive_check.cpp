@@ -5,6 +5,7 @@
 #include "engine/log.hpp"
 #include "engine/paths.hpp"
 #include "scene/silt_blow.hpp"
+#include "scene/seabed_chunks.hpp"
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>
@@ -248,6 +249,7 @@ int App::verifySupport(bool emergency,int hz) {
 // No item injection, direct pose changes or bypasses of the reach checks.
 int App::verifyDive(const std::string& route) {
     using V=glm::vec3;
+    if(route=="streaming")return seabed_chunks::verifyStreaming()?0:101;
     if(route=="demo")return verifyDemo();
     int hz=60;
     if (const auto* v=std::getenv("WL_SIM_HZ"); v && *v) hz=std::atoi(v);

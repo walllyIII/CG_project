@@ -9,6 +9,10 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <array>
+#include <future>
+#include <cstdlib>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -21,11 +25,10 @@
 // is applied as vertex displacement in surface.vert by the Lead; heightAt() below is the
 // CPU mirror of the same ground for collision, so feet and render never disagree.
 //
-// Chunks are rebuilt only when the resident ring shifts (the player crosses a 64 m
-// chunk boundary) or when a chunk's LOD changes. Rebuilds are *progressive*: the height
-// grid is filled row by row inside a small per-frame budget while the chunk keeps drawing
-// its previous mesh, and the new mesh is uploaded only when complete - so a 66k-vertex
-// LOD0 chunk never causes a one-frame hitch.
+// Initial residency is synchronous. When a boundary is crossed, at most
+// two CPU jobs compute replacement heights, normals, indices and skirts.
+// The GL thread polls completed work, keeps the old level until the swap
+// and never retires an in-flight job by destroying its future.
 
 namespace seabed_chunks {
 namespace {
@@ -45,8 +48,9 @@ constexpr int kRebuildBudgetUs = 2600;             // progressive rebuild budget
 using Clock = std::chrono::steady_clock;
 
 // One chunk being rebuilt: the height grid is filled row by row over several frames, the
-// previous mesh stays on screen until finishBuild() swaps the new one in.
+// previous mesh stays on screen until publish() swaps the new one in.
 struct PendingBuild {
+    int cx = 0, cz = 0;
     int lod = -1;
     int cells = 0;          // cells per side
     int stride = 0;         // cells + 3 (one halo vertex each side, for normals)
@@ -79,23 +83,23 @@ float chunkMin(int c) { return (float)c * kChunkSize - kHalfChunk; }
 // ---------------------------------------------------------------------------
 // progressive build: fill the height grid a row at a time
 // ---------------------------------------------------------------------------
-void beginBuild(Chunk& ch, int lod) {
+std::unique_ptr<PendingBuild> newGrid(int cx, int cz, int lod) {
     auto pending = std::make_unique<PendingBuild>();
+    pending->cx = cx;
+    pending->cz = cz;
     pending->lod = lod;
     pending->cells = kLodCells[lod];
     pending->stride = pending->cells + 3;      // one halo vertex on every side
     pending->nextRow = 0;
     pending->height.assign((size_t)pending->stride * (size_t)pending->stride, 0.0f);
-    ch.pending = std::move(pending);
-    ch.dirty = true;
+    return pending;
 }
 
 // Fills height rows until the deadline. Returns true when the whole grid is filled.
-bool stepBuild(Chunk& ch, Clock::time_point deadline) {
-    PendingBuild& p = *ch.pending;
+bool stepBuild(PendingBuild& p, Clock::time_point deadline) {
     const float cell = kCellSize[p.lod];
-    const float x0 = chunkMin(ch.cx);
-    const float z0 = chunkMin(ch.cz);
+    const float x0 = chunkMin(p.cx);
+    const float z0 = chunkMin(p.cz);
     const int stride = p.stride;
     while (p.nextRow < stride) {
         const int i = p.nextRow;
@@ -113,14 +117,13 @@ bool stepBuild(Chunk& ch, Clock::time_point deadline) {
 
 // Builds the mesh from the completed height grid: vertices with finite-difference normals,
 // one skirt ring per chunk edge, then upload and swap.
-void finishBuild(Chunk& ch) {
-    PendingBuild& p = *ch.pending;
+MeshData makeMesh(const PendingBuild& p) {
     const int n = p.cells;
     const int side = n + 1;
     const int stride = p.stride;
     const float cell = kCellSize[p.lod];
-    const float x0 = chunkMin(ch.cx);
-    const float z0 = chunkMin(ch.cz);
+    const float x0 = chunkMin(p.cx);
+    const float z0 = chunkMin(p.cz);
 
     MeshData mesh;
     mesh.vertices.reserve((size_t)side * (size_t)side + (size_t)4 * (size_t)side);
@@ -192,9 +195,13 @@ void finishBuild(Chunk& ch) {
     for (int iz = 0; iz <= n; ++iz) edge[(size_t)iz] = (uint32_t)(iz * side + n);          // x max
     emitSkirt(edge, glm::vec3(1.0f, 0.0f, 0.0f));
 
+    return mesh;
+}
+
+void publish(Chunk& ch, int lod, const MeshData& mesh) {
     ch.mesh.upload(mesh.vertices, mesh.indices);
     ch.triangles = (int)mesh.triangles();
-    ch.lod = p.lod;
+    ch.lod = lod;
     ch.dirty = false;
     ch.pending.reset();
     g_listDirty = true;
@@ -208,6 +215,69 @@ struct Desired {
     int lod = 0;
     float order = 0.0f;     // sort key: ring first, then squared distance
 };
+
+// Jobs never own a Chunk pointer, GL object or reference to the resident set.
+// Even teleporting and immediately returning cannot install a stale LOD.
+MeshData bake(int x, int z, int lod) {
+    auto grid = newGrid(x,z,lod);
+    stepBuild(*grid, Clock::time_point::max());
+    return makeMesh(*grid);
+}
+struct Job {
+    int x=0, z=0, lod=-1;
+    std::future<MeshData> result;
+    bool matches(const Chunk& c, int level) const {
+        return result.valid() && x==c.cx && z==c.cz && lod==level;
+    }
+};
+std::array<Job,2> jobs;
+int workers=0;
+int workerCount() {
+    const auto cores = std::thread::hardware_concurrency();
+    int n = cores<2 ? 0 : cores<6 ? 1 : 2;
+    if(const auto* arg=std::getenv("TITANIC_STREAM_THREADS"))
+        if(arg[0]>='0' && arg[0]<='2' && !arg[1]) n=arg[0]-'0';
+    return n;
+}
+void receive(const std::vector<Desired>& targets,Clock::time_point deadline) {
+    for(auto& job:jobs) {
+        if(!job.result.valid() ||
+           job.result.wait_for(std::chrono::seconds(0))!=std::future_status::ready)continue;
+        // Check today's coordinates and level before consuming the future.
+        Chunk* match=nullptr;
+        for(const auto& d:targets) {
+            if(d.chunk->dirty && job.matches(*d.chunk,d.lod)) {
+                match=d.chunk;
+                break;
+            }
+        }
+        try {
+            auto mesh=job.result.get();
+            if(match)publish(*match,job.lod,mesh);
+        } catch(const std::exception& e) {
+            logger::warn("seabed CPU job: %s. Resuming progressive builds.",e.what());
+            workers=0;
+        }
+        if(Clock::now()>=deadline)break;
+    }
+}
+bool queueBuild(const Chunk& ch,int lod) {
+    for(const auto& job:jobs)if(job.matches(ch,lod))return true;
+    for(int i=0;i<workers;++i) {
+        auto& job=jobs[size_t(i)];
+        if(job.result.valid())continue;
+        job.x=ch.cx;job.z=ch.cz;job.lod=lod;
+        try {
+            job.result=std::async(std::launch::async,bake,ch.cx,ch.cz,lod);
+        } catch(const std::system_error& e) {
+            logger::warn("seabed worker: %s. Resuming progressive builds.",e.what());
+            workers=0;
+            return false;
+        }
+        return true;
+    }
+    return workers>0; // both slots busy: defer this request until the next frame
+}
 
 void rebuildItems() {
     g_items.clear();
@@ -284,10 +354,9 @@ void update(const glm::vec3& focus) {
                 ch->draw = draw;
                 g_listDirty = true;
             }
-            if (ch->lod != lod) ch->dirty = true;
+            ch->dirty = ch->lod != lod;
             if (ch->pending && ch->pending->lod != lod) {
-                ch->pending.reset();     // LOD changed mid-build: restart at the new level
-                ch->dirty = true;
+                ch->pending.reset();     // The previous mesh may already match again.
             }
             desired.push_back(Desired{ch, lod, (float)ring * 1e6f + dist2});
         }
@@ -295,17 +364,27 @@ void update(const glm::vec3& focus) {
     std::sort(desired.begin(), desired.end(),
               [](const Desired& a, const Desired& b) { return a.order < b.order; });
 
-    // Progressive rebuilds: nearest chunks first, inside the frame budget. The first
-    // update builds everything, so the legacy single sheet can be dropped at once.
-    const Clock::time_point deadline =
-        g_initialBuild ? start + std::chrono::milliseconds(4000)
-                       : start + std::chrono::microseconds(kRebuildBudgetUs);
-    for (Desired& d : desired) {
-        Chunk& ch = *d.chunk;
-        if (!ch.dirty) continue;
-        if (!ch.pending) beginBuild(ch, d.lod);
-        if (stepBuild(ch, deadline)) finishBuild(ch);
-        if (!g_initialBuild && Clock::now() >= deadline) break;
+    // On a large camera cut, seed newly exposed *near* tiles with a
+    // coarse mesh. Normal movement only adds distant cells in ring 3.
+    if(!g_initialBuild)for(const auto& d:desired) {
+        Chunk& ch=*d.chunk;
+        if(ch.lod<0 && d.lod<=1) {
+            publish(ch,kLodCount-1,bake(ch.cx,ch.cz,kLodCount-1));
+            ch.dirty=true;
+        }
+    }
+    const auto deadline = g_initialBuild ? Clock::time_point::max()
+                                          : start+std::chrono::microseconds(kRebuildBudgetUs);
+    receive(desired, deadline);
+    for(const auto& d:desired) {
+        Chunk& ch=*d.chunk;
+        if(!ch.dirty)continue;
+        if(!g_initialBuild && queueBuild(ch,d.lod))continue;
+        // First update and low-core fallback. A synchronous job is allowed
+        // to span frames if a worker could not be started.
+        if(Clock::now()>=deadline)break;
+        if(!ch.pending)ch.pending=newGrid(ch.cx,ch.cz,d.lod);
+        if(stepBuild(*ch.pending,deadline))publish(ch,d.lod,makeMesh(*ch.pending));
     }
     g_initialBuild = false;
 
@@ -341,6 +420,8 @@ void update(const glm::vec3& focus) {
 // ---------------------------------------------------------------------------
 void build() {
     destroy();
+    workers=workerCount();
+    logger::info("seabed_chunks: %d CPU streaming slots",workers);
     g_initialBuild = true;
     g_ready = false;
     g_listDirty = false;
@@ -351,6 +432,7 @@ void build() {
 }
 
 void destroy() {
+    for(auto& job:jobs)job=Job{}; // join outstanding jobs only at shutdown
     g_chunks.clear();      // Mesh destructors free the GL buffers
     g_items.clear();
     g_ready = false;
@@ -369,5 +451,62 @@ float heightAt(float x, float z) {
 }
 
 bool ready() { return g_ready; }
+
+// Deliberately churn the resident window faster than a large grid can
+// finish. Run only on request, with a real GL context, after scene build.
+bool verifyStreaming() {
+    const glm::vec3 a(19,13,95.87f), b(19,13,96.16f), c(-90,3,400);
+    const glm::vec3 route[]={a,b,a,b,c,a,c,{-19,7,-165},b,a,b};
+    int checks=0;
+    for(auto point:route) {
+        update(point);
+        int cx=int(std::floor((point.x+kHalfChunk)/kChunkSize));
+        int cz=int(std::floor((point.z+kHalfChunk)/kChunkSize));
+        for(int j=-1;j<=1;++j)for(int i=-1;i<=1;++i) {
+            auto p=g_chunks.find(chunkKey(cx+i,cz+j));
+            if(p==g_chunks.end() || !p->second->mesh.valid())return false;
+            ++checks;
+        }
+    }
+    auto end=Clock::now()+std::chrono::seconds(15);
+    for(;;) {
+        update(b);
+        bool finished=true;
+        for(const auto& p:g_chunks)if(p.second->dirty)finished=false;
+        for(const auto& job:jobs)if(job.result.valid())finished=false;
+        if(finished)break;
+        if(Clock::now()>end)return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    size_t vertices=0, triangles=0;
+    for(const auto& p:g_chunks) {
+        const Chunk& ch=*p.second;
+        const int lod=std::max(std::abs(ch.cx),std::abs(ch.cz-2));
+        if(ch.lod!=lod || !ch.mesh.valid() || ch.pending)return false;
+        // Compare the published VBO and EBO with a synchronous reconstruction.
+        const auto expected=bake(ch.cx,ch.cz,lod);
+        if(ch.mesh.indexCount()!=expected.indices.size())return false;
+        std::vector<Vertex> v(expected.vertices.size());
+        std::vector<uint32_t> idx(expected.indices.size());
+        GLint vb=0,eb=0;
+        glGetVertexArrayIndexediv(ch.mesh.vao(),0,GL_VERTEX_BINDING_BUFFER,&vb);
+        glGetVertexArrayiv(ch.mesh.vao(),GL_ELEMENT_ARRAY_BUFFER_BINDING,&eb);
+        if(!vb || !eb)return false;
+        glGetNamedBufferSubData(GLuint(vb),0,GLsizeiptr(v.size()*sizeof(Vertex)),v.data());
+        glGetNamedBufferSubData(GLuint(eb),0,GLsizeiptr(idx.size()*sizeof(uint32_t)),idx.data());
+        if(idx!=expected.indices)return false;
+        for(size_t j=0;j<v.size();++j) {
+            const auto& e=expected.vertices[j];
+            if(v[j].position!=e.position || v[j].normal!=e.normal || v[j].uv!=e.uv ||
+               v[j].wear!=e.wear || v[j].kind!=e.kind)return false;
+        }
+        vertices+=v.size();triangles+=idx.size()/3;
+    }
+    if(g_chunks.size()!=49 || !g_ready || glGetError()!=GL_NO_ERROR)return false;
+    logger::info("[route] SUCCESS streaming: %d slots, %d near tiles, %zu settled grids, %zu vertices, %zu triangles",
+                 workers,checks,g_chunks.size(),vertices,triangles);
+    return true;
+}
+
 
 }  // namespace seabed_chunks
