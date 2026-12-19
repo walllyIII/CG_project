@@ -4,6 +4,7 @@
 #include "engine/noise.hpp"
 #include "scene/deformation.hpp"
 #include "scene/hull.hpp"
+#include "scene/well_contact.hpp"
 #include "scene/slide.hpp"
 #include "scene/stern.hpp"
 #include "scene/break_plant.hpp"
@@ -538,6 +539,11 @@ bool resolveCapsule(glm::vec3& position, glm::vec3& velocity, float radius, floa
         for (int i = 0; i < kSamples; ++i) {
             const float y = position.y + r + (h - 2.0f * r) * (float)i / (float)(kSamples - 1);
             const glm::vec3 sample(position.x, y, position.z);
+            const auto gear=well::contact(sample);
+            if(gear.inside+r>worst) {
+                worst=gear.inside+r;
+                worstNormal=gear.normal;
+            }
             if (pointCarved(sample)) continue;   // inside a W3 room: open space, no hull push
             const Sd sd = hullSd(sample);
             const float penetration = r + sd.d;      // sd < 0 outside: distance = -sd
@@ -644,6 +650,7 @@ bool roomFloorAt(const glm::vec3& p,float& floor) {
 
 bool insideHull(const glm::vec3& point) {
     debugOnce();
+    if(well::contact(point).inside>0.f)return true;
     if (pointCarved(point)) return false;   // W3 interiors are open space, not hull solid
     if (hullSd(point).d > 0.0f) return true;
     // 2 cm skin: the stern's pile top is returned by solidTop() from an iterative local
@@ -766,6 +773,9 @@ float raycast(const glm::vec3& origin, const glm::vec3& dir, float maxDist, glm:
             nHit = n;
         }
     };
+    glm::vec3 normal;
+    const float tGear=well::ray(origin,d,maxDist,normal);
+    if(tGear>0.f)consider(tGear,normal);
     consider(tRoom,nRoom);
     consider(tHull, nHull);
     consider(tStern, nStern);

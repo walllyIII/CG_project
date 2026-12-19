@@ -15,6 +15,7 @@
 #include "scene/fauna.hpp"
 #include "scene/silt_blow.hpp"
 #include "scene/hull.hpp"
+#include "scene/well_contact.hpp"
 #include "scene/slide.hpp"
 
 #include "stb_image_write.h"
@@ -343,6 +344,9 @@ float App::probeRange(float maxRange) const {
     const Camera cam = activeCamera();
     const glm::vec3 origin = cam.position;
     const glm::vec3 direction = cam.forward();
+    glm::vec3 normal;
+    const float hit=well::ray(origin,direction,maxRange,normal);
+    if(hit>0.f)maxRange=std::min(maxRange,std::max(.5f,hit));
     for (float t = 0.5f; t < maxRange; t += 0.25f) {
         const glm::vec3 p = origin + direction * t;
         float floor;

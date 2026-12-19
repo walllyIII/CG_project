@@ -7,6 +7,7 @@
 #include "scene/superstructure.hpp"
 #include "scene/deckgear.hpp"
 #include "scene/well_layout.hpp"
+#include "scene/well_contact.hpp"
 #include "scene/boatdeck.hpp"
 #include "scene/deckhouse_layout.hpp"
 #include "scene/interior_b64.hpp"
@@ -247,6 +248,16 @@ void checkWell(const MeshData& bow,const Room& hold) {
         }
         require(collision::roomFloorAt(mid+vec3(0,1,0),floor) && floor<0.f,"missing cargo portal prism");
     }
+    // Cargo free space must not cancel contacts with the fallen mast,
+    // the beams over the web, or the hatch rims.
+    const vec3 spine=well::axis(49.f);
+    vec3 normal;
+    const float contact=collision::raycast(spine+vec3(0,2,0),down,3.f,&normal);
+    require(contact>1.52f && contact<1.82f && normal.y>.84f &&
+            collision::insideHull(spine),"range sensor missed foremast above a portal");
+    vec3 feet=spine+vec3(0,.24f,0),velocity(0,-.6f,0);
+    require(collision::resolveCapsule(feet,velocity,.6f,2.1f,0.f,1.f/120.f) &&
+            feet.y>spine.y+.32f && velocity.y>-.07f,"diver fell through foremast");
     require(!collision::roomFloorAt({0,10,46.1f},floor),"two portals accidentally merged");
     require(hit(hold.mesh,-1,{0,10,46.1f},down,0,1.4f) && hit(bow,-1,{0,10,46.1f},down,0,1.4f),
             "deck strip missing between cargo openings");

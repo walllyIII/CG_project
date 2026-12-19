@@ -3,6 +3,7 @@
 #include "engine/log.hpp"
 #include "engine/noise.hpp"
 #include "scene/hull.hpp"
+#include "scene/well_contact.hpp"
 #include "scene/slide.hpp"
 #include "scene/collision.hpp"
 #include "scene/case_collision.hpp"
@@ -64,6 +65,7 @@ bool finite(float v) { return std::isfinite(v); }
 
 // Is the point inside the wreck solid, inflated by the vehicle margin?
 bool insideHull(const glm::vec3& p) {
+    if(well::contact(p).inside>-.32f)return true;
     float floor;
     if (collision::roomFloorAt(p,floor)) return false;
     if (p.z>136.f && p.z<149.f && p.y<13.f &&
@@ -77,12 +79,13 @@ bool insideHull(const glm::vec3& p) {
 // direction (zero vector when the point was not inside).
 glm::vec3 resolveHull(glm::vec3& p) {
     if (!insideHull(p)) return glm::vec3(0.0f);
-    const glm::vec3 dirs[5] = {
+    const glm::vec3 dirs[6] = {
         glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(-1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f),
-        glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f, 0.0f, -1.0f)};
+        glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f, 0.0f, -1.0f), glm::vec3(0,-1,0)};
     float bestT = 1e9f;
     glm::vec3 bestDir(0.0f, 1.0f, 0.0f);
     for (const glm::vec3& d : dirs) {
+        if(d.y<0.f && well::contact(p).inside<=-.32f)continue;
         // march out until free, then bisect the exit point
         float lo = 0.0f, hi = -1.0f;
         for (float t = 0.12f; t <= 6.0f; t += 0.12f) {

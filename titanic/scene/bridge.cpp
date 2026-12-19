@@ -183,10 +183,102 @@ void cable(MeshData& m,vec3 a,vec3 b,float dip,float size) {
     m.kind=surface_kind::kShackle;
     geo::tube(m,path,size,5,.46f,false);
 }
+// Weather-tight access hoods, drain pipes and the remaining eyebrows
+// over the deadlights. Their silhouette is visible in raking ROV light.
+void lowerWorks(MeshData& m, float cHalf) {
+    geo::Rng rng(701251u);
+    for(int j=-3;j<=3;++j) {
+        const vec3 o(j*2.5f,12.55f,front-.047f);
+        auto at=[&](float angle,float r,float d) {
+            return o+vec3(r*std::cos(angle),r*std::sin(angle),-d);
+        };
+        m.kind=surface_kind::kAnchor;
+        if(j!=-2) {
+            std::vector<vec3> hoop;
+            const int end=j==2?12:16;
+            for(int k=0;k<=end;++k)hoop.push_back(at(k*geo::kTwoPi/16.f,.243f,0.f));
+            geo::tube(m,hoop,.035f,5,.65f,false);
+        }
+        if(j!=1 && j!=-3) {
+            const float roll=rng.signedUnit()*.43f;
+            m.kind=surface_kind::kRail;
+            for(int k=0;k<9;++k) {
+                float a=.13f+roll+.319f*k,b=a+.319f;
+                skin(m,at(a,.35f,-.057f),at(b,.35f,-.057f),
+                     at(b,.32f,.136f),at(a,.32f,.136f),up,.63f);
+            }
+            whiskers(m,rng,at(roll+.23f,.32f,.118f),.34f,3,.042f);
+        }
+        for(int k=0;k<6;++k) {
+            auto p=at(k*geo::kTwoPi/6.f,.292f,-.027f);
+            geo::cylinder(m,p,p+bow*.046f,.037f,.027f,5,.52f,false);
+        }
+    }
+    for(float hand:{-1.f,1.f}) {
+        float x=hand*5.5f;
+        vec3 a(x-.98f,9.f,front-.037f),b(x+.98f,9.f,front-.037f);
+        vec3 c=a+up*1.02f,d=b+up*1.02f;
+        m.kind=surface_kind::kAnchor;
+        bar(m,a,c,.11f,.12f,.46f);
+        bar(m,b,d,.11f,.12f,.57f);
+        bar(m,c,d,.14f,.14f,.69f);
+        const vec3 out=bow*.52f-up*.18f;
+        m.kind=surface_kind::kPromenade;
+        skin(m,c,d,d+out,c+out+up*(hand*.13f),up,.63f);
+        // One entrance has lost its door. The other leaf is jammed
+        // diagonally open, resting on the silt at the bottom hinge.
+        if(hand<0.f) {
+            const vec3 edge=b+vec3(-1.09f,.07f,-1.f);
+            const vec3 tip=edge+vec3(.09f,.91f,-.08f);
+            skin(m,b,edge,tip,d,bow,.4f);
+            bar(m,edge,tip,.064f,.072f,.42f);
+            bar(m,d,tip,.064f,.093f,.57f);
+            bar(m,b,tip,.049f,.038f,.68f);
+        }
+        whiskers(m,rng,c+out,.54f,4,.056f);
+        // Riser and a partially detached steam return crossing the wall.
+        m.kind=surface_kind::kShackle;
+        vec3 foot(hand*8.27f,8.91f,front-.21f);
+        auto p=foot+up*1.93f;
+        auto end=vec3(hand*.74f,p.y+rng.range(-.17f,.13f),front-.33f);
+        geo::tube(m,{foot,p-up*.16f,p-vec3(hand*.16f,0,0),
+                     glm::mix(p,end,.44f)+bow*.09f-up*.086f,
+                     glm::mix(p,end,.78f)-up*.23f+bow*.18f,end},.089f,9,.36f,false);
+        for(int i=0;i<4;++i) {
+            const auto root=foot+up*(.16f+.48f*i);
+            bar(m,root,root-bow*.235f,.103f,.10f,.62f,up);
+            geo::cylinder(m,root,root+up*.079f,.134f,.134f,9,.57f);
+        }
+        for(int i=1;i<=3;++i) {
+            const vec3 q=glm::mix(p,end,i==1?.44f:.78f);
+            const vec3 start=q-(i==1?.086f:.23f)*up+(i==1?.09f:.18f)*bow;
+            if(i==3 && hand>0.f) {
+                geo::tube(m,{end,end+bow*.17f-up*.13f,end+bow*.32f-up*.88f,
+                          end+vec3(-.21f,-1.18f,-.68f)},.067f,7,.75f,false);
+            } else if(i<3) {
+                bar(m,start,{start.x,start.y,front},.092f,.117f,.39f,{1,0,0});
+                geo::cylinder(m,start-vec3(.049f,0,0),start+vec3(.051f,0,0),.159f,.148f,9,.37f);
+                whiskers(m,rng,start-up*.124f,.44f,3,.04f);
+            }
+        }
+        for(float offset:{2.2f,6.9f,9.3f}) {
+            auto root=edge(hand*offset,0,cHalf);
+            vec3 low(root.x,root.y-.97f,front);
+            vec3 back=low+up*.75f;
+            vec3 point=root-up*.21f;
+            m.kind=surface_kind::kAnchor;
+            skin(m,low,back,point,point-up*.1f,{hand,0,0},.59f);
+            bar(m,low,point,.135f,.095f,.55f,{1,0,0});
+            whiskers(m,rng,point,.72f,4,.09f);
+        }
+    }
+}
+
 } // namespace
 
 void forward(MeshData& m,float cHalf,float bHalf,float aHalf) {
     const float save=m.kind;
+    lowerWorks(m,cHalf);
     const float halves[]={cHalf,bHalf,aHalf};
     for(int tier=0;tier<3;++tier) {
         float h=halves[tier];
